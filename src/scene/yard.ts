@@ -258,43 +258,63 @@ function segmentHitsBox(ax: number, az: number, bx: number, bz: number, box: Box
   return t1 - t0 > 1e-9;
 }
 
-function routerObstacles(radius: number, doorsOpen: boolean): Box[] {
-  const pad = radius + 0.12;
-  const boxes = [expand(SHED_BOX, pad)];
-  if (doorsOpen) boxes.push(expand(DOOR_ZONE, pad));
-  return boxes;
+// Liriope bed as one solid box for routing (a dog can't thread between the clumps)
+const LIRIOPE_BED: Box = {
+  minX: Math.min(...LIRIOPE.map((c) => c.x - c.r)),
+  maxX: Math.max(...LIRIOPE.map((c) => c.x + c.r)),
+  minZ: Math.min(...LIRIOPE.map((c) => c.z - c.r)),
+  maxZ: Math.max(...LIRIOPE.map((c) => c.z + c.r)),
+};
+
+interface RouterObstacle {
+  core: Box;
+  padded: Box;
 }
 
-function segmentClear(a: XZ, b: XZ, boxes: Box[]): boolean {
-  for (const box of boxes) {
-    // Endpoints already inside an obstacle (e.g. the dog standing on the steps) may leave it
-    if (inBox(box, a.x, a.z) || inBox(box, b.x, b.z)) continue;
+function routerObstacles(radius: number, doorsOpen: boolean): RouterObstacle[] {
+  const pad = radius + 0.12;
+  const raw = [SHED_BOX, STEPS_BOX, LIRIOPE_BED];
+  if (doorsOpen) raw.push(DOOR_ZONE);
+  return raw.map((core) => ({ core, padded: expand(core, pad) }));
+}
+
+/**
+ * Segment visibility. Endpoints inside an obstacle's padded margin (a dog hugging a wall, a ball
+ * resting against it) are tested against the bare obstacle instead; endpoints inside the bare
+ * obstacle (the dog up on the steps) may leave it freely.
+ */
+function segmentClear(a: XZ, b: XZ, obstacles: RouterObstacle[]): boolean {
+  for (const o of obstacles) {
+    if (inBox(o.core, a.x, a.z) || inBox(o.core, b.x, b.z)) continue;
+    const box = inBox(o.padded, a.x, a.z) || inBox(o.padded, b.x, b.z) ? o.core : o.padded;
     if (segmentHitsBox(a.x, a.z, b.x, b.z, box)) return false;
   }
   return true;
 }
 
 /**
- * Next point to steer toward when travelling from → to without crossing the shed (or the open
- * door swings). Returns `to` itself when the straight path is clear; otherwise the first corner
- * of the shortest 1- or 2-corner detour around the padded shed.
+ * Next point to steer toward when travelling from → to without crossing the shed, the steps,
+ * the liriope bed or (when open) the door swings. Returns `to` itself when the straight path
+ * is clear; otherwise the first corner of the shortest detour over a small visibility graph
+ * whose nodes sit just outside each padded obstacle's corners (the 4 shed corners land at
+ * ±(halfW + radius + 0.3), ±(halfD + radius + 0.3)).
  */
 export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOpen: boolean): XZ {
-  const boxes = routerObstacles(radius, doorsOpen);
-  if (segmentClear(from, to, boxes)) return { x: to.x, z: to.z };
+  const obstacles = routerObstacles(radius, doorsOpen);
+  if (segmentClear(from, to, obstacles)) return { x: to.x, z: to.z };
 
-  const cx = SHED.halfW + 0.55;
-  const cz = SHED.halfD + 0.55;
-  const nodes: XZ[] = [from, to, { x: -cx, z: cz }, { x: cx, z: cz }, { x: cx, z: -cz }, { x: -cx, z: -cz }];
-  if (doorsOpen) {
-    // Open door swings bulge out of the front: move the front-left corner clear of the left
-    // swing and add a node clearing the right swing so front-to-front routes need no detour
-    // round the back.
-    const frontZ = Math.max(SHED.halfD + 1.15, DOOR_ZONE.maxZ + radius + 0.24);
-    nodes[2] = { x: Math.min(-cx, DOOR_ZONE.minX - radius - 0.24), z: frontZ };
-    nodes.push({ x: DOOR_ZONE.maxX + radius + 0.24, z: frontZ });
+  const nodes: XZ[] = [from, to];
+  const off = 0.18;
+  for (const { padded: b } of obstacles) {
+    for (const x of [b.minX - off, b.maxX + off]) {
+      for (const z of [b.minZ - off, b.maxZ + off]) {
+        if (obstacles.some((o) => inBox(o.padded, x, z))) continue;
+        if (x < YARD_BOUNDS.minX + radius || x > YARD_BOUNDS.maxX - radius || z < YARD_BOUNDS.minZ + radius || z > YARD_BOUNDS.maxZ - radius) continue;
+        nodes.push({ x, z });
+      }
+    }
   }
-  // Dijkstra over the small visibility graph
+  // Dijkstra over the visibility graph
   const n = nodes.length;
   const dist = new Array<number>(n).fill(Infinity);
   const prev = new Array<number>(n).fill(-1);
@@ -308,7 +328,7 @@ export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOp
     if (u === 1) break;
     for (let v = 0; v < n; v++) {
       if (done[v] || v === u) continue;
-      if (!segmentClear(nodes[u], nodes[v], boxes)) continue;
+      if (!segmentClear(nodes[u], nodes[v], obstacles)) continue;
       const alt = dist[u] + Math.hypot(nodes[v].x - nodes[u].x, nodes[v].z - nodes[u].z);
       if (alt < dist[v]) {
         dist[v] = alt;
@@ -317,13 +337,17 @@ export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOp
     }
   }
   if (prev[1] < 0) {
-    // No route found (should not happen): head for the nearest corner
-    let bestI = 2;
-    for (let i = 3; i < n; i++) {
+    // No route (target sealed in): head for the nearest corner node
+    let bestI = -1;
+    let bestD = Infinity;
+    for (let i = 2; i < n; i++) {
       const d = Math.hypot(nodes[i].x - from.x, nodes[i].z - from.z);
-      if (d < Math.hypot(nodes[bestI].x - from.x, nodes[bestI].z - from.z)) bestI = i;
+      if (d < bestD) {
+        bestD = d;
+        bestI = i;
+      }
     }
-    return { x: nodes[bestI].x, z: nodes[bestI].z };
+    return bestI >= 0 ? { x: nodes[bestI].x, z: nodes[bestI].z } : { x: to.x, z: to.z };
   }
   let step = 1;
   while (prev[step] !== 0 && prev[step] >= 0) step = prev[step];

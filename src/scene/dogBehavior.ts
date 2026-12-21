@@ -1,0 +1,681 @@
+// Stochastic excitement & fetch AI for the pup:
+//
+//   IDLE_STOOP ─(ball grabbed)→ ANTICIPATING ─(released)→ LEAP_OFF_STOOP → CHASING
+//      ▲                                                                     │ (caught)
+//      └── RETURNING ←─(dropped)── DROP_BALL ←─(2.5–6.5 s)── ZOOMIES ←──────┘
+//
+// Grabbing a loose ball during IDLE / CHASING / RETURNING (or mid-leap, after landing)
+// switches straight to ANTICIPATING wherever the dog is. All randomness flows through an
+// injectable RNG so rounds are reproducible in tests yet never canned in the browser.
+//
+// The controller owns the dog's root (world position on the walkable surface + yaw) and emits
+// a GaitCommand per frame. While a ballistic jump is in flight the gait engine moves the root;
+// the behavior only waits and snaps to the landing target when its own jump timer elapses.
+
+import * as THREE from 'three';
+import type { BallState } from './ball.ts';
+import type { GaitCommand, JumpSpec } from './dogGait.ts';
+import { SHED } from './dimensions.ts';
+import {
+  ASIDE_POS,
+  STEP_POS,
+  VISIBLE_YARD_BOUNDS,
+  getStepFrontApproach,
+  getYardSurface,
+  nextWaypointAroundShed,
+  resolveYardCollision,
+  sampleVisibleYardPoint,
+  type XZ,
+} from './yard.ts';
+
+export type DogBehaviorState = 'IDLE_STOOP' | 'ANTICIPATING' | 'LEAP_OFF_STOOP' | 'CHASING' | 'ZOOMIES' | 'DROP_BALL' | 'RETURNING';
+
+export interface BallSnapshot {
+  state: BallState;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+}
+
+export interface BehaviorCallbacks {
+  onCatchBall(): void;
+  onDropBall(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
+  onStartJump(spec: JumpSpec): void;
+}
+
+export interface DogBehaviorController {
+  readonly state: DogBehaviorState;
+  readonly position: THREE.Vector3;
+  readonly yaw: number;
+  readonly carryingBall: boolean;
+  setDoorsOpen(open: boolean): void;
+  triggerHappy(): void;
+  onBallDragStart(ballPos: THREE.Vector3): void;
+  onBallReleased(ballPos: THREE.Vector3): void;
+  onBallDragCancelled(): void;
+  update(dt: number, elapsed: number, ball: BallSnapshot, isJumping: boolean, cameraPos: THREE.Vector3, cb: BehaviorCallbacks): GaitCommand;
+}
+
+const DOG_RADIUS = 0.22;
+/** Mouth distance ahead of the root (m). */
+const MOUTH_AHEAD = 0.24;
+const MOUTH_UP = 0.26;
+const CATCH_DIST = 0.28;
+const REST_YAW_STEP = -0.82;
+const REST_YAW_ASIDE = -1.27;
+const JAW_CARRY = 0.6;
+
+type Personality = 'tippyTaps' | 'playBow' | 'bouncyShift' | 'stepDownHop';
+type Maneuver = 'arcSprint' | 'juke' | 'proudTrot' | 'joyHop' | 'playBowTease';
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function wrapAngle(a: number): number {
+  return a - Math.PI * 2 * Math.floor((a + Math.PI) / (Math.PI * 2));
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function onStep(p: THREE.Vector3): boolean {
+  const s = getYardSurface(p.x, p.z).surface;
+  return (s === 'stepHigh' || s === 'stepLow') && p.y > SHED.brickTopY + 0.05;
+}
+
+export function createDogBehavior(rng: () => number = Math.random): DogBehaviorController {
+  const position = new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z);
+  let yaw = REST_YAW_STEP;
+  let state: DogBehaviorState = 'IDLE_STOOP';
+  let carrying = false;
+  let doorsOpen = false;
+
+  // Locomotion
+  let speed = 0;
+  let yawRate = 0;
+  let stateTime = 0;
+
+  // Jump bookkeeping (own timer, independent of the caller's isJumping flag)
+  let jumpLeft = 0;
+  const jumpTo = new THREE.Vector3();
+  let jumpYaw = 0;
+  let afterLand: (() => void) | null = null;
+
+  // Mood
+  let excitement = 0.25;
+  let happyTimer = 0;
+  let happyKind: 'wiggle' | 'bow' | 'hop' = 'wiggle';
+  let pantTimer = 0;
+  let burstTimer = 0;
+  let personality: Personality = 'tippyTaps';
+  let personalityTimer = 0;
+  let pendingRelease = false;
+
+  // Idle glances
+  let glanceTimer = 2;
+  const glanceTarget = new THREE.Vector3();
+  let glanceAtCamera = true;
+
+  // Zoomies / drop / return
+  let zoomieLeft = 0;
+  let maneuver: Maneuver = 'arcSprint';
+  let maneuverLeft = 0;
+  let maneuverSpeed = 4;
+  const maneuverTarget = { x: 0, z: 0 };
+  let dropTarget: XZ | null = null;
+  let dropPhase = 0; // 0 travel, 1 dip, 2 flourish
+  let dropTimer = 0;
+  let returnSpeed = 3.5;
+  let relocating = false;
+  let chaseTime = 0;
+  let eagerness = 1;
+
+  const cmd: GaitCommand = {
+    speed: 0,
+    yawRate: 0,
+    sitWeight: 1,
+    playBowWeight: 0,
+    tippyTapWeight: 0,
+    excitement: 0.25,
+    headLookWorld: null,
+    jawOpenRad: 0,
+    pantAmount: 0,
+  };
+  const look = new THREE.Vector3();
+  const tmp = new THREE.Vector3();
+
+  const enter = (s: DogBehaviorState): void => {
+    state = s;
+    stateTime = 0;
+  };
+
+  const home = (): { x: number; y: number; z: number } => (doorsOpen ? ASIDE_POS : STEP_POS);
+  const restYaw = (): number => (doorsOpen ? REST_YAW_ASIDE : REST_YAW_STEP);
+  const fwdX = (): number => Math.sin(yaw);
+  const fwdZ = (): number => Math.cos(yaw);
+
+  const startJump = (cb: BehaviorCallbacks, to: THREE.Vector3, apex: number, duration: number, then: (() => void) | null): void => {
+    const from = position.clone();
+    jumpTo.copy(to);
+    jumpLeft = duration;
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    jumpYaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : yaw;
+    afterLand = then;
+    cb.onStartJump({ from, to: to.clone(), apexHeight: apex, duration });
+  };
+
+  /** Safe landing spot on the ground (never inside obstacles / step boxes). */
+  const groundSpot = (x: number, z: number, out: THREE.Vector3): THREE.Vector3 => {
+    const r = resolveYardCollision(x, z, DOG_RADIUS, doorsOpen, false);
+    return out.set(r.x, getYardSurface(r.x, r.z).y, r.z);
+  };
+
+  /** Turn toward a heading with a speed-dependent turn-rate limit. Returns |heading error|. */
+  const turnToward = (targetYaw: number, maxRate: number, dt: number): number => {
+    const err = wrapAngle(targetYaw - yaw);
+    const step = clamp(err, -maxRate * dt, maxRate * dt);
+    yaw = wrapAngle(yaw + step);
+    yawRate = dt > 0 ? step / dt : 0;
+    return Math.abs(err - step);
+  };
+
+  /**
+   * Steer toward `target` (routing around the shed), accelerate to `topSpeed`, slow for sharp
+   * turns and arrival. Returns the remaining straight-line distance.
+   */
+  const steerTo = (target: XZ, topSpeed: number, dt: number, arrive = 0.0): number => {
+    const dist = Math.hypot(target.x - position.x, target.z - position.z);
+    const wp = nextWaypointAroundShed({ x: position.x, z: position.z }, target, DOG_RADIUS, doorsOpen);
+    const wdx = wp.x - position.x;
+    const wdz = wp.z - position.z;
+    const desiredYaw = Math.hypot(wdx, wdz) > 1e-3 ? Math.atan2(wdx, wdz) : yaw;
+    const maxRate = lerp(6.5, 3.4, clamp(speed / 4.5, 0, 1)) * (1 + burstTimer * 0.2);
+    const err = Math.abs(wrapAngle(desiredYaw - yaw));
+    turnToward(desiredYaw, maxRate, dt);
+    let want = topSpeed * (1 + Math.min(burstTimer, 1) * 0.15);
+    // Slow into sharp turns, and brake for the arrival point
+    want = Math.min(want, lerp(want, 0.35, clamp((err - 0.5) / 1.8, 0, 1)));
+    if (arrive >= 0) want = Math.min(want, Math.sqrt(2 * 3.2 * Math.max(0, dist - arrive)) + 0.05);
+    const accel = want > speed ? 4.2 : 7.5;
+    speed += clamp(want - speed, -accel * dt, accel * dt);
+    if (dist <= arrive + 0.02 && want < 0.2) speed = Math.max(0, speed - 7.5 * dt);
+    const step = Math.min(speed * dt, dist + 0.05);
+    let nx = position.x + fwdX() * step;
+    let nz = position.z + fwdZ() * step;
+    const res = resolveYardCollision(nx, nz, DOG_RADIUS, doorsOpen, false);
+    nx = res.x;
+    nz = res.z;
+    position.set(nx, getYardSurface(nx, nz).y, nz);
+    return dist;
+  };
+
+  const brake = (dt: number): void => {
+    speed = Math.max(0, speed - 7.5 * dt);
+    if (onStep(position)) speed = 0;
+    if (speed > 0) {
+      const res = resolveYardCollision(position.x + fwdX() * speed * dt, position.z + fwdZ() * speed * dt, DOG_RADIUS, doorsOpen, false);
+      position.set(res.x, getYardSurface(res.x, res.z).y, res.z);
+    }
+  };
+
+  const mouthPos = (out: THREE.Vector3): THREE.Vector3 =>
+    out.set(position.x + fwdX() * MOUTH_AHEAD, position.y + MOUTH_UP, position.z + fwdZ() * MOUTH_AHEAD);
+
+  const pickPersonality = (ballPos: THREE.Vector3, allowHop = true): void => {
+    const opts: Personality[] = ['tippyTaps', 'playBow', 'bouncyShift', 'tippyTaps'];
+    const s = getYardSurface(position.x, position.z).surface;
+    if (allowHop && s === 'stepHigh' && Math.hypot(ballPos.x - position.x, ballPos.z - position.z) < 3.2 && rng() < 0.45) {
+      personality = 'stepDownHop';
+    } else {
+      personality = opts[Math.floor(rng() * opts.length) % opts.length];
+    }
+    personalityTimer = 1.4 + rng() * 1.8;
+  };
+
+  const startZoomies = (): void => {
+    enter('ZOOMIES');
+    zoomieLeft = 2.5 + rng() * 4.0;
+    eagerness = 0.85 + rng() * 0.3;
+    nextManeuver(true);
+  };
+
+  const visibleTarget = (minFromSteps = 0.8): XZ => sampleVisibleYardPoint(rng, minFromSteps, doorsOpen);
+
+  const nextManeuver = (first = false): void => {
+    const r = rng();
+    const outside = position.z < VISIBLE_YARD_BOUNDS.minZ - 0.5;
+    if (first || outside || r < 0.34) maneuver = 'arcSprint';
+    else if (r < 0.54) maneuver = 'juke';
+    else if (r < 0.7) maneuver = 'proudTrot';
+    else if (r < 0.85) maneuver = 'joyHop';
+    else maneuver = 'playBowTease';
+    switch (maneuver) {
+      case 'arcSprint': {
+        const t = visibleTarget();
+        maneuverTarget.x = t.x;
+        maneuverTarget.z = t.z;
+        maneuverSpeed = (3.4 + rng() * 1.2) * eagerness;
+        maneuverLeft = 2.6;
+        break;
+      }
+      case 'juke': {
+        const turn = (rng() < 0.5 ? -1 : 1) * (1.6 + rng() * 1.0);
+        const d = 1.4 + rng() * 1.2;
+        const a = yaw + turn;
+        maneuverTarget.x = clamp(position.x + Math.sin(a) * d, VISIBLE_YARD_BOUNDS.minX + 0.4, VISIBLE_YARD_BOUNDS.maxX - 0.4);
+        maneuverTarget.z = clamp(position.z + Math.cos(a) * d, VISIBLE_YARD_BOUNDS.minZ + 0.3, VISIBLE_YARD_BOUNDS.maxZ - 0.4);
+        maneuverSpeed = (3.0 + rng() * 1.0) * eagerness;
+        maneuverLeft = 1.2;
+        break;
+      }
+      case 'proudTrot': {
+        const t = visibleTarget();
+        maneuverTarget.x = t.x;
+        maneuverTarget.z = t.z;
+        maneuverSpeed = 1.6 + rng() * 0.4;
+        maneuverLeft = 0.7 + rng() * 0.5;
+        break;
+      }
+      case 'joyHop':
+        maneuverLeft = 0.5;
+        maneuverSpeed = Math.max(speed, 1.8);
+        break;
+      case 'playBowTease':
+        maneuverLeft = 0.6 + rng() * 0.5;
+        maneuverSpeed = 0;
+        break;
+    }
+  };
+
+  const beginReturn = (reloc: boolean): void => {
+    relocating = reloc;
+    returnSpeed = reloc ? 1.1 : rng() < 0.55 ? 3.2 + rng() * 1.0 : 1.7 + rng() * 0.4;
+    enter('RETURNING');
+  };
+
+  const settle = (): void => {
+    enter('IDLE_STOOP');
+    speed = 0;
+    if (!relocating) pantTimer = 4 + rng() * 4;
+    relocating = false;
+    glanceTimer = 1 + rng() * 2;
+  };
+
+  const controller: DogBehaviorController = {
+    get state() {
+      return state;
+    },
+    position,
+    get yaw() {
+      return yaw;
+    },
+    get carryingBall() {
+      return carrying;
+    },
+    setDoorsOpen(open: boolean) {
+      if (open === doorsOpen) return;
+      doorsOpen = open;
+      if (state === 'IDLE_STOOP') beginReturn(true);
+    },
+    triggerHappy() {
+      if (state === 'ZOOMIES') {
+        if (jumpLeft <= 0 && rng() < 0.6) {
+          maneuver = 'joyHop';
+          maneuverLeft = 0.5;
+          maneuverSpeed = Math.max(speed, 2);
+        } else {
+          burstTimer = 1.2;
+        }
+        return;
+      }
+      if (state === 'CHASING' || state === 'RETURNING') {
+        burstTimer = 1.0;
+        return;
+      }
+      happyTimer = 3.2;
+      const r = rng();
+      happyKind = r < 0.45 ? 'wiggle' : r < 0.75 ? 'bow' : 'hop';
+      excitement = Math.max(excitement, 0.9);
+    },
+    onBallDragStart(ballPos: THREE.Vector3) {
+      if (carrying) return;
+      pendingRelease = false;
+      enter('ANTICIPATING');
+      pickPersonality(ballPos);
+      excitement = 1;
+      dropTarget = null;
+    },
+    onBallReleased(ballPos: THREE.Vector3) {
+      if (carrying) return;
+      void ballPos;
+      excitement = 1;
+      if (jumpLeft > 0) {
+        // Decide once we touch down
+        pendingRelease = true;
+        enter('LEAP_OFF_STOOP');
+        return;
+      }
+      chaseTime = 0;
+      eagerness = 0.85 + rng() * 0.3;
+      if (onStep(position)) enter('LEAP_OFF_STOOP');
+      else enter('CHASING');
+    },
+    onBallDragCancelled() {
+      if (carrying) return;
+      pendingRelease = false;
+      if (onStep(position) && Math.hypot(position.x - home().x, position.z - home().z) < 0.1) settle();
+      else beginReturn(true);
+    },
+    update(dtIn: number, elapsed: number, ball: BallSnapshot, isJumping: boolean, cameraPos: THREE.Vector3, cb: BehaviorCallbacks): GaitCommand {
+      const dt = clamp(Number.isFinite(dtIn) ? dtIn : 0, 0, 0.05);
+      stateTime += dt;
+      happyTimer = Math.max(0, happyTimer - dt);
+      burstTimer = Math.max(0, burstTimer - dt);
+      pantTimer = Math.max(0, pantTimer - dt);
+      yawRate *= Math.exp(-6 * dt);
+
+      // Reset command
+      cmd.sitWeight = 0;
+      cmd.playBowWeight = 0;
+      cmd.tippyTapWeight = 0;
+      cmd.headLookWorld = null;
+      cmd.jawOpenRad = carrying ? JAW_CARRY : 0;
+      cmd.pantAmount = carrying ? 0 : Math.min(1, pantTimer / 3);
+
+      // ---------------- In flight: wait for touchdown ----------------
+      if (jumpLeft > 0 || isJumping) {
+        if (jumpLeft > 0) {
+          jumpLeft = Math.max(0, jumpLeft - dt);
+          turnToward(jumpYaw, 7, dt);
+          if (jumpLeft === 0) {
+            position.copy(jumpTo);
+            speed = Math.min(speed, 2.2);
+            const then = afterLand;
+            afterLand = null;
+            if (then) then();
+          }
+        }
+        if (jumpLeft > 0 || isJumping) {
+          cmd.speed = 0;
+          cmd.yawRate = yawRate;
+          cmd.excitement = excitement;
+          if (state === 'ANTICIPATING' && ball.state === 'dragging') cmd.headLookWorld = look.copy(ball.pos);
+          return cmd;
+        }
+      }
+      if (pendingRelease && state === 'LEAP_OFF_STOOP') {
+        pendingRelease = false;
+        if (!onStep(position)) enter('CHASING');
+      }
+
+      // Ground keeping when walking about (never sink into or float above the surface)
+      if (!onStep(position)) position.y = getYardSurface(position.x, position.z).y;
+
+      switch (state) {
+        case 'IDLE_STOOP': {
+          brake(dt);
+          excitement = lerp(excitement, happyTimer > 0 ? 1 : 0.25, 1 - Math.exp(-2 * dt));
+          // Pivot standing up, then fold into the sit once facing the resting heading
+          const restErr = turnToward(restYaw(), 2.8, dt);
+          cmd.sitWeight = restErr > 0.2 ? 0 : 1;
+          if (happyTimer > 0) {
+            if (happyKind === 'wiggle') {
+              cmd.sitWeight = 0;
+              cmd.tippyTapWeight = 1;
+            } else if (happyKind === 'bow' && happyTimer > 1.4) {
+              cmd.sitWeight = 0;
+              cmd.playBowWeight = 1;
+            } else if (happyKind === 'hop' && happyTimer > 3.0 && jumpLeft <= 0) {
+              startJump(cb, position.clone(), position.y + 0.12, 0.36, null);
+              happyKind = 'wiggle';
+            }
+            cmd.pantAmount = Math.max(cmd.pantAmount, 0.8);
+          }
+          // Idle glances: camera, the ball, around the yard
+          glanceTimer -= dt;
+          if (glanceTimer <= 0) {
+            glanceTimer = 2 + rng() * 3.5;
+            const r = rng();
+            glanceAtCamera = r < 0.55;
+            if (!glanceAtCamera) {
+              if (r < 0.8 && ball.state === 'free') glanceTarget.copy(ball.pos);
+              else glanceTarget.set(position.x + (rng() - 0.3) * 4, 0.3, position.z + 1 + rng() * 3);
+            }
+          }
+          cmd.headLookWorld = glanceAtCamera ? look.copy(cameraPos) : look.copy(glanceTarget);
+          break;
+        }
+
+        case 'ANTICIPATING': {
+          excitement = 1;
+          personalityTimer -= dt;
+          if (personalityTimer <= 0 && personality !== 'stepDownHop') {
+            pickPersonality(ball.pos, false);
+          }
+          const bdx = ball.pos.x - position.x;
+          const bdz = ball.pos.z - position.z;
+          const bDist = Math.hypot(bdx, bdz);
+          const ballYaw = bDist > 1e-3 ? Math.atan2(bdx, bdz) : yaw;
+          if (personality === 'stepDownHop' && jumpLeft <= 0 && stateTime > 0.15) {
+            // Hop down onto the lower step, facing the ball
+            const lowZ = SHED.halfD + 0.03 + SHED.steps.treadDepth + 0.13;
+            const to = new THREE.Vector3(clamp(position.x + Math.sin(ballYaw) * 0.12, -0.95, -0.2), SHED.steps.midY, lowZ);
+            startJump(cb, to, SHED.steps.topY + 0.1, 0.34, null);
+            personality = 'tippyTaps';
+          }
+          if (!onStep(position) && bDist > 4.2) {
+            // Trot over toward the ball's shadow, but stay a few metres off
+            steerTo({ x: ball.pos.x, z: ball.pos.z }, 1.2, dt, 2.6);
+          } else {
+            brake(dt);
+            turnToward(ballYaw, 4.5, dt);
+          }
+          if (personality === 'playBow') cmd.playBowWeight = 1;
+          else if (personality === 'bouncyShift') cmd.tippyTapWeight = 0.45 + 0.35 * Math.max(0, Math.sin(elapsed * 4.2));
+          else cmd.tippyTapWeight = 1;
+          if (speed > 0.2) cmd.tippyTapWeight = 0;
+          cmd.headLookWorld = look.copy(ball.pos);
+          cmd.pantAmount = Math.max(cmd.pantAmount, 0.55);
+          break;
+        }
+
+        case 'LEAP_OFF_STOOP': {
+          excitement = 1;
+          if (!onStep(position)) {
+            enter('CHASING');
+            break;
+          }
+          const front = getStepFrontApproach();
+          const bdx = ball.pos.x - front.x;
+          const bdz = ball.pos.z - front.z;
+          const bl = Math.hypot(bdx, bdz) || 1;
+          // Land on the clear apron/lawn in front of the steps, biased toward the ball
+          const to = groundSpot(front.x + (bdx / bl) * 0.35, front.z + Math.max(0.05, (bdz / bl) * 0.35), new THREE.Vector3());
+          const jy = Math.atan2(to.x - position.x, to.z - position.z);
+          const err = turnToward(jy, 9, dt);
+          if (err < 1.2 || stateTime > 0.3) {
+            startJump(cb, to, Math.max(position.y, to.y) + 0.22, 0.42, () => {
+              speed = 1.8;
+              chaseTime = 0;
+              enter('CHASING');
+            });
+          }
+          cmd.headLookWorld = look.copy(ball.pos);
+          break;
+        }
+
+        case 'CHASING': {
+          excitement = 1;
+          chaseTime += dt;
+          if (ball.state === 'dragging') {
+            enter('ANTICIPATING');
+            pickPersonality(ball.pos);
+            break;
+          }
+          if (ball.state === 'carried') {
+            beginReturn(false);
+            break;
+          }
+          const dist = Math.hypot(ball.pos.x - position.x, ball.pos.z - position.z);
+          const lead = clamp(dist / 3.8, 0, 0.45);
+          const target = { x: ball.pos.x + ball.vel.x * lead, z: ball.pos.z + ball.vel.z * lead };
+          const top = clamp(lerp(1.6, 4.5, clamp((dist - 0.4) / 3.5, 0, 1)) * eagerness, 1.2, 4.7);
+          steerTo(target, top, dt, 0.05);
+          mouthPos(tmp);
+          const mouthD = Math.hypot(ball.pos.x - tmp.x, ball.pos.z - tmp.z);
+          const groundY = getYardSurface(position.x, position.z).y;
+          const low = ball.pos.y < groundY + 0.42;
+          // Eager mini-pounce at a still-bouncing ball
+          if (!low && mouthD < 0.7 && jumpLeft <= 0 && rng() < dt * 2) {
+            const to = groundSpot(position.x + fwdX() * 0.35, position.z + fwdZ() * 0.35, new THREE.Vector3());
+            startJump(cb, to, Math.max(position.y, to.y) + 0.2, 0.36, null);
+          }
+          if ((mouthD < CATCH_DIST && low) || (chaseTime > 10 && mouthD < 0.6)) {
+            carrying = true;
+            cb.onCatchBall();
+            startZoomies();
+          }
+          cmd.headLookWorld = look.copy(ball.pos);
+          cmd.jawOpenRad = mouthD < 0.6 ? JAW_CARRY * 0.9 : 0.1;
+          break;
+        }
+
+        case 'ZOOMIES': {
+          excitement = 1;
+          zoomieLeft -= dt;
+          maneuverLeft -= dt;
+          switch (maneuver) {
+            case 'arcSprint':
+            case 'juke':
+            case 'proudTrot': {
+              const d = steerTo(maneuverTarget, maneuverSpeed, dt, maneuver === 'proudTrot' ? 0.1 : -1);
+              if (d < 0.45 || maneuverLeft <= 0) nextManeuver();
+              if (maneuver === 'proudTrot') cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.9, position.z + fwdZ() * 2);
+              break;
+            }
+            case 'joyHop': {
+              if (jumpLeft <= 0 && maneuverLeft > 0.2) {
+                const to = groundSpot(position.x + fwdX() * Math.max(0.35, speed * 0.36), position.z + fwdZ() * Math.max(0.35, speed * 0.36), new THREE.Vector3());
+                startJump(cb, to, Math.max(position.y, to.y) + 0.24, 0.36, null);
+                maneuverLeft = 0.1;
+              } else if (maneuverLeft <= 0) {
+                nextManeuver();
+              }
+              break;
+            }
+            case 'playBowTease': {
+              brake(dt);
+              const cy = Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z);
+              turnToward(cy + 0.35, 5, dt);
+              if (speed < 0.3) cmd.playBowWeight = 1;
+              cmd.headLookWorld = look.copy(cameraPos);
+              if (maneuverLeft <= 0) {
+                maneuver = 'arcSprint';
+                nextManeuver(true);
+                maneuverSpeed = 4.4 * eagerness;
+              }
+              break;
+            }
+          }
+          if (zoomieLeft <= 0 && maneuver !== 'joyHop') {
+            enter('DROP_BALL');
+            dropTarget = sampleVisibleYardPoint(rng, 1.5, doorsOpen);
+            dropPhase = 0;
+            dropTimer = 0;
+          }
+          break;
+        }
+
+        case 'DROP_BALL': {
+          excitement = 0.9;
+          if (!dropTarget) dropTarget = sampleVisibleYardPoint(rng, 1.5, doorsOpen);
+          if (dropPhase === 0) {
+            const d = Math.hypot(dropTarget.x - position.x, dropTarget.z - position.z);
+            const top = d > 1.2 ? 1.8 : lerp(0.5, 1.8, d / 1.2);
+            steerTo(dropTarget, top, dt, 0.0);
+            if (d < 0.3 || stateTime > 8) {
+              dropPhase = 1;
+              dropTimer = 0;
+            }
+          } else if (dropPhase === 1) {
+            brake(dt);
+            dropTimer += dt;
+            // Dip the head toward the ground just ahead
+            cmd.headLookWorld = look.set(position.x + fwdX() * 0.45, position.y - 0.1, position.z + fwdZ() * 0.45);
+            if (dropTimer >= 0.28) {
+              carrying = false;
+              cmd.jawOpenRad = 0.7;
+              cb.onDropBall(mouthPos(tmp).clone(), { x: fwdX(), z: fwdZ() });
+              dropPhase = 2;
+              dropTimer = 0;
+            }
+          } else {
+            brake(dt);
+            dropTimer += dt;
+            cmd.jawOpenRad = 0.45 * (1 - dropTimer / 0.22);
+            cmd.headLookWorld = look.copy(ball.pos);
+            excitement = 1;
+            if (dropTimer >= 0.22) beginReturn(false);
+          }
+          break;
+        }
+
+        case 'RETURNING': {
+          excitement = relocating ? 0.4 : 0.85;
+          if (ball.state === 'dragging') {
+            enter('ANTICIPATING');
+            pickPersonality(ball.pos);
+            break;
+          }
+          const h = home();
+          const toStep = !doorsOpen;
+          if (onStep(position)) {
+            // Already up on the steps
+            if (toStep && Math.hypot(position.x - STEP_POS.x, position.z - STEP_POS.z) < 0.12) {
+              settle();
+              break;
+            }
+            // Hop off toward home (doors opened while sitting, or a re-grab left us on the low step)
+            const target = toStep ? new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z) : groundSpot(h.x, h.z, new THREE.Vector3());
+            const err = turnToward(Math.atan2(target.x - position.x, target.z - position.z), 6, dt);
+            if (err < 0.6 || stateTime > 0.5) {
+              startJump(cb, target, Math.max(position.y, target.y) + (toStep ? 0.1 : 0.16), toStep ? 0.34 : 0.5, null);
+            }
+            break;
+          }
+          if (toStep) {
+            const front = getStepFrontApproach();
+            const fd = Math.hypot(front.x - position.x, front.z - position.z);
+            if (fd >= 0.14) steerTo(front, fd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.6), dt, 0.0);
+            else {
+              brake(dt);
+              const jy = Math.atan2(STEP_POS.x - position.x, STEP_POS.z - position.z);
+              const err = turnToward(jy, 6, dt);
+              if (err < 0.35 && speed < 0.6) {
+                startJump(cb, new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z), SHED.steps.topY + 0.18, 0.44, null);
+              }
+            }
+          } else {
+            const hd = Math.hypot(h.x - position.x, h.z - position.z);
+            if (hd >= 0.08) steerTo({ x: h.x, z: h.z }, hd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.4), dt, 0.0);
+            else {
+              position.set(h.x, h.y, h.z);
+              settle();
+            }
+          }
+          break;
+        }
+      }
+
+      if (burstTimer > 0) excitement = 1;
+      cmd.speed = speed;
+      cmd.yawRate = yawRate;
+      cmd.sitWeight = state === 'IDLE_STOOP' ? cmd.sitWeight : 0;
+      cmd.excitement = excitement;
+      return cmd;
+    },
+  };
+  return controller;
+}
