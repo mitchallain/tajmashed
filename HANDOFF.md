@@ -1,12 +1,26 @@
 # Session Handoff — Taj Ma-Shed (Three.js 3D Showcase)
 
 ## Start Here (Next Session)
-All work is committed on `master` and the working tree is clean. HEAD is `Add loading screen, persisted quality settings, and performance optimizations`, which closes the three original `TODO.md` items (loading experience, `localStorage` quality knobs, performance). Reference photos in `images/` remain local-only (git-ignored; back them up separately).
+**Active work: Interactive Yard Ball Fetch & Biomechanical Canine Gaits** on branch `feat/ball-fetch-canine-gaits` (7 commits on top of `master`; `master` untouched).
+- Plan: `docs/superpowers/plans/2026-12-21-ball-fetch-canine-gaits.md` · Spec: `docs/superpowers/specs/2026-12-21-ball-fetch-canine-gaits-design.md` (both **untracked**; commit them with the branch if wanted).
+- Execution ledger (git-ignored): `.superpowers/sdd/2026-12-21-ball-fetch-canine-gaits/progress.md` — Tasks 1–7 marked complete, plus every `Ruling:` that deviates from the plan (read these first).
+- Status: all 7 plan tasks implemented and committed. `nix develop --command node --test tests/*.test.ts` → 18/18 pass; `nix develop --command npm run build` → clean. CDP run in the full scene: drag → leap → chase → zoomies → drop → return → sit completes in ~9 s, 412–414 draw calls.
 
-The only open item in `TODO.md` is verifying on the real 2016 MacBook Pro. Before starting new work, ask the user:
-1. How it behaves on the 2016 MacBook Pro: which preset was auto-detected (Quality panel note says "Recommended for this device"), FPS / GPU ms via Quality → Show frame rate, and load time. All verification so far was headless Chrome on an RTX 3070 Ti (ANGLE GL-EGL) plus SwiftShader, with CPU throttling to simulate a slow laptop. Tune `PRESETS` / `detectGpu` in `src/settings.ts` based on the answer.
-2. Whether the dog still needs tweaks after seeing it in a real browser (`Pup` preset + orbit).
-3. Whether to pursue the remaining hotspots below (trees GPU cost, dog bake off the main thread).
+### Remaining (in order)
+1. Finish Task 7 step 5 visual checks in the full scene (`?debug&hud=hidden`, `window.__tj.fetch.{startDrag,moveDrag,release,dropBallAt,setDebugPose,getState,getDrawCalls}`): carried-ball fit in the mouth (`BALL_SOCKET` in `src/scene/dog.ts`), guide over brick vs lawn, shadows at night, pointer-cancel / window-blur mid-drag, doors-open fetch to `ASIDE_POS`. One unexplained 404 in the console (probably favicon).
+2. Final whole-branch review (superpowers executing-plans “Final Review”: `review-package` + fresh reviewer on the most capable model, with the plan's Review Focus list + ledger rulings), then fix Critical/Important findings by TDD.
+3. Finish the branch (merge/PR) and ask the user to try it on the 2016 MacBook Pro.
+
+### Tooling left in place (git-ignored / local only)
+- `doglab.html` (excluded via `.git/info/exclude`): 2×2 dog-only lab. `?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=` or `&phases=a,b,c,d` for a side-view phase strip. Serve with `nix develop --command npx vite --port 5180`.
+- `.superpowers/scratch/`: `cdp.mjs` + `steps_fetch.mjs` (headless Chrome CDP driver: `STEPS=$PWD/steps_fetch.mjs node cdp.mjs "<url>" <outdir>`), `gaitcheck*.ts` (foot-slip / grounded stats per speed), `behfuzz.ts` (250-seed fetch fuzz with random grabs, door toggles, `dt` spikes), `dbgpose.ts`.
+- Headless GPU screenshots: `--use-gl=angle --use-angle=gl-egl` (fast). In the lab the first scissor viewport sometimes drops instanced fur shells (a lab artifact; a warm-up render was added).
+
+### Architecture added
+`src/scene/yard.ts` (surfaces, collisions, visibility router), `ball.ts` (drag/physics/guide), `dogSkeleton.ts` (25+2 bones, skin weights, IK, poses), `dogGait.ts` (gaits, foot locking, jumps, springs), `dogBehavior.ts` (fetch AI); `dog.ts` is now one GPU-skinned standing mesh (tail folded in, coat baked through the sit-pose skinning, `vFurRest` unskinned, skinned `customDepthMaterial`); `main.ts` handles pointer capture, the OrbitControls handoff, and the `__tj.fetch` debug API.
+
+### Earlier open item (still open)
+- Verify on the real 2016 MacBook Pro (auto-detected preset, FPS, load time) and tune `PRESETS` / `detectGpu` in `src/settings.ts`.
 
 ---
 
