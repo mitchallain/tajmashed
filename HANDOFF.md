@@ -1,16 +1,14 @@
 # Session Handoff — Taj Ma-Shed (Three.js 3D Showcase)
 
 ## Start Here (Next Session)
-**Active work: Interactive Yard Ball Fetch & Biomechanical Canine Gaits** on branch `feat/ball-fetch-canine-gaits` (11 commits on top of `master`; `master` untouched).
-- Plan: `docs/superpowers/plans/2026-12-21-ball-fetch-canine-gaits.md` · Spec: `docs/superpowers/specs/2026-12-21-ball-fetch-canine-gaits-design.md` (both **untracked** unless committed with the branch).
-- Execution ledger (git-ignored): `.superpowers/sdd/2026-12-21-ball-fetch-canine-gaits/progress.md` — every `Ruling:`, the final-review findings (`final-review.md`) and the deferred minors.
-- Status: plan Tasks 1–7 done, Task 7 step 5 visual checks done, final whole-branch review done and its Important findings fixed. `nix develop --command node --test tests/*.test.ts` → 24/24; `nix develop --command npm run build` → clean. CDP (RTX/ANGLE, quality=high): full fetch ~9–12 s, 412 draws idle / ≤ 422 while dragging, console clean.
-- Final-review fixes: quick tap now hops the ball in place (it used to fly ~5 m toward the camera); a ball resting on the steps (even the pup's seat) is fetched by hopping onto the treads (doors open: from the doorway gap, between the open leaves); an unreachable ball makes the pup give up after 12 s instead of circling forever. Step-5 fix: carried ball re-seated ahead of the muzzle (`BALL_SOCKET` now in `dogSkeleton.ts`, unit-tested); favicon 404 gone.
+**Latest work: Interactive Yard Ball Fetch & Biomechanical Canine Gaits** — merged to `master`.
+- Design reference (intent, modules, world facts, rig, gait table, behavior, decisions, known limitations): **`docs/ball-fetch-and-gaits.md`**. It supersedes the original spec/plan and execution ledger, which were removed after merge.
+- Status: `nix develop --command node --test tests/*.test.ts` → 24/24; `nix develop --command npm run build` → clean. CDP (RTX/ANGLE, quality=high): full fetch ~9–12 s, 412 draws idle / ≤ 422 while dragging, console clean. Verified: carry fit, drop guide over brick/lawn/step, night shadows, doors-open fetch to `ASIDE_POS`, real-mouse drag + blur / pointercancel.
+- Final-review fixes included: quick tap hops the ball in place; a ball resting on the steps is fetched by hopping onto the treads (doors open: from the doorway gap); an unreachable ball makes the pup give up after 12 s.
 
 ### Remaining
-1. Merge / PR decision for the branch (user's call).
-2. Try it on the 2016 MacBook Pro (preset auto-detect, FPS, load time; CPU budget for rig + AI < 0.4 ms/frame unmeasured).
-3. Deferred minors (see ledger): pickup "lurch" along the view ray / drag sensitivity from the low front camera (product call), one-frame paw snap when the dog stops mid-swing, ball pushed ~0.4 m when doors open over it, dead `bounceBall` / `bounceInPlace` API.
+1. Try it on the 2016 MacBook Pro (preset auto-detect, FPS, load time; rig + AI CPU budget < 0.4 ms/frame unmeasured).
+2. Follow-ups listed under "Known limitations" in `docs/ball-fetch-and-gaits.md` (pickup lurch / drag sensitivity is a product call; paw snap on stop; ball pushed when doors open over it; dead `bounceBall`).
 
 ### Tooling left in place (git-ignored / local only)
 - `doglab.html` (excluded via `.git/info/exclude`): 2×2 dog-only lab. `?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=` or `&phases=a,b,c,d` for a side-view phase strip. Serve with `nix develop --command npx vite --port 5180`.

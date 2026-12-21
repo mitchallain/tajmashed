@@ -1,0 +1,168 @@
+# Yard Ball Fetch & Canine Gaits
+
+Design reference for the interactive ball fetch and the skinned, walking/galloping dog. This
+consolidates the original design spec, the implementation plan, and the decisions taken while
+building and reviewing it (merged to `master` 2026-12-21).
+
+## Intent
+
+Click and hold the yard ball to lift it to a fixed height and drag it anywhere in the yard (with
+a ground-projection guide); release it and the pup leaps off the stoop, chases and catches it,
+tears around in random zoomies, drops it somewhere new, and runs back to sit.
+
+Two qualities make it work:
+1. **Organic randomness** – anticipation style, gait choice, speed bursts, zoomie paths, hops,
+   drop spots and return cadence vary every round.
+2. **Lifelike locomotion** – a quadruped gait/IK engine tuned to this dog's short-legged,
+   long-backed corgi/terrier build, continuous across sit, stand, play bow, walk, trot, canter,
+   rotary gallop and jumps, without losing the photo-matched scruffy coat or laptop performance.
+
+**Non-goals:** physics engines, audio, the dog entering the shed, camera follow (the camera stays
+user-controlled; OrbitControls only pauses while the ball is being dragged).
+
+**Anti-goals (treat as bugs):** stiff-backed "wind-up toy" running, foot sliding or paws through
+the steps, fur swimming / joint seams, a ball stuck in the shed / behind the fence / under the
+steps, draw-call regressions or static T-pose shadows.
+
+## Modules
+
+| File | Role |
+|------|------|
+| `src/scene/yard.ts` | Surface heights, bounds, obstacle collision, shed/steps/liriope/door visibility-graph router, step approach, random visible-yard points |
+| `src/scene/ball.ts` | `BallController` (`'free' \| 'dragging' \| 'carried'`), drag-plane projection, flick/tap handling, analytic bounce/roll physics, drop guide meshes |
+| `src/scene/dogSkeleton.ts` | 25 body + 2 head/jaw bones, rest landmarks, analytic skin weights, FK + bone matrices, two-bone leg IK (`solveLeg`), sit / stand / play-bow poses, head landmarks (`EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `JAW_HINGE`) |
+| `src/scene/dogGait.ts` | Gait oscillator (walk/trot/canter/rotary gallop), stance foot locking + swing arcs, jumps, tippy-taps, tail/ear/tag springs, jaw/pant |
+| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG |
+| `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
+| `src/main.ts` | Pointer capture + OrbitControls handoff, dog ↔ ball ↔ doors frame sync, `?debug` harness |
+
+Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
+explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
+(`nix develop --command node --test tests/*.test.ts`, 24 tests).
+
+## World facts (Y-up, metres)
+
+- Lawn `y = 0`, brick apron `y = 0.045` (`x ∈ [-1.98, 2.75]`, `z ∈ [1.78, 2.52]`), lower step
+  `y = 0.16`, top step `y = 0.30`. Ball radius `0.068`, drag height `BALL_DRAG_Y = 1.15`.
+- Drag / physics bounds `YARD_BOUNDS`: `x ∈ [-6.8, 7.6]`, `z ∈ [-4.6, 10.5]`. Zoomies and drops
+  stay in `VISIBLE_YARD_BOUNDS` (`x ∈ [-5.0, 5.2]`, `z ∈ [2.7, 8.6]`) so they're visible from the
+  front/quarter cameras.
+- Homes: `STEP_POS` (top step, yaw −0.82) with doors closed, `ASIDE_POS` `(0.68, 0.045, 2.22)`
+  (bricks right of the steps, yaw −1.27) with doors open.
+- Open doors swing out 0.62π; their keep-outs are circles `r = 0.62` at `(hinge x, halfD + 0.42)`
+  and they cover the front of the steps.
+
+## Ball
+
+- **Grab:** decided in a window capture-phase `pointerdown` (so `controls.enabled = false` is set
+  before OrbitControls sees the event); pointer capture on the canvas, `grab`/`grabbing` cursors.
+- **Drag:** ball eases up to `y = 1.15`; x/z follow the pointer ray's hit on that plane, clamped to
+  the yard and pushed off obstacles. Shallow / upward rays fall back to a horizontal projection
+  (never NaN or behind the camera); cameras below the plane use the ground hit.
+- **Tap vs drag:** the ball only follows the pointer once the press moves ≥ `TAP_MAX_PX` (6 px) or
+  lasts ≥ `TAP_MAX_SEC` (0.18 s). A tap therefore lifts and pops the ball (`vy = 2.2`, small random
+  nudge) where it lies, and still starts a fetch.
+- **Release:** flicked within the last 80 ms → keeps smoothed horizontal velocity (≤ 4.2 m/s);
+  paused → drops straight down.
+- **Cancel** (`pointercancel`, `lostpointercapture`, window `blur`): one idempotent handler
+  restores controls, hides the guide, drops the ball, and sends the dog home (a lost pointer is
+  not a throw).
+- **Guide:** dashed vertical line + soft contact shadow + ring at the surface under the ball, plus
+  a faint `depthTest: false` ghost ring so the spot reads through tall grass (+1 draw while
+  dragging). All `noAO`, non-shadow-casting, non-raycastable.
+- **Physics:** gravity 9.81; lawn restitution 0.48 / roll damping 3.2 s⁻¹, brick & steps 0.64 /
+  1.1 s⁻¹; walls 0.6; rolling spin from velocity; step risers handled by height comparison so a
+  ball can land on treads. Carried ball locks to the mouth socket.
+
+## Dog rig
+
+- Standing rest pose (withers ~0.245 m), separated limbs for clean armpits/groin. 25 body bones:
+  pelvis, lumbar, thorax, neck, head anchor, tail0–3, four 4-bone legs; head + jaw as a 2-bone
+  skinned head mesh. Tail and harness straps are folded into single skinned draws.
+- Analytic 4-weight skinning from bone capsules with region affinity (legs never pull across,
+  harness only thorax + neck, tufts weighted at their root).
+- Skinning is injected into skin, fur-shell, tuft, harness and depth materials. **`vFurRest` stays
+  the unskinned rest position** so the Worley fur pattern never swims. Every skinned caster has a
+  skinned `customDepthMaterial`. Skinned meshes set `userData.noAO` (GTAO's normal pass can't
+  skin and drew a rest-pose ghost).
+- Coat markings are baked by carrying each standing vertex through the sit-pose skinning into the
+  original seated bake, so the page-load sit matches the photo-tuned coat exactly.
+- **Ball carry:** `BALL_SOCKET = (0, -0.026, 0.132)` head-local with the jaw at `JAW_CARRY = 0.6`
+  rad. The ball (much bigger than the gape) sits ahead of the muzzle, the nose resting on it, both
+  jaws gripping its rear, its top below the eyes (unit-tested in `dogSkeleton.test.ts`).
+
+## Gait engine
+
+Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
+
+| Gait | m/s | Stride Hz | Footfalls (LH, LF, RH, RF) | Duty β (table) |
+|------|-----|-----------|----------------------------|----------------|
+| Walk | 0.15–0.85 | 1.7–2.3 | 0, .25, .5, .75 (4-beat lateral) | 0.68 → 0.56 |
+| Trot | 0.85–2.15 | 2.3–3.3 | 0, .5, .5, 0 (diagonal) | 0.54 → 0.38 |
+| Canter | 2.15–3.05 | 3.3–3.9 | right lead 0, .28, .28, .58 | 0.38 → 0.30 |
+| Rotary gallop | 3.05–4.70 | 3.9–4.8 | right lead 0, .62, .14, .48 | 0.30 → 0.21 |
+
+- Inside-lead switching on curves; ±4% per-stride jitter.
+- **Effective duty factor = min(β, stance sweep · f / v)** with stance sweeps fore 0.19 m / hind
+  0.165 m: the table's speeds imply ~0.28 m sweeps for 0.19 m legs, which would force foot
+  sliding. Consequence: canter/gallop show more airborne time than the table. Measured stance slip:
+  0 at walk/trot, ≤ 0.025 m canter/gallop.
+- Gait regime comes from the commanded speed; landing prediction from measured root velocity.
+- Stance feet are locked in world space; swings follow asymmetric arcs; landing targets are
+  clamped to leg reach; pastern/metatarsus pendulum rotation; bounce lowest at mid-stance.
+- Ballistic jumps from exact `from → to` targets (stoop leaps, step hops, pounces). Springs are
+  sub-stepped (≤ 16 ms) and NaN-guarded; everything stays finite at `dt = 0.05` with 180° turns.
+
+## Fetch behavior (`dogBehavior.ts`)
+
+```
+IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─catch→ ZOOMIES (2.5–6.5 s)
+     ▲                                                                       │
+     └──────────── RETURNING ◄──────────── DROP_BALL ◄───────────────────────┘
+```
+
+- Grabbing a free ball during IDLE, CHASING or RETURNING goes straight to ANTICIPATING; a release
+  mid-jump is deferred until touchdown.
+- **ANTICIPATING:** per-grab personality (tippy-taps, play bow, bouncy weight shifts, hop down to
+  the lower step); trots toward a far-away ball's shadow but keeps ~2.6 m off.
+- **CHASING:** lead-predicts a rolling ball; catch when the mouth point (0.24 m ahead, 0.26 m up)
+  is within 0.28 m and the ball is < 0.42 m above the ground under the dog. Mini-pounces at a
+  still-bouncing ball.
+  - *Ball resting on a step tread:* the steps block a ground-level reach, so the dog runs to a
+    clear approach (front of the steps; the doorway gap `(door.centerX, halfD + 1.32)` when the
+    doors are open, so the hop passes between the open leaves), hops onto the treads at a perch one
+    mouth-length from the ball, catches it, and hops down before the zoomies.
+  - *Unreachable ball:* after 10 s a near-miss (< 0.6 m) counts as a catch; after 12 s the dog
+    gives up and goes home (grab the ball again to restart).
+- **ZOOMIES:** arc sprints, jukes, proud trots, joy hops, play-bow teases; clicking the dog adds a
+  hop / speed burst.
+- **DROP_BALL:** random visible-yard spot ≥ 1.5 m from the steps; slows, dips head, releases.
+- **RETURNING:** gallop or bouncy trot home; with doors closed approaches from the front and hops
+  onto the top step; pivots standing before folding into the sit.
+- Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
+  liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
+  bare obstacle (250-seed fuzz: no stuck dogs).
+
+## Debug & verification
+
+- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment`)
+  and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`, `startDrag(x, z)`, `moveDrag(x, z)`,
+  `release()`, `setDebugPose(pose, speed?, phase?)` (`sit|stand|playBow|walk|trot|canter|gallop|jump`),
+  `getDrawCalls()`.
+- Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460
+  budget); full fetch cycle 9–12 s; clean console.
+- Local-only tooling (git-ignored): `doglab.html` dog-only lab, `.superpowers/scratch/` CDP driver
+  and fuzzers (see `HANDOFF.md`).
+
+## Known limitations / follow-ups
+
+- Picking the ball up moves it 2–5.5 m along the view ray to the drag plane (on screen it stays
+  under the cursor); drag is very sensitive from the low front camera. Spec-prescribed; a grab
+  offset or adaptive drag height would need a product decision.
+- A paw mid-swing snaps to the ground in one frame when the dog stops (`dogGait.ts` forced stance
+  below 0.12 m/s).
+- A ball resting inside a door-swing circle is pushed up to ~0.4 m in one step when the doors open.
+- The pup's existing step-aside hop (doors toggled while sitting) clips the opening right leaf.
+- No ball–dog collision; the dog's hit proxy can occlude a ball lying right beside it.
+- `EnvironmentController.bounceBall` / `ball.bounceInPlace()` are unused.
+- CPU cost of rig + AI (target < 0.4 ms/frame) and the 2016 MacBook Pro experience are unmeasured.
