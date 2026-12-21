@@ -433,36 +433,122 @@ async function boot(): Promise<void> {
   }
 
   let pointerDownPos = { x: 0, y: 0 };
+  const ball = environment.ball;
+
+  function rayAt(clientX: number, clientY: number): THREE.Ray {
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    return raycaster.ray;
+  }
+
+  // --- Ball dragging: click-and-hold lifts the ball to a fixed height; release = fetch! ---
+  const drag = { active: false, pointerId: -1, downAt: 0, downX: 0, downY: 0 };
+
+  function setCursor(mode: 'grab' | 'grabbing' | 'pointer' | null): void {
+    canvas.classList.toggle('grab', mode === 'grab');
+    canvas.classList.toggle('grabbing', mode === 'grabbing');
+    canvas.classList.toggle('pointer', mode === 'pointer');
+  }
+
+  function endBallDrag(e: PointerEvent): void {
+    const now = performance.now() / 1000;
+    const dist = Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY);
+    const wasQuickTap = dist < 6 && now - drag.downAt < 0.18;
+    drag.active = false;
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen);
+    ball.endDrag(now, wasQuickTap, shed.doorsOpen);
+    controls.enabled = true;
+    setCursor(null);
+    dog.onBallReleased(ball.position);
+  }
+
+  /** Pointer cancel / window blur mid-drag: never leave orbit controls deadlocked. */
+  function finishCancelledDrag(): void {
+    if (!drag.active) return;
+    drag.active = false;
+    if (drag.pointerId >= 0 && canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+    ball.cancelDrag(shed.doorsOpen);
+    dog.onBallDragCancelled();
+    controls.enabled = true;
+    setCursor(null);
+  }
+
+  // Capture phase on the window so the grab is decided before OrbitControls sees the event
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.target !== canvas || e.button !== 0 || drag.active) return;
+      if (ball.state !== 'free' || hitInteractive(e.clientX, e.clientY) !== 'ball') return;
+      const now = performance.now() / 1000;
+      if (!ball.beginDrag(ball.position.x, ball.position.z, now)) return;
+      drag.active = true;
+      drag.pointerId = e.pointerId;
+      drag.downAt = now;
+      drag.downX = e.clientX;
+      drag.downY = e.clientY;
+      controls.enabled = false;
+      camTween = null;
+      canvas.setPointerCapture(e.pointerId);
+      setCursor('grabbing');
+      ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen);
+      dog.onBallDragStart(ball.position);
+    },
+    { capture: true }
+  );
 
   canvas.addEventListener('pointerdown', (e) => {
     pointerDownPos = { x: e.clientX, y: e.clientY };
   });
 
   canvas.addEventListener('pointerup', (e) => {
+    if (drag.active) {
+      if (e.pointerId === drag.pointerId) endBallDrag(e);
+      return;
+    }
     const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     if (dist > 6) return; // Was an orbit drag, not a click
 
     const tag = hitInteractive(e.clientX, e.clientY);
     if (tag === 'door') {
       setDoorsState(!shed.doorsOpen);
-    } else if (tag === 'dog') {
-      dog.triggerHappy();
-    } else if (tag === 'ball') {
-      environment.bounceBall();
+    } else if (tag === 'dog' || tag === 'ball') {
+      // Clicking the pup (or the ball in its mouth) gets an excited wiggle / hop / burst
       dog.triggerHappy();
     }
   });
 
+  canvas.addEventListener('pointercancel', finishCancelledDrag);
+  canvas.addEventListener('lostpointercapture', (e) => {
+    if (drag.active && e.pointerId === drag.pointerId) finishCancelledDrag();
+  });
+  window.addEventListener('blur', finishCancelledDrag);
+
   // Hover raycasts are throttled to one per animation frame
   let hoverPending: { x: number; y: number } | null = null;
   canvas.addEventListener('pointermove', (e) => {
+    if (drag.active) {
+      if (e.pointerId === drag.pointerId) ball.updateDragFromRay(rayAt(e.clientX, e.clientY), performance.now() / 1000, shed.doorsOpen);
+      return;
+    }
     if (e.buttons !== 0) {
-      canvas.classList.remove('pointer');
+      setCursor(null);
       hoverPending = null;
       return;
     }
     hoverPending = { x: e.clientX, y: e.clientY };
   });
+
+  // Dog <-> ball frame sync
+  const ballSnapshot = { state: ball.state, pos: ball.position, vel: ball.velocity };
+  const fetchCallbacks = {
+    onCatchBall: () => ball.attachToMouth(),
+    onDropBall: (p: THREE.Vector3, fwd: { x: number; z: number }) => ball.dropFromMouth(p, fwd),
+  };
+  const mouthPos = new THREE.Vector3();
+  const mouthQuat = new THREE.Quaternion();
 
   // ===========================================================================
   // 6. SHADER WARM-UP, RESIZE & ANIMATION LOOP
@@ -515,14 +601,19 @@ async function boot(): Promise<void> {
 
     if (hoverPending) {
       const tag = hitInteractive(hoverPending.x, hoverPending.y);
-      canvas.classList.toggle('pointer', tag !== null);
+      setCursor(tag === 'ball' && ball.state === 'free' ? 'grab' : tag !== null ? 'pointer' : null);
       hoverPending = null;
     }
 
     shed.update(dt);
-    dog.update(dt, elapsed);
+    ballSnapshot.state = ball.state;
+    dog.update(dt, elapsed, ballSnapshot, camera.position, fetchCallbacks);
+    if (dog.carryingBall) {
+      dog.getMouthBallTransform(mouthPos, mouthQuat);
+      ball.syncCarriedTransform(mouthPos, mouthQuat);
+    }
     environment.syncSun(lighting.sunLight);
-    environment.update(dt, elapsed);
+    environment.update(dt, elapsed, shed.doorsOpen);
     lighting.update(elapsed);
 
     controls.update();
@@ -559,7 +650,41 @@ async function boot(): Promise<void> {
 
   // ?debug exposes internals for profiling from the console / automation
   if (urlParams.has('debug')) {
-    Object.assign(window, { __tj: { renderer, scene, camera, quality, dog, environment, getSettings: () => settings } });
+    const down = new THREE.Vector3(0, -1, 0);
+    const fetch = {
+      getState: () => ({
+        behavior: dog.behaviorState,
+        carrying: dog.carryingBall,
+        ball: ball.state,
+        ballPos: ball.position.toArray(),
+        dogPos: dog.group.position.toArray(),
+        dogYaw: dog.group.rotation.y,
+      }),
+      /** Drop the ball from the drag height at (x, z) and send the pup after it. */
+      dropBallAt: (x: number, z: number) => {
+        if (ball.state === 'carried') return false;
+        ball.dropAt(x, z);
+        dog.onBallReleased(ball.position);
+        return true;
+      },
+      /** Lift the ball as if grabbed and hold it over (x, z) (shows the drop guide). */
+      startDrag: (x: number, z: number) => {
+        const now = performance.now() / 1000;
+        if (!ball.beginDrag(x, z, now)) return false;
+        ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), now, shed.doorsOpen);
+        dog.onBallDragStart(ball.position);
+        return true;
+      },
+      moveDrag: (x: number, z: number) => ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), performance.now() / 1000, shed.doorsOpen),
+      release: () => {
+        if (ball.state !== 'dragging') return;
+        ball.endDrag(performance.now() / 1000 + 1, false, shed.doorsOpen);
+        dog.onBallReleased(ball.position);
+      },
+      setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
+      getDrawCalls: () => quality.stats.drawCalls,
+    };
+    Object.assign(window, { __tj: { renderer, scene, camera, quality, dog, environment, fetch, getSettings: () => settings } });
   }
   await loader.finish();
 }

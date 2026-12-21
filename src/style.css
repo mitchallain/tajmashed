@@ -33,6 +33,15 @@ body,
   cursor: pointer;
 }
 
+#scene-canvas.grab {
+  cursor: grab;
+}
+
+#scene-canvas.grabbing,
+#scene-canvas.grabbing:active {
+  cursor: grabbing;
+}
+
 .hud-title {
   position: fixed;
   top: 20px;
