@@ -429,16 +429,15 @@ export function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const idx: number[] = [];
   let off = 0;
   for (const g of geos) {
-    const gi = g.index ? g : g;
-    const p = gi.attributes.position;
-    const n = gi.attributes.normal;
-    const u = gi.attributes.uv;
+    const p = g.attributes.position;
+    const n = g.attributes.normal;
+    const u = g.attributes.uv;
     for (let i = 0; i < p.count; i++) {
       pos.push(p.getX(i), p.getY(i), p.getZ(i));
       nor.push(n.getX(i), n.getY(i), n.getZ(i));
       uv.push(u ? u.getX(i) : 0, u ? u.getY(i) : 0);
     }
-    if (gi.index) for (let i = 0; i < gi.index.count; i++) idx.push(gi.index.getX(i) + off);
+    if (g.index) for (let i = 0; i < g.index.count; i++) idx.push(g.index.getX(i) + off);
     else for (let i = 0; i < p.count; i++) idx.push(i + off);
     off += p.count;
   }

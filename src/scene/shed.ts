@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { SHED, roofYAtX } from './dimensions';
+import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 
 export interface ShedController {
@@ -54,7 +55,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const sidingMat = new THREE.MeshStandardMaterial({
     map: textures.sidingColor,
     bumpMap: textures.sidingBump,
-    bumpScale: 0.008,
+    bumpScale: 0.35,
     roughness: 0.78,
     metalness: 0.02,
   });
@@ -77,14 +78,14 @@ export function createShed(textures: TextureBundle): ShedController {
   const metalRoofMat = new THREE.MeshStandardMaterial({
     map: textures.metalRoofColor,
     roughnessMap: textures.metalRoofRoughness,
-    roughness: 0.5,
-    metalness: 0.55,
+    roughness: 0.54,
+    metalness: 0.52,
   });
 
   const beadboardMat = new THREE.MeshStandardMaterial({
     map: textures.beadboardColor,
     bumpMap: textures.beadboardBump,
-    bumpScale: 0.012,
+    bumpScale: 0.45,
     roughness: 0.58,
     metalness: 0.02,
   });
@@ -133,7 +134,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const cinderMat = new THREE.MeshStandardMaterial({
     map: textures.cinderblockColor,
     bumpMap: textures.cinderblockBump,
-    bumpScale: 0.015,
+    bumpScale: 0.55,
     roughness: 0.92,
   });
 
@@ -149,7 +150,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const lvpMat = new THREE.MeshStandardMaterial({
     map: textures.lvpColor,
     bumpMap: textures.lvpBump,
-    bumpScale: 0.006,
+    bumpScale: 0.35,
     roughnessMap: textures.lvpRoughness,
     roughness: 0.44,
     metalness: 0.04,
@@ -158,7 +159,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const sheetrockMat = new THREE.MeshStandardMaterial({
     map: textures.sheetrockColor,
     bumpMap: textures.sheetrockBump,
-    bumpScale: 0.004,
+    bumpScale: 0.2,
     roughness: 0.84,
     metalness: 0.0,
   });
@@ -166,7 +167,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const rafterMat = new THREE.MeshStandardMaterial({
     map: textures.rafterWoodColor,
     bumpMap: textures.rafterWoodBump,
-    bumpScale: 0.01,
+    bumpScale: 0.45,
     roughness: 0.76,
     metalness: 0.02,
   });
@@ -241,15 +242,7 @@ export function createShed(textures: TextureBundle): ShedController {
     lenScale: number;
   }
   const brickSpecs: BrickSpec[] = [];
-  const brng = (() => {
-    let a = 77031;
-    return () => {
-      a = (a + 0x6d2b79f5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  })();
+  const brng = mulberry32(77031);
   // Running-bond field (bricks laid flat, long side parallel to the facade)
   const fieldRows = Math.floor((apronZ1 - apronZ0 - brickD - jointW) / (brickD + jointW));
   for (let r = 0; r < fieldRows; r++) {
@@ -953,13 +946,9 @@ export function createShed(textures: TextureBundle): ShedController {
     });
     for (const sideZ of [1, -1]) {
       const face = new THREE.Mesh(faceGeo, doorMat);
-      if (sideZ > 0) {
-        face.position.z = leafT * 0.5 - faceT;
-      } else {
-        face.rotation.y = Math.PI;
-        face.scale.x = -1;
-        face.position.z = -leafT * 0.5 + faceT;
-      }
+      // ExtrudeGeometry bevels both front and back caps symmetrically, so translating
+      // without negative scaling keeps outward normals and triangle winding intact.
+      face.position.z = sideZ > 0 ? leafT * 0.5 - faceT : -leafT * 0.5 + 0.004;
       leafBody.add(face);
     }
 
@@ -1448,23 +1437,24 @@ export function createShed(textures: TextureBundle): ShedController {
 
     // Metal rake drip-edge trim capping the white fascia
     const frontDrip = new THREE.Mesh(
-      new THREE.BoxGeometry(slopeLen + 0.04, 0.026, 0.044),
+      new THREE.BoxGeometry(slopeLen + 0.04, 0.024, 0.036),
       metalRoofMat
     );
     frontDrip.position.set(
       side * slopeLen * 0.5,
-      0.018,
-      totalRoofZ * 0.5 + 0.016
+      0.02,
+      totalRoofZ * 0.5 + 0.014
     );
     slopePivot.add(frontDrip);
 
     const backDrip = frontDrip.clone();
-    backDrip.position.z = -totalRoofZ * 0.5 - 0.016;
+    backDrip.position.z = -totalRoofZ * 0.5 - 0.014;
     slopePivot.add(backDrip);
 
     // 6. Side eave fascia board (vertical plumb cut along outer edge)
     const eaveEdgeX = side * halfSpanX;
     const eaveEdgeY = roofYAtX(halfSpanX) + 0.025;
+    const eaveBotY = eaveEdgeY - SHED.fasciaHeight + 0.004;
     const eaveFascia = new THREE.Mesh(
       new THREE.BoxGeometry(SHED.fasciaThickness, SHED.fasciaHeight, totalRoofZ + 0.04),
       trimWhiteMat
@@ -1478,30 +1468,50 @@ export function createShed(textures: TextureBundle): ShedController {
     eaveFascia.receiveShadow = true;
     roofGroup.add(eaveFascia);
 
-    // Clean boxed eave return soffit tucked neatly behind the front & back rake fascia (IMG_3781!)
+    // Clean horizontal boxed eave return soffit spanning the full roof depth (no front/back corner gap)
     const eaveReturn = new THREE.Mesh(
-      new THREE.BoxGeometry(SHED.sideOverhang - 0.01, 0.022, SHED.depth + 0.04),
+      new THREE.BoxGeometry(SHED.sideOverhang, 0.022, totalRoofZ + 0.02),
       trimWhiteMat
     );
     eaveReturn.position.set(
-      side * (SHED.halfW + SHED.sideOverhang * 0.5 - 0.005),
-      eaveEdgeY - SHED.fasciaHeight + 0.014,
-      0
+      side * (SHED.halfW + SHED.sideOverhang * 0.5),
+      eaveBotY + 0.011,
+      roofCenterZ
     );
     eaveReturn.receiveShadow = true;
     roofGroup.add(eaveReturn);
 
-    // Front gable-corner eave return end-cap (clean white triangle/block seen in IMG_3781)
-    const cornerCap = new THREE.Mesh(
-      new THREE.BoxGeometry(SHED.sideOverhang + 0.02, SHED.fasciaHeight * 0.78, 0.028),
-      trimWhiteMat
-    );
-    cornerCap.position.set(
-      side * (SHED.halfW + SHED.sideOverhang * 0.5),
-      eaveEdgeY - SHED.fasciaHeight * 0.58,
-      SHED.halfD + SHED.frontOverhang - 0.01
-    );
-    roofGroup.add(cornerCap);
+    // Roof-rake-mitered eave return end-caps at both front and back gable corners (IMG_3781)
+    const xInner = side * SHED.halfW;
+    const xOuter = side * (halfSpanX + 0.012);
+    const yInnerTop = roofYAtX(SHED.halfW) - 0.015;
+    const yOuterTop = eaveEdgeY - 0.015;
+    const capShape = new THREE.Shape();
+    capShape.moveTo(Math.min(xInner, xOuter), eaveBotY);
+    capShape.lineTo(Math.max(xInner, xOuter), eaveBotY);
+    if (side > 0) {
+      capShape.lineTo(xOuter, yOuterTop);
+      capShape.lineTo(xInner, yInnerTop);
+    } else {
+      capShape.lineTo(xInner, yInnerTop);
+      capShape.lineTo(xOuter, yOuterTop);
+    }
+    capShape.closePath();
+    const capGeo = new THREE.ExtrudeGeometry(capShape, {
+      depth: SHED.fasciaThickness,
+      bevelEnabled: false,
+    });
+    const frontCap = new THREE.Mesh(capGeo, trimWhiteMat);
+    frontCap.position.z = SHED.halfD + SHED.frontOverhang - 0.006;
+    frontCap.castShadow = true;
+    frontCap.receiveShadow = true;
+    roofGroup.add(frontCap);
+
+    const backCap = new THREE.Mesh(capGeo, trimWhiteMat);
+    backCap.position.z = -SHED.halfD - SHED.backOverhang - SHED.fasciaThickness + 0.006;
+    backCap.castShadow = true;
+    backCap.receiveShadow = true;
+    roofGroup.add(backCap);
 
     roofGroup.add(slopePivot);
   }
@@ -1559,14 +1569,12 @@ export function createShed(textures: TextureBundle): ShedController {
     fixture.add(lens);
     roofGroup.add(fixture);
 
-    // Warm downward SpotLight casting dramatic pools onto the front siding & doors at dusk/night
-    // Aimed down-and-out so the facade is washed at a grazing angle (soft scallop
-    // like IMG_0583) instead of a hot spot right under the fixture.
-    const spot = new THREE.SpotLight(0xffd59a, 0, 9, Math.PI * 0.4, 0.85, 2);
+    // Warm downward SpotLight casting soft scallops onto the front siding & doors at dusk/night
+    const spot = new THREE.SpotLight(0xffd59a, 0, 7.5, Math.PI * 0.32, 0.85, 2);
     spot.position.set(lx, ly - 0.04, lz);
     spot.castShadow = false; // Directional sun/moon handles primary shadows cleanly without perf hit
     const target = new THREE.Object3D();
-    target.position.set(lx * 0.9, 0, SHED.halfD + 0.9);
+    target.position.set(lx * 0.9, 0, SHED.halfD + 0.65);
     group.add(target);
     spot.target = target;
     group.add(spot);
@@ -1724,8 +1732,8 @@ export function createShed(textures: TextureBundle): ShedController {
   pendantGroup.add(bulb);
   interiorGroup.add(pendantGroup);
 
-  const interiorLight = new THREE.PointLight(0xffd291, 0.4, 7.5, 1.4);
-  interiorLight.position.set(0, gablePeakY - 0.80, -0.1);
+  const interiorLight = new THREE.PointLight(0xffd291, 0.4, 4.4, 1.6);
+  interiorLight.position.set(0, gablePeakY - 0.85, -0.15);
   interiorGroup.add(interiorLight);
 
   // Light switch plate right beside the door inside
@@ -1774,13 +1782,19 @@ export function createShed(textures: TextureBundle): ShedController {
   pegboard.position.set(0, benchH + 0.58, -benchD * 0.5 + 0.02);
   benchGroup.add(pegboard);
 
-  // Subtle wood frame around pegboard
+  // Subtle wood frame around pegboard (all four sides)
   const pegFrameTop = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.028, 0.026), butcherTopMat);
   pegFrameTop.position.set(0, benchH + 0.94, -benchD * 0.5 + 0.022);
   benchGroup.add(pegFrameTop);
   const pegFrameBot = pegFrameTop.clone();
   pegFrameBot.position.y = benchH + 0.22;
   benchGroup.add(pegFrameBot);
+  const pegFrameSide = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.72, 0.026), butcherTopMat);
+  pegFrameSide.position.set(-0.866, benchH + 0.58, -benchD * 0.5 + 0.022);
+  benchGroup.add(pegFrameSide);
+  const pegFrameRight = pegFrameSide.clone();
+  pegFrameRight.position.x = 0.866;
+  benchGroup.add(pegFrameRight);
 
   // Hanging hand tools on pegboard (carpenter's square, wrenches, screwdrivers, hand saw, hammer)
   const toolZ = -benchD * 0.5 + 0.042;

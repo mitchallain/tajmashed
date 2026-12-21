@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mulberry32 } from './noise';
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -6,18 +7,6 @@ function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingCo
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
   return [canvas, ctx];
-}
-
-// Deterministic pseudo-random helper for consistent procedural textures
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 function configureTexture(
@@ -47,8 +36,6 @@ export interface TextureBundle {
   metalRoofRoughness: THREE.CanvasTexture;
   beadboardColor: THREE.CanvasTexture;
   beadboardBump: THREE.CanvasTexture;
-  brickColor: THREE.CanvasTexture;
-  brickBump: THREE.CanvasTexture;
   brickFaceColor: THREE.CanvasTexture;
   brickFaceBump: THREE.CanvasTexture;
   gravelColor: THREE.CanvasTexture;
@@ -61,12 +48,7 @@ export interface TextureBundle {
   rafterWoodColor: THREE.CanvasTexture;
   rafterWoodBump: THREE.CanvasTexture;
   sheathingColor: THREE.CanvasTexture;
-  cedarFenceColor: THREE.CanvasTexture;
-  cedarFenceBump: THREE.CanvasTexture;
-  lawnColor: THREE.CanvasTexture;
-  lawnBump: THREE.CanvasTexture;
   barkColor: THREE.CanvasTexture;
-  barkBump: THREE.CanvasTexture;
   cinderblockColor: THREE.CanvasTexture;
   cinderblockBump: THREE.CanvasTexture;
   ballColor: THREE.CanvasTexture;
@@ -108,12 +90,12 @@ export function createTextures(): TextureBundle {
     sidCtx.fillRect(0, 0, 512, 256);
   }
 
-  // 2. Painted charcoal craftsman door texture
+  // 2. Painted medium-gray craftsman door texture (IMG_3781.heic)
   const [doorC, doorCtx] = makeCanvas(256, 512);
   const [doorB, doorBCtx] = makeCanvas(256, 512);
   {
     const rng = mulberry32(202);
-    doorCtx.fillStyle = '#6e7073';
+    doorCtx.fillStyle = '#797c80';
     doorCtx.fillRect(0, 0, 256, 512);
     doorBCtx.fillStyle = '#808080';
     doorBCtx.fillRect(0, 0, 256, 512);
@@ -121,7 +103,7 @@ export function createTextures(): TextureBundle {
       const x = rng() * 256;
       const w = 1 + rng() * 2;
       const d = (rng() - 0.5) * 9;
-      doorCtx.fillStyle = `rgba(${110 + d},${112 + d},${115 + d},0.22)`;
+      doorCtx.fillStyle = `rgba(${121 + d},${124 + d},${128 + d},0.22)`;
       doorCtx.fillRect(x, 0, w, 512);
       const bv = 128 + d * 2;
       doorBCtx.fillStyle = `rgba(${bv},${bv},${bv},0.28)`;
@@ -173,57 +155,7 @@ export function createTextures(): TextureBundle {
     }
   }
 
-  // 5. Red clay brick paver walkway (IMG_3781.heic)
-  const [brkC, brkCtx] = makeCanvas(512, 512);
-  const [brkB, brkBCtx] = makeCanvas(512, 512);
-  {
-    const rng = mulberry32(505);
-    // Sandy mortar bed
-    brkCtx.fillStyle = '#9a8c7e';
-    brkCtx.fillRect(0, 0, 512, 512);
-    brkBCtx.fillStyle = '#383838';
-    brkBCtx.fillRect(0, 0, 512, 512);
-
-    const rows = 8;
-    const cols = 4;
-    const rowH = 512 / rows;
-    const colW = 512 / cols;
-    const gap = 5;
-
-    for (let r = 0; r < rows; r++) {
-      const offset = (r % 2) * (colW * 0.5);
-      for (let c = -1; c <= cols; c++) {
-        const x = c * colW + offset + gap * 0.5;
-        const y = r * rowH + gap * 0.5;
-        const w = colW - gap;
-        const h = rowH - gap;
-
-        // Warm clay red / terracotta variations
-        const shade = (rng() - 0.5) * 34;
-        const red = Math.min(255, Math.max(95, Math.round(158 + shade)));
-        const grn = Math.min(255, Math.max(52, Math.round(78 + shade * 0.55)));
-        const blu = Math.min(255, Math.max(45, Math.round(66 + shade * 0.45)));
-        brkCtx.fillStyle = `rgb(${red},${grn},${blu})`;
-        brkCtx.fillRect(x, y, w, h);
-
-        // Subtle speckle on each brick
-        for (let s = 0; s < 35; s++) {
-          const sx = x + rng() * w;
-          const sy = y + rng() * h;
-          const sd = rng() > 0.5 ? 20 : -22;
-          brkCtx.fillStyle = `rgba(${red + sd},${grn + sd * 0.5},${blu + sd * 0.5},0.3)`;
-          brkCtx.fillRect(sx, sy, 3 + rng() * 5, 2 + rng() * 4);
-        }
-
-        // Raised brick face in bump map
-        const bHeight = Math.round(188 + (rng() - 0.5) * 28);
-        brkBCtx.fillStyle = `rgb(${bHeight},${bHeight},${bHeight})`;
-        brkBCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
-      }
-    }
-  }
-
-  // 5b. Single clay brick face (used on every instanced paver; tinted per instance)
+  // 5. Single clay brick face (used on every instanced paver; tinted per instance)
   const [bfC, bfCtx] = makeCanvas(256, 128);
   const [bfB, bfBCtx] = makeCanvas(256, 128);
   {
@@ -448,95 +380,12 @@ export function createTextures(): TextureBundle {
     shCtx.strokeRect(1.5, 256.5, 509, 253);
   }
 
-  // 11. Clean warm cedar privacy fence boards
-  const [fenC, fenCtx] = makeCanvas(512, 512);
-  const [fenB, fenBCtx] = makeCanvas(512, 512);
-  {
-    const rng = mulberry32(1111);
-    fenCtx.fillStyle = '#9c7c5c';
-    fenCtx.fillRect(0, 0, 512, 512);
-    fenBCtx.fillStyle = '#909090';
-    fenBCtx.fillRect(0, 0, 512, 512);
-    const boards = 8;
-    const bw = 512 / boards;
-    for (let i = 0; i < boards; i++) {
-      const x = i * bw;
-      const d = (rng() - 0.5) * 24;
-      const r = Math.round(160 + d);
-      const g = Math.round(126 + d * 0.8);
-      const b = Math.round(94 + d * 0.65);
-      fenCtx.fillStyle = `rgb(${r},${g},${b})`;
-      fenCtx.fillRect(x + 2, 0, bw - 4, 512);
-
-      for (let s = 0; s < 50; s++) {
-        const sx = x + 3 + rng() * (bw - 6);
-        const sd = (rng() - 0.5) * 22;
-        fenCtx.fillStyle = `rgba(${r + sd},${g + sd * 0.8},${b + sd * 0.7},0.34)`;
-        fenCtx.fillRect(sx, 0, 1.5 + rng() * 2, 512);
-      }
-
-      // Clean dark seam between boards
-      fenCtx.fillStyle = '#473728';
-      fenCtx.fillRect(x, 0, 3, 512);
-      fenBCtx.fillStyle = '#202020';
-      fenBCtx.fillRect(x, 0, 3.5, 512);
-      fenBCtx.fillStyle = '#d4d4d4';
-      fenBCtx.fillRect(x + 3.5, 0, bw - 3.5, 512);
-    }
-  }
-
-  // 12. Lush backyard lawn texture
-  const [lawC, lawCtx] = makeCanvas(512, 512);
-  const [lawB, lawBCtx] = makeCanvas(512, 512);
-  {
-    const rng = mulberry32(1212);
-    lawCtx.fillStyle = '#5c7c3e';
-    lawCtx.fillRect(0, 0, 512, 512);
-    lawBCtx.fillStyle = '#808080';
-    lawBCtx.fillRect(0, 0, 512, 512);
-
-    // Organic color patches (rich green + subtle sun-warmed grass variation)
-    for (let i = 0; i < 160; i++) {
-      const x = rng() * 512;
-      const y = rng() * 512;
-      const rad = 18 + rng() * 48;
-      const warm = rng();
-      const col =
-        warm > 0.65
-          ? 'rgba(116,138,68,0.18)'
-          : warm > 0.3
-            ? 'rgba(72,110,48,0.22)'
-            : 'rgba(94,132,58,0.2)';
-      lawCtx.fillStyle = col;
-      lawCtx.beginPath();
-      lawCtx.arc(x, y, rad, 0, Math.PI * 2);
-      lawCtx.fill();
-    }
-
-    // Fine grass blade stippling
-    for (let i = 0; i < 5500; i++) {
-      const x = rng() * 512;
-      const y = rng() * 512;
-      const len = 3 + rng() * 6;
-      const d = (rng() - 0.5) * 38;
-      lawCtx.fillStyle = `rgba(${96 + d},${128 + d},${62 + d * 0.6},0.45)`;
-      lawCtx.fillRect(x, y, 1.5, len);
-
-      const bv = Math.round(128 + d * 2);
-      lawBCtx.fillStyle = `rgba(${bv},${bv},${bv},0.45)`;
-      lawBCtx.fillRect(x, y, 1.5, len);
-    }
-  }
-
-  // 13. Oak tree bark
+  // 11. Oak tree bark
   const [brkTC, brkTCtx] = makeCanvas(512, 512);
-  const [brkTB, brkTBCtx] = makeCanvas(512, 512);
   {
     const rng = mulberry32(1313);
     brkTCtx.fillStyle = '#5c5349';
     brkTCtx.fillRect(0, 0, 512, 512);
-    brkTBCtx.fillStyle = '#707070';
-    brkTBCtx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 420; i++) {
       const x = rng() * 512;
       const y = rng() * 512;
@@ -545,9 +394,6 @@ export function createTextures(): TextureBundle {
       const d = (rng() - 0.5) * 34;
       brkTCtx.fillStyle = `rgba(${92 + d},${83 + d},${73 + d},0.55)`;
       brkTCtx.fillRect(x, y, w, h);
-      const b = Math.round(128 + d * 2.5);
-      brkTBCtx.fillStyle = `rgba(${b},${b},${b},0.6)`;
-      brkTBCtx.fillRect(x, y, w, h);
     }
   }
 
@@ -607,8 +453,6 @@ export function createTextures(): TextureBundle {
     metalRoofRoughness: configureTexture(roofR, 2, 2, false),
     beadboardColor: configureTexture(beadC, 4, 1, true),
     beadboardBump: configureTexture(beadB, 4, 1, false),
-    brickColor: configureTexture(brkC, 5.5, 1.35, true),
-    brickBump: configureTexture(brkB, 5.5, 1.35, false),
     brickFaceColor: configureTexture(bfC, 1, 1, true),
     brickFaceBump: configureTexture(bfB, 1, 1, false),
     gravelColor: configureTexture(grvC, 5, 4, true),
@@ -621,12 +465,7 @@ export function createTextures(): TextureBundle {
     rafterWoodColor: configureTexture(rafC, 2, 1, true),
     rafterWoodBump: configureTexture(rafB, 2, 1, false),
     sheathingColor: configureTexture(shC, 3, 2, true),
-    cedarFenceColor: configureTexture(fenC, 5, 1, true),
-    cedarFenceBump: configureTexture(fenB, 5, 1, false),
-    lawnColor: configureTexture(lawC, 14, 14, true),
-    lawnBump: configureTexture(lawB, 14, 14, false),
     barkColor: configureTexture(brkTC, 2, 4, true),
-    barkBump: configureTexture(brkTB, 2, 4, false),
     cinderblockColor: configureTexture(cinC, 1, 1, true),
     cinderblockBump: configureTexture(cinB, 1, 1, false),
     ballColor: configureTexture(balC, 1, 1, true),

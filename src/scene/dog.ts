@@ -402,6 +402,7 @@ function createFurSkinMaterial(): THREE.MeshStandardMaterial {
         `#include <color_fragment>\ndiffuseColor.rgb *= mix(1.0, 0.66, smoothstep(0.002, 0.008, vFurLength));`
       );
   };
+  material.customProgramCacheKey = () => 'tj-dog-fur-skin';
   return material;
 }
 
@@ -480,6 +481,7 @@ diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 0.85, vFurH));
 diffuseColor.rgb += vec3(0.006, 0.005, 0.004) * furT * furT;`
       );
   };
+  material.customProgramCacheKey = () => 'tj-dog-fur-shell';
   return material;
 }
 
@@ -918,7 +920,7 @@ export function createDog(): DogController {
 
   // Position presets: on the top gray step (IMG_3781.heic) vs stepped politely onto the brick walkway
   const stepPos = new THREE.Vector3(SHED.steps.centerX - 0.04, SHED.steps.topY, SHED.halfD + 0.16);
-  const asidePos = new THREE.Vector3(0.68, SHED.brickTopY, SHED.halfD + 0.62);
+  const asidePos = new THREE.Vector3(0.68, SHED.brickTopY, SHED.halfD + 0.44);
   root.position.copy(stepPos);
 
   const furTime = { value: 0 };
@@ -1070,7 +1072,7 @@ export function createDog(): DogController {
   }
 
   // Leathery black nose
-  const noseGeometry = polygonizePlain(noseSdf, [-0.02, 0.008, 0.088], [0.02, 0.04, 0.12], 0.0007);
+  const noseGeometry = polygonizePlain(noseSdf, [-0.02, 0.008, 0.088], [0.02, 0.04, 0.12], 0.0012);
   const noseMaterial = new THREE.MeshStandardMaterial({ color: 0x141213, roughness: 0.45, metalness: 0 });
   noseMaterial.onBeforeCompile = (shader) => {
     // Pebbled leather: perturb the shading normal with a fine cellular-ish bump
@@ -1089,6 +1091,7 @@ export function createDog(): DogController {
 }`
       );
   };
+  noseMaterial.customProgramCacheKey = () => 'tj-dog-nose';
   const nose = new THREE.Mesh(noseGeometry, noseMaterial);
   nose.name = 'DogNose';
   headModel.add(nose);
@@ -1120,8 +1123,20 @@ export function createDog(): DogController {
   }
   const [rightEarPivot, leftEarPivot] = earPivots;
 
+  // Lightweight invisible proxy mesh for pointer raycasting (avoids testing 50k+ MC triangles on mousemove)
+  const hitProxy = new THREE.Mesh(
+    new THREE.BoxGeometry(0.28, 0.45, 0.36),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitProxy.name = 'DogHitProxy';
+  hitProxy.position.set(0, 0.225, -0.01);
+  hitProxy.userData.noAO = true;
+  hitProxy.userData.interactive = 'dog';
+  bodyRig.add(hitProxy);
+
   // Shadows + click tag
   root.traverse((obj) => {
+    if (obj === hitProxy) return;
     if (obj instanceof THREE.Mesh && !(obj instanceof THREE.InstancedMesh)) {
       obj.castShadow = true;
       obj.receiveShadow = true;
@@ -1137,7 +1152,7 @@ export function createDog(): DogController {
 
   return {
     group: root,
-    hitTarget: root,
+    hitTarget: hitProxy,
     triggerHappy() {
       happyTimer = 3.2;
     },

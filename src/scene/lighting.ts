@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mulberry32 } from './noise';
 
 export interface LightingController {
   sunLight: THREE.DirectionalLight;
@@ -16,7 +17,7 @@ const SKY_VERT = /* glsl */ `
   varying vec3 vWorldDir;
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldDir = wp.xyz - cameraPosition * 0.0;
+    vWorldDir = wp.xyz - cameraPosition;
     gl_Position = projectionMatrix * viewMatrix * wp;
     gl_Position.z = gl_Position.w * 0.99999; // pinned just inside the far plane
   }
@@ -173,11 +174,12 @@ export function createLighting(
   }
 
   // Starfield for night mode (IMG_0583 mood!)
+  const starRng = mulberry32(9973);
   const starCount = 650;
   const starPositions = new Float32Array(starCount * 3);
   for (let i = 0; i < starCount; i++) {
-    const theta = Math.random() * Math.PI * 2;
-    const phi = Math.acos(0.12 + Math.random() * 0.88); // upper hemisphere
+    const theta = starRng() * Math.PI * 2;
+    const phi = Math.acos(0.12 + starRng() * 0.88); // upper hemisphere
     const r = 75;
     starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
     starPositions[i * 3 + 1] = r * Math.cos(phi);
@@ -196,6 +198,7 @@ export function createLighting(
   });
   const stars = new THREE.Points(starGeo, starMat);
   stars.renderOrder = -9;
+  stars.userData.noAO = true;
   scene.add(stars);
 
   // Atmospheric distance haze matching the horizon
@@ -244,10 +247,10 @@ export function createLighting(
     fog.density = THREE.MathUtils.lerp(0.008, 0.016, currentT);
 
     // Sun arc: afternoon high behind-left (backlighting, like IMG_3781) -> golden hour low
-    // warm left -> moonlight overhead-right
+    // warm left -> smooth fade-out at dusk -> moonlight overhead-right (no pop at t=0.72)
     if (currentT <= 0.72) {
       const k = currentT / 0.72;
-      const elev = THREE.MathUtils.lerp(0.62, 0.1, k);
+      const elev = THREE.MathUtils.lerp(0.62, 0.08, k);
       const azim = THREE.MathUtils.lerp(-0.92, -1.25, k);
       const radius = 22;
       sunLight.position.set(
@@ -256,22 +259,22 @@ export function createLighting(
         Math.cos(azim) * Math.cos(elev) * radius
       );
       sunLight.color.copy(skyUniforms.uSunColor.value);
-      sunLight.intensity = THREE.MathUtils.lerp(3.2, 1.7, Math.pow(k, 1.2));
-      skyUniforms.uSunGlow.value =
-        THREE.MathUtils.lerp(0.9, 1.4, k) * (1 - Math.max(0, (k - 0.8) * 5));
-      skyUniforms.uSunDisc.value = 1.0;
-      fillLight.intensity = THREE.MathUtils.lerp(0.25, 0.12, k);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.3, 0.22, k);
+      const duskFade = 1 - THREE.MathUtils.smoothstep(currentT, 0.58, 0.72);
+      sunLight.intensity = THREE.MathUtils.lerp(3.2, 1.9, Math.pow(k, 1.2)) * duskFade;
+      skyUniforms.uSunGlow.value = THREE.MathUtils.lerp(0.9, 1.4, k) * duskFade;
+      skyUniforms.uSunDisc.value = duskFade;
+      fillLight.intensity = THREE.MathUtils.lerp(0.25, 0.05, THREE.MathUtils.smoothstep(currentT, 0.2, 0.72));
+      hemiLight.intensity = THREE.MathUtils.lerp(0.3, 0.24, k);
     } else {
-      // Transition into tranquil moonlit night
-      const nk = (currentT - 0.72) / 0.28;
+      // Transition smoothly into tranquil moonlit night
+      const nk = THREE.MathUtils.smoothstep(currentT, 0.72, 0.86);
       sunLight.position.set(9.5, 14.0, 8.5);
       sunLight.color.copy(sunNight);
-      sunLight.intensity = THREE.MathUtils.lerp(0.3, 0.38, nk);
+      sunLight.intensity = THREE.MathUtils.lerp(0.0, 0.38, nk);
       skyUniforms.uSunGlow.value = 0.0;
       skyUniforms.uSunDisc.value = 0.0;
       fillLight.intensity = 0.05;
-      hemiLight.intensity = THREE.MathUtils.lerp(0.3, 0.2, nk);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.24, 0.2, nk);
     }
 
     skyUniforms.uSunDir.value.copy(sunLight.position).normalize();

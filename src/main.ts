@@ -23,9 +23,14 @@ const lowQuality = urlParams.get('quality') === 'low';
 function showFatalError(message: string): never {
   const el = document.createElement('div');
   el.className = 'fatal-error';
-  el.innerHTML = `<h2>WebGL is unavailable</h2><p>${message}</p>
-    <p>Try enabling hardware acceleration in your browser settings, updating your GPU
-    driver, or opening this page in a recent Chrome, Edge, Firefox or Safari.</p>`;
+  const heading = document.createElement('h2');
+  heading.textContent = 'WebGL is unavailable';
+  const msg = document.createElement('p');
+  msg.textContent = message;
+  const hint = document.createElement('p');
+  hint.textContent =
+    'Try enabling hardware acceleration in your browser settings, updating your GPU driver, or opening this page in a recent Chrome, Edge, Firefox or Safari.';
+  el.append(heading, msg, hint);
   document.body.appendChild(el);
   throw new Error(message);
 }
@@ -63,7 +68,8 @@ const camera = new THREE.PerspectiveCamera(
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
-controls.maxPolarAngle = Math.PI * 0.492;
+// Allow looking slightly upward from eye level (ground clipping is prevented by the y >= 0.25 clamp below)
+controls.maxPolarAngle = Math.PI * 0.56;
 controls.minDistance = 0.7;
 controls.maxDistance = 22;
 
@@ -108,6 +114,11 @@ if (!lowQuality) {
   gtaoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
   // Animated alpha-tested geometry (wind-blown grass, fur shells, leaf cards) would not
   // match GTAO's static normal pre-pass, so those meshes opt out via userData.noAO.
+  // Cache the static noAO list once instead of traversing the full scene graph every frame.
+  const noAOObjects: THREE.Object3D[] = [];
+  scene.traverse((o) => {
+    if (o.userData.noAO) noAOObjects.push(o);
+  });
   const aoPassInternals = gtaoPass as unknown as {
     _overrideVisibility: () => void;
     _visibilityCache: THREE.Object3D[];
@@ -115,12 +126,12 @@ if (!lowQuality) {
   const baseOverride = aoPassInternals._overrideVisibility.bind(gtaoPass);
   aoPassInternals._overrideVisibility = () => {
     baseOverride();
-    scene.traverse((o) => {
-      if (o.userData.noAO && o.visible) {
+    for (const o of noAOObjects) {
+      if (o.visible) {
         o.visible = false;
         aoPassInternals._visibilityCache.push(o);
       }
-    });
+    }
   };
   composer.addPass(gtaoPass);
 
@@ -140,10 +151,10 @@ interface CameraPreset {
 }
 
 const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
-  // Matches the iconic framing of IMG_3781.heic with room above the HUD bar!
+  // Matches the eye-level framing of IMG_3781.heic with the ball & lawn visible above the HUD bar
   front: {
-    pos: new THREE.Vector3(-0.3, 1.55, 12.4),
-    target: new THREE.Vector3(0.0, 3.05, 0.0),
+    pos: new THREE.Vector3(-0.3, 1.55, 11.8),
+    target: new THREE.Vector3(0.0, 2.55, 0.0),
   },
   // Architectural 3/4 showcase highlighting depth, standing-seam roof & yard
   quarter: {
@@ -307,6 +318,9 @@ function toggleHud(): void {
 
 btnToggleHud.addEventListener('click', toggleHud);
 window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   if (e.key === 'h' || e.key === 'H') {
     toggleHud();
   }
@@ -344,13 +358,6 @@ if (posParam && tgtParam) {
     controls.target.set(t[0], t[1], t[2]);
     controls.update();
   }
-}
-
-// Debug: hide named objects, e.g. ?hide=Roof,Trees
-for (const name of (urlParams.get('hide') ?? '').split(',').filter(Boolean)) {
-  scene.traverse((o) => {
-    if (o.name === name) o.visible = false;
-  });
 }
 
 if (urlParams.get('doors') === 'open') {
@@ -418,13 +425,14 @@ canvas.addEventListener('pointermove', (e) => {
 // 6. RESIZE & ANIMATION LOOP
 // =========================================================================
 window.addEventListener('resize', () => {
+  const dpr = Math.min(window.devicePixelRatio, lowQuality ? 1.25 : 2);
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
+  renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   if (composer) {
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    composer.setPixelRatio(dpr);
     composer.setSize(window.innerWidth, window.innerHeight);
-    gtaoPass?.setSize(size.x, size.y);
   }
 });
 
@@ -457,6 +465,9 @@ function animate(timestamp?: number): void {
   lighting.update(elapsed);
 
   controls.update();
+  if (camera.position.y < 0.25) {
+    camera.position.y = 0.25;
+  }
   if (composer) {
     composer.render(dt);
   } else {

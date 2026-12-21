@@ -38,8 +38,13 @@ class TubeBuilder {
       else T.subVectors(points[i], points[i - 1]);
       if (i > 0 && i < n - 1) T.add(tmp.subVectors(points[i], points[i - 1]));
       T.normalize();
-      // parallel transport
-      N.sub(tmp.copy(T).multiplyScalar(N.dot(T))).normalize();
+      // parallel transport (guard against degenerate kink)
+      N.sub(tmp.copy(T).multiplyScalar(N.dot(T)));
+      if (N.lengthSq() < 1e-6) {
+        tmp.set(Math.abs(T.y) < 0.9 ? 0 : 1, Math.abs(T.y) < 0.9 ? 1 : 0, 0);
+        N.crossVectors(T, tmp);
+      }
+      N.normalize();
       B.crossVectors(T, N);
       if (i > 0) vAcc += points[i].distanceTo(points[i - 1]);
       const r = radii[i];
@@ -192,17 +197,15 @@ export function growBranch(
   }
 }
 
-export function createBarkMaterial(map: THREE.Texture, bump: THREE.Texture, tint: number): THREE.MeshStandardMaterial {
+export function createBarkMaterial(map: THREE.Texture, tint: number): THREE.MeshStandardMaterial {
   const m = map.clone();
   m.repeat.set(1, 1);
   m.needsUpdate = true;
-  const b = bump.clone();
-  b.repeat.set(1, 1);
-  b.needsUpdate = true;
+  // Omit bumpMap on procedural tree tubes: sub-pixel 3-sided twigs can produce
+  // zero screen-space position derivatives in perturbNormalArb, creating HalfFloat
+  // specular fireflies in UnrealBloomPass.
   return new THREE.MeshStandardMaterial({
     map: m,
-    bumpMap: b,
-    bumpScale: 1.2,
     roughness: 0.95,
     color: tint,
   });
@@ -237,22 +240,29 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
   };
 
   // Explicit trunk/leader skeleton, then recursive lateral branching
-  const leader = (pts: [number, number, number][], r0: number, r1: number, branchDepth = 1) => {
+  const leader = (
+    pts: [number, number, number][],
+    r0: number,
+    r1: number,
+    branchDepth = 1,
+    branchMinT = 0.12
+  ) => {
     const v = pts.map(([x, y, z]) => new THREE.Vector3(x, y, z));
     // densify with a smooth curve
     const curve = new THREE.CatmullRomCurve3(v);
     const n = Math.max(6, Math.ceil(curve.getLength() / 0.45));
     const sp = curve.getSpacedPoints(n);
-    const radii = sp.map((_, i) => r0 + (r1 - r0) * Math.pow(i / n, 0.8));
+    const radii = sp.map((_, i) => r0 + (r1 - r0) * Math.pow(i / n, 0.85));
     tb.addBranch(sp, radii, sidesFor(r0), 1);
     limbs.push({ pts: sp, radii });
     if (branchDepth < 0) return;
     // laterals
     const len = curve.getLength();
-    const count = Math.round(len * 0.9);
+    const activeLen = len * (1 - branchMinT);
+    const count = Math.max(2, Math.round(activeLen * 0.9));
     let phi = rng() * 6.28;
     for (let c = 0; c < count; c++) {
-      const t = 0.12 + 0.88 * ((c + rng() * 0.8) / count);
+      const t = branchMinT + (1 - branchMinT) * ((c + rng() * 0.8) / count);
       const sp0 = curve.getPointAt(t);
       const tan = curve.getTangentAt(t);
       phi += 2.4;
@@ -260,27 +270,91 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
       const ang = 0.6 + rng() * 0.5;
       const d = tan.clone().multiplyScalar(Math.cos(ang)).addScaledVector(perp, Math.sin(ang));
       d.y += 0.25;
-      const rr = (r0 + (r1 - r0) * t) * (0.45 + rng() * 0.2);
-      const l = (2.2 + rng() * 2.6) * (1.15 - t * 0.5);
+      const rr = (r0 + (r1 - r0) * Math.pow(t, 0.85)) * (0.45 + rng() * 0.2);
+      const l = (2.2 + rng() * 2.6) * (1.15 - ((t - branchMinT) / Math.max(0.01, 1 - branchMinT)) * 0.5);
       growBranch(tb, sp0, d, l, Math.max(0.02, rr), branchDepth, params, rng, terminals);
     }
   };
 
-  // Trunk A (left) + its forks
-  leader([[-0.25, -0.3, -5.25], [-0.3, 2.5, -5.2], [-0.42, 5.4, -5.15], [-0.5, 6.4, -5.12]], 0.34, 0.27, -1);
-  // big mossy limb sweeping up-left
-  leader([[-0.5, 6.2, -5.12], [-1.4, 8.0, -4.9], [-2.8, 9.9, -4.6], [-4.6, 11.6, -4.2], [-6.0, 12.6, -4.0]], 0.21, 0.04);
+  // Trunk A (left) continuous from ground to crown apex (eliminates any fork radius step)
+  leader(
+    [
+      [-0.25, -0.3, -5.25],
+      [-0.3, 2.5, -5.2],
+      [-0.42, 5.4, -5.15],
+      [-0.5, 6.4, -5.12],
+      [-0.45, 9.5, -5.25],
+      [-0.6, 13.5, -5.35],
+      [-0.9, 18.0, -5.4],
+    ],
+    0.34,
+    0.03,
+    1,
+    0.38
+  );
+  // Big mossy limb sweeping up-left from Trunk A's fork (base tucked cleanly inside trunk)
+  leader(
+    [
+      [-0.46, 5.8, -5.13],
+      [-0.72, 6.7, -5.06],
+      [-1.4, 8.0, -4.9],
+      [-2.8, 9.9, -4.6],
+      [-4.6, 11.6, -4.2],
+      [-6.0, 12.6, -4.0],
+    ],
+    0.21,
+    0.04,
+    1,
+    0.16
+  );
   const mossyLimb = limbs[limbs.length - 1];
-  // central leader
-  leader([[-0.5, 6.2, -5.12], [-0.45, 9.5, -5.25], [-0.6, 13.5, -5.35], [-0.9, 18.0, -5.4]], 0.22, 0.03);
-  // Trunk B (right)
-  leader([[0.85, -0.3, -5.4], [0.95, 2.8, -5.4], [1.05, 5.8, -5.45], [1.12, 6.8, -5.45]], 0.31, 0.25, -1);
-  leader([[1.1, 6.6, -5.45], [1.15, 10.0, -5.6], [1.05, 14.0, -5.7], [0.9, 18.5, -5.8]], 0.2, 0.03);
-  leader([[1.1, 6.6, -5.45], [2.0, 9.0, -5.3], [3.4, 12.0, -5.1], [4.6, 15.5, -4.9]], 0.18, 0.03);
-  leader([[1.05, 5.6, -5.45], [2.4, 7.0, -5.1], [4.2, 8.6, -4.7], [6.2, 10.2, -4.4]], 0.12, 0.025);
+
+  // Trunk B (right) continuous from ground to crown apex
+  leader(
+    [
+      [0.85, -0.3, -5.4],
+      [0.95, 2.8, -5.4],
+      [1.05, 5.8, -5.45],
+      [1.12, 6.8, -5.45],
+      [1.15, 10.0, -5.6],
+      [1.05, 14.0, -5.7],
+      [0.9, 18.5, -5.8],
+    ],
+    0.31,
+    0.03,
+    1,
+    0.38
+  );
+  // Secondary right-sweeping forks tucked cleanly into Trunk B
+  leader(
+    [
+      [1.08, 6.1, -5.45],
+      [1.36, 7.2, -5.4],
+      [2.0, 9.0, -5.3],
+      [3.4, 12.0, -5.1],
+      [4.6, 15.5, -4.9],
+    ],
+    0.18,
+    0.03,
+    1,
+    0.16
+  );
+  leader(
+    [
+      [1.03, 5.3, -5.44],
+      [1.5, 6.0, -5.3],
+      [2.4, 7.0, -5.1],
+      [4.2, 8.6, -4.7],
+      [6.2, 10.2, -4.4],
+    ],
+    0.13,
+    0.025,
+    1,
+    0.18
+  );
 
   const mesh = new THREE.Mesh(tb.build(), barkMat);
-    mesh.castShadow = true;
+  mesh.castShadow = true;
   mesh.receiveShadow = true;
   group.add(mesh);
 
@@ -357,6 +431,8 @@ export interface LeafyTreeOptions {
   sway?: number;
   barkMat: THREE.Material;
   castShadow?: boolean;
+  /** optional shared foliage materials (avoids regenerating duplicate 512x512 textures) */
+  foliageMats?: ReturnType<typeof createFoliageMaterial>;
   /** extra explicit limb skeletons [points] (e.g. the camellia reaching over the lawn) */
   extraLimbs?: { pts: [number, number, number][]; r0: number; r1: number }[];
 }
@@ -441,12 +517,13 @@ export function createLeafyTree(o: LeafyTreeOptions): LeafyTree {
   group.add(wood);
 
   // leaf cards on terminal twigs
-  const tex = createFoliageTexture(o.leafKind, o.seed);
-  const mats = createFoliageMaterial(tex, {
-    translucency: o.translucency ?? 0.55,
-    sway: o.sway ?? 0.035,
-    roughness: o.leafKind === 'camellia' ? 0.42 : 0.6,
-  });
+  const mats =
+    o.foliageMats ??
+    createFoliageMaterial(createFoliageTexture(o.leafKind, o.seed), {
+      translucency: o.translucency ?? 0.55,
+      sway: o.sway ?? 0.035,
+      roughness: o.leafKind === 'camellia' ? 0.42 : 0.6,
+    });
   const cards: CardInstance[] = [];
   const shuffled = terminals.slice();
   for (let i = shuffled.length - 1; i > 0; i--) {

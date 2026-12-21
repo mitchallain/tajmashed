@@ -22,7 +22,7 @@ function makeWeatheredWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.Ca
 
   // Long wavy vertical grain lines (silvered cedar)
   for (let i = 0; i < 140; i++) {
-    let x = rng() * W;
+    const x = rng() * W;
     const v = Math.round(95 + rng() * 90);
     const warm = rng() * 14;
     ctx.strokeStyle = `rgba(${v + warm},${v + warm * 0.5},${v - 4},${0.18 + rng() * 0.3})`;
@@ -44,7 +44,6 @@ function makeWeatheredWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.Ca
     }
     ctx.stroke();
     bctx.stroke();
-    x += 0;
   }
   // Knots with streaky stains below them
   for (let k = 0; k < 3; k++) {
@@ -81,8 +80,10 @@ function makeWeatheredWoodTextures(): { map: THREE.CanvasTexture; bump: THREE.Ca
 
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
   map.anisotropy = 8;
   const bump = new THREE.CanvasTexture(b);
+  bump.wrapS = bump.wrapT = THREE.RepeatWrapping;
   bump.anisotropy = 8;
   return { map, bump };
 }

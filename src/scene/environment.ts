@@ -195,9 +195,9 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
   // =========================================================================
   const treesGroup = new THREE.Group();
   treesGroup.name = 'Trees';
-  const pecanBark = createBarkMaterial(textures.barkColor, textures.barkBump, 0xf2ece4);
-  const oakBark = createBarkMaterial(textures.barkColor, textures.barkBump, 0x9a9288);
-  const camelliaBark = createBarkMaterial(textures.barkColor, textures.barkBump, 0x9c968a);
+  const pecanBark = createBarkMaterial(textures.barkColor, 0xf2ece4);
+  const oakBark = createBarkMaterial(textures.barkColor, 0x9a9288);
+  const camelliaBark = createBarkMaterial(textures.barkColor, 0x9c968a);
 
   // A. Hero bare pecan behind the shed (with resurrection fern + moss)
   treesGroup.add(createHeroPecan(pecanBark));
@@ -356,6 +356,16 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
     [24, 12, 1.0, 57, 'oak'],
     [-23, 14, 1.05, 58, 'oak'],
   ];
+  const bgOakMats = createFoliageMaterial(createFoliageTexture('oak', 51), {
+    translucency: 0.4,
+    sway: 0.035,
+    roughness: 0.6,
+  });
+  const bgBroadMats = createFoliageMaterial(createFoliageTexture('broad', 52), {
+    translucency: 0.4,
+    sway: 0.035,
+    roughness: 0.6,
+  });
   for (const [x, z, s, seed, kind] of bgSpecs) {
     const t = createLeafyTree({
       name: 'BackgroundTree',
@@ -376,6 +386,7 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
       hsl: kind === 'oak' ? [0.25, 0.38, 0.17] : [0.23, 0.38, 0.22],
       translucency: 0.4,
       barkMat: oakBark,
+      foliageMats: kind === 'oak' ? bgOakMats : bgBroadMats,
       castShadow: false,
     });
     treesGroup.add(t.group);
@@ -472,6 +483,11 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
     let k = 0;
     const onBrick = (x: number, z: number) =>
       x > SHED.brickMinX && x < SHED.brickMaxX && z > SHED.halfD && z < SHED.halfD + SHED.brickDepth;
+    const onSteps = (x: number, z: number) =>
+      x > SHED.steps.centerX - SHED.steps.width * 0.56 &&
+      x < SHED.steps.centerX + SHED.steps.width * 0.62 &&
+      z > SHED.halfD &&
+      z < SHED.halfD + SHED.steps.treadDepth * 2.1;
     while (k < N) {
       // more leaves near the hero pecan & oaks, a light scatter everywhere else
       let x: number;
@@ -487,7 +503,7 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
         z = -6 + rng() * 20;
       }
       const inExcl = EXCLUSIONS.some((e) => x > e.minX && x < e.maxX && z > e.minZ && z < e.maxZ);
-      const brick = onBrick(x, z);
+      const brick = onBrick(x, z) && !onSteps(x, z);
       if (inExcl && !(brick && rng() < 0.4)) continue;
       const y = brick ? SHED.brickTopY + 0.004 : 0.006 + rng() * 0.012;
       m.position.set(x, y, z);
@@ -528,7 +544,7 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
       metalness: 0.0,
     })
   );
-  const ballHome = new THREE.Vector3(-1.35, ballRadius, SHED.halfD + 3.4);
+  const ballHome = new THREE.Vector3(-1.35, ballRadius, SHED.halfD + 2.55);
   ballMesh.position.copy(ballHome);
   ballMesh.castShadow = true;
   ballMesh.receiveShadow = true;
