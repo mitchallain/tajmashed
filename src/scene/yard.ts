@@ -1,0 +1,345 @@
+// Shared yard spatial model: walkable surface heights, playable bounds, static/dynamic
+// obstacles and a tiny visibility router around the shed. Used by the ball physics and the
+// dog's locomotion/fetch AI. Pure math (no three.js) so it runs under `node --test`.
+//
+// World frame: Y up, meters. The shed footprint is centred on the origin with its front
+// (doors, brick apron and steps) facing +Z.
+
+import { SHED } from './dimensions.ts';
+
+export type SurfaceKind = 'lawn' | 'brick' | 'stepLow' | 'stepHigh';
+
+export interface SurfaceSample {
+  y: number;
+  surface: SurfaceKind;
+}
+
+export interface XZ {
+  x: number;
+  z: number;
+}
+
+interface Box {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+interface Circle {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/** Where the user may drag the ball and where it can roll (inside the fences / trees). */
+export const YARD_BOUNDS = { minX: -6.8, maxX: 7.6, minZ: -4.6, maxZ: 10.5 } as const;
+/** Front/side lawn that stays in view of the default cameras (zoomies and ball drops). */
+export const VISIBLE_YARD_BOUNDS = { minX: -5.0, maxX: 5.2, minZ: 2.7, maxZ: 8.6 } as const;
+/** Random ball drop window (subset of the visible yard). */
+const DROP_BOUNDS = { minX: -4.5, maxX: 4.8, minZ: 2.7, maxZ: 7.6 } as const;
+
+/** Dog's resting spot on the top step (doors closed). */
+export const STEP_POS: Readonly<{ x: number; y: number; z: number }> = Object.freeze({
+  x: SHED.steps.centerX - 0.05,
+  y: SHED.steps.topY,
+  z: SHED.halfD + 0.21,
+});
+
+/** Dog's resting spot on the bricks beside the steps (doors open). */
+export const ASIDE_POS: Readonly<{ x: number; y: number; z: number }> = Object.freeze({
+  x: 0.68,
+  y: SHED.brickTopY,
+  z: SHED.halfD + 0.44,
+});
+
+// Step boxes (tread footprints including the nosing), matching addStepBox in shed.ts
+const STEP_NOSING = 0.022;
+const STEP_Z_BACK = SHED.halfD + 0.03;
+const TOP_STEP: Box = {
+  minX: SHED.steps.centerX - SHED.steps.width / 2 - STEP_NOSING,
+  maxX: SHED.steps.centerX + SHED.steps.width / 2 + STEP_NOSING,
+  minZ: STEP_Z_BACK,
+  maxZ: STEP_Z_BACK + SHED.steps.treadDepth + STEP_NOSING,
+};
+const LOW_STEP_W = SHED.steps.width + 0.07;
+const LOW_STEP_CX = SHED.steps.centerX + 0.035;
+const LOW_STEP: Box = {
+  minX: LOW_STEP_CX - LOW_STEP_W / 2 - STEP_NOSING,
+  maxX: LOW_STEP_CX + LOW_STEP_W / 2 + STEP_NOSING,
+  minZ: STEP_Z_BACK + SHED.steps.treadDepth,
+  maxZ: STEP_Z_BACK + SHED.steps.treadDepth + SHED.steps.treadDepth * 0.92 + STEP_NOSING,
+};
+const STEPS_BOX: Box = {
+  minX: Math.min(TOP_STEP.minX, LOW_STEP.minX),
+  maxX: Math.max(TOP_STEP.maxX, LOW_STEP.maxX),
+  minZ: TOP_STEP.minZ,
+  maxZ: LOW_STEP.maxZ,
+};
+const BRICK: Box = {
+  minX: SHED.brickMinX,
+  maxX: SHED.brickMaxX,
+  minZ: SHED.halfD,
+  maxZ: SHED.halfD + SHED.brickDepth,
+};
+const SHED_BOX: Box = { minX: -SHED.halfW, maxX: SHED.halfW, minZ: -SHED.halfD, maxZ: SHED.halfD };
+
+const LIRIOPE: readonly Circle[] = [
+  { x: -2.62, z: 2.16, r: 0.32 },
+  { x: -2.98, z: 1.9, r: 0.32 },
+  { x: -2.4, z: 1.83, r: 0.32 },
+  { x: -3.3, z: 2.2, r: 0.32 },
+];
+const TREES: readonly Circle[] = [
+  { x: -0.25, z: -5.25, r: 0.42 },
+  { x: 0.45, z: -5.1, r: 0.36 },
+  { x: -8.6, z: -5.4, r: 0.55 },
+  { x: -7.6, z: 12.6, r: 0.25 },
+  { x: 8.4, z: -4.2, r: 0.42 },
+];
+// Open door leaves swing outward over the apron: circular keep-outs around each swing
+const DOOR_SWING_R = 0.62;
+const DOOR_SWINGS: readonly Circle[] = [
+  { x: SHED.door.leftX, z: SHED.halfD + 0.42, r: DOOR_SWING_R },
+  { x: SHED.door.rightX, z: SHED.halfD + 0.42, r: DOOR_SWING_R },
+];
+const DOOR_ZONE: Box = {
+  minX: SHED.door.leftX - DOOR_SWING_R,
+  maxX: SHED.door.rightX + DOOR_SWING_R,
+  minZ: SHED.halfD,
+  maxZ: SHED.halfD + 0.42 + DOOR_SWING_R,
+};
+
+function inBox(b: Box, x: number, z: number): boolean {
+  return x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+
+export function getYardSurface(x: number, z: number): SurfaceSample {
+  if (inBox(TOP_STEP, x, z)) return { y: SHED.steps.topY, surface: 'stepHigh' };
+  if (inBox(LOW_STEP, x, z)) return { y: SHED.steps.midY, surface: 'stepLow' };
+  if (inBox(BRICK, x, z)) return { y: SHED.brickTopY, surface: 'brick' };
+  return { y: 0, surface: 'lawn' };
+}
+
+/** Clear spot just in front of the lower step, used to climb/descend the steps head-on. */
+export function getStepFrontApproach(): XZ {
+  return { x: SHED.steps.centerX, z: SHED.halfD + 0.84 };
+}
+
+export function clampToYard(x: number, z: number, radius: number, doorsOpen: boolean): XZ {
+  const r = resolveYardCollision(x, z, radius, doorsOpen, true);
+  return { x: r.x, z: r.z };
+}
+
+/**
+ * Push a disc of `radius` out of every obstacle and back inside the yard bounds.
+ * `allowSteps` (default true) lets the disc stand on the step boxes; pass false for movers
+ * below tread height so the risers block them. Returns the outward normal of the strongest push.
+ */
+export function resolveYardCollision(
+  x: number,
+  z: number,
+  radius: number,
+  doorsOpen: boolean,
+  allowSteps = true
+): { x: number; z: number; nx: number; nz: number; hit: boolean } {
+  if (!Number.isFinite(x)) x = 0;
+  if (!Number.isFinite(z)) z = VISIBLE_YARD_BOUNDS.minZ + 1;
+  let px = x;
+  let pz = z;
+  let best = 0;
+  let nx = 0;
+  let nz = 0;
+  let hit = false;
+  const record = (depth: number, dx: number, dz: number): void => {
+    hit = true;
+    if (depth > best) {
+      best = depth;
+      nx = dx;
+      nz = dz;
+    }
+  };
+
+  const pushCircle = (c: Circle): void => {
+    const dx = px - c.x;
+    const dz = pz - c.z;
+    const min = c.r + radius;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= min * min) return;
+    const d = Math.sqrt(d2);
+    // Degenerate centre hit: push toward the front of the yard
+    const ux = d > 1e-6 ? dx / d : 0;
+    const uz = d > 1e-6 ? dz / d : 1;
+    px = c.x + ux * min;
+    pz = c.z + uz * min;
+    record(min - d, ux, uz);
+  };
+
+  const pushBox = (b: Box): void => {
+    const minX = b.minX - radius;
+    const maxX = b.maxX + radius;
+    const minZ = b.minZ - radius;
+    const maxZ = b.maxZ + radius;
+    if (px <= minX || px >= maxX || pz <= minZ || pz >= maxZ) return;
+    const pens: Array<[number, number, number]> = [
+      [px - minX, -1, 0],
+      [maxX - px, 1, 0],
+      [pz - minZ, 0, -1],
+      [maxZ - pz, 0, 1],
+    ];
+    let m = pens[0];
+    for (const p of pens) if (p[0] < m[0] - 1e-9) m = p;
+    // Ties (e.g. dead centre) prefer the front of the shed (+Z)
+    if (Math.abs(pens[3][0] - m[0]) < 1e-9) m = pens[3];
+    px += m[1] * m[0];
+    pz += m[2] * m[0];
+    record(m[0], m[1], m[2]);
+  };
+
+  for (let pass = 0; pass < 3; pass++) {
+    pushBox(SHED_BOX);
+    if (!allowSteps) pushBox(STEPS_BOX);
+    for (const c of LIRIOPE) pushCircle(c);
+    for (const c of TREES) pushCircle(c);
+    if (doorsOpen) for (const c of DOOR_SWINGS) pushCircle(c);
+
+    // Outer bounds (fences / tree line)
+    const loX = YARD_BOUNDS.minX + radius;
+    const hiX = YARD_BOUNDS.maxX - radius;
+    const loZ = YARD_BOUNDS.minZ + radius;
+    const hiZ = YARD_BOUNDS.maxZ - radius;
+    if (px < loX) {
+      record(loX - px, 1, 0);
+      px = loX;
+    } else if (px > hiX) {
+      record(px - hiX, -1, 0);
+      px = hiX;
+    }
+    if (pz < loZ) {
+      record(loZ - pz, 0, 1);
+      pz = loZ;
+    } else if (pz > hiZ) {
+      record(pz - hiZ, 0, -1);
+      pz = hiZ;
+    }
+  }
+  return { x: px, z: pz, nx, nz, hit };
+}
+
+// ---------------------------------------------------------------------------
+// Shed visibility router
+// ---------------------------------------------------------------------------
+function expand(b: Box, m: number): Box {
+  return { minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, maxZ: b.maxZ + m };
+}
+
+/** Slab test: does the open segment a→b pass through the interior of box `b`? */
+function segmentHitsBox(ax: number, az: number, bx: number, bz: number, box: Box): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const slabs: Array<[number, number, number, number]> = [
+    [ax, dx, box.minX, box.maxX],
+    [az, dz, box.minZ, box.maxZ],
+  ];
+  for (const [p, d, lo, hi] of slabs) {
+    if (Math.abs(d) < 1e-12) {
+      if (p <= lo || p >= hi) return false;
+      continue;
+    }
+    let ta = (lo - p) / d;
+    let tb = (hi - p) / d;
+    if (ta > tb) [ta, tb] = [tb, ta];
+    t0 = Math.max(t0, ta);
+    t1 = Math.min(t1, tb);
+    if (t0 >= t1) return false;
+  }
+  return t1 - t0 > 1e-9;
+}
+
+function routerObstacles(radius: number, doorsOpen: boolean): Box[] {
+  const pad = radius + 0.12;
+  const boxes = [expand(SHED_BOX, pad)];
+  if (doorsOpen) boxes.push(expand(DOOR_ZONE, pad));
+  return boxes;
+}
+
+function segmentClear(a: XZ, b: XZ, boxes: Box[]): boolean {
+  for (const box of boxes) {
+    // Endpoints already inside an obstacle (e.g. the dog standing on the steps) may leave it
+    if (inBox(box, a.x, a.z) || inBox(box, b.x, b.z)) continue;
+    if (segmentHitsBox(a.x, a.z, b.x, b.z, box)) return false;
+  }
+  return true;
+}
+
+/**
+ * Next point to steer toward when travelling from → to without crossing the shed (or the open
+ * door swings). Returns `to` itself when the straight path is clear; otherwise the first corner
+ * of the shortest 1- or 2-corner detour around the padded shed.
+ */
+export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOpen: boolean): XZ {
+  const boxes = routerObstacles(radius, doorsOpen);
+  if (segmentClear(from, to, boxes)) return { x: to.x, z: to.z };
+
+  const cx = SHED.halfW + 0.55;
+  const cz = SHED.halfD + 0.55;
+  const nodes: XZ[] = [from, to, { x: -cx, z: cz }, { x: cx, z: cz }, { x: cx, z: -cz }, { x: -cx, z: -cz }];
+  if (doorsOpen) {
+    // Open door swings bulge out of the front: move the front-left corner clear of the left
+    // swing and add a node clearing the right swing so front-to-front routes need no detour
+    // round the back.
+    const frontZ = Math.max(SHED.halfD + 1.15, DOOR_ZONE.maxZ + radius + 0.24);
+    nodes[2] = { x: Math.min(-cx, DOOR_ZONE.minX - radius - 0.24), z: frontZ };
+    nodes.push({ x: DOOR_ZONE.maxX + radius + 0.24, z: frontZ });
+  }
+  // Dijkstra over the small visibility graph
+  const n = nodes.length;
+  const dist = new Array<number>(n).fill(Infinity);
+  const prev = new Array<number>(n).fill(-1);
+  const done = new Array<boolean>(n).fill(false);
+  dist[0] = 0;
+  for (let iter = 0; iter < n; iter++) {
+    let u = -1;
+    for (let i = 0; i < n; i++) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
+    if (u < 0 || dist[u] === Infinity) break;
+    done[u] = true;
+    if (u === 1) break;
+    for (let v = 0; v < n; v++) {
+      if (done[v] || v === u) continue;
+      if (!segmentClear(nodes[u], nodes[v], boxes)) continue;
+      const alt = dist[u] + Math.hypot(nodes[v].x - nodes[u].x, nodes[v].z - nodes[u].z);
+      if (alt < dist[v]) {
+        dist[v] = alt;
+        prev[v] = u;
+      }
+    }
+  }
+  if (prev[1] < 0) {
+    // No route found (should not happen): head for the nearest corner
+    let bestI = 2;
+    for (let i = 3; i < n; i++) {
+      const d = Math.hypot(nodes[i].x - from.x, nodes[i].z - from.z);
+      if (d < Math.hypot(nodes[bestI].x - from.x, nodes[bestI].z - from.z)) bestI = i;
+    }
+    return { x: nodes[bestI].x, z: nodes[bestI].z };
+  }
+  let step = 1;
+  while (prev[step] !== 0 && prev[step] >= 0) step = prev[step];
+  return { x: nodes[step].x, z: nodes[step].z };
+}
+
+/** Random clear point in the visible front yard at least `minDistFromSteps` from the steps. */
+export function sampleVisibleYardPoint(rng: () => number, minDistFromSteps: number, doorsOpen: boolean): XZ {
+  const front = getStepFrontApproach();
+  const margin = 0.3;
+  for (let attempt = 0; attempt < 96; attempt++) {
+    const x = DROP_BOUNDS.minX + margin + rng() * (DROP_BOUNDS.maxX - DROP_BOUNDS.minX - margin * 2);
+    const z = DROP_BOUNDS.minZ + margin + rng() * (DROP_BOUNDS.maxZ - DROP_BOUNDS.minZ - margin * 2);
+    if (Math.hypot(x - front.x, z - front.z) < minDistFromSteps) continue;
+    if (resolveYardCollision(x, z, 0.3, doorsOpen, false).hit) continue;
+    return { x, z };
+  }
+  return { x: 2.0, z: 5.5 };
+}
