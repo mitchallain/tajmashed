@@ -1,0 +1,310 @@
+import * as THREE from 'three';
+
+export interface LightingController {
+  sunLight: THREE.DirectionalLight;
+  hemiLight: THREE.HemisphereLight;
+  setTimeOfDay: (t: number) => void; // 0 = bright day, 0.55 = golden hour, 1.0 = deep night
+  getRecommendedNightFactor: () => number;
+  /** Suggested scene.environmentIntensity for the current time of day */
+  getEnvironmentIntensity: () => number;
+  /** Suggested bloom strength for the current time of day */
+  getBloomStrength: () => number;
+  update: (elapsed: number) => void;
+}
+
+const SKY_VERT = /* glsl */ `
+  varying vec3 vWorldDir;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldDir = wp.xyz - cameraPosition * 0.0;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+    gl_Position.z = gl_Position.w * 0.99999; // pinned just inside the far plane
+  }
+`;
+
+// Analytic clear-sky gradient: deep zenith blue, bright hazy horizon band,
+// Mie-style forward-scatter glow around the sun, earthy lawn-toned ground.
+const SKY_FRAG = /* glsl */ `
+  uniform vec3 uZenithColor;
+  uniform vec3 uHorizonColor;
+  uniform vec3 uGroundColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform float uSunGlow;
+  uniform float uSunDisc;
+  varying vec3 vWorldDir;
+
+  void main() {
+    vec3 dir = normalize(vWorldDir);
+    float h = dir.y;
+
+    vec3 skyCol;
+    if (h >= 0.0) {
+      float t = pow(clamp(h, 0.0, 1.0), 0.42);
+      skyCol = mix(uHorizonColor, uZenithColor, t);
+      // thin bright haze right at the horizon
+      skyCol += uHorizonColor * 0.18 * exp(-h * 22.0);
+    } else {
+      float t = clamp(-h * 5.0, 0.0, 1.0);
+      skyCol = mix(uHorizonColor * 0.85, uGroundColor, t);
+    }
+
+    vec3 sd = normalize(uSunDir);
+    float sunDot = max(dot(dir, sd), 0.0);
+    float mie = pow(sunDot, 8.0) * 0.22 + pow(sunDot, 64.0) * 0.45;
+    float disc = smoothstep(0.99935, 0.99965, sunDot) * 6.0 * uSunDisc;
+    skyCol += uSunColor * (mie * uSunGlow + disc);
+
+    gl_FragColor = vec4(skyCol, 1.0);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+function lerpColor3(
+  a: THREE.Color,
+  b: THREE.Color,
+  c: THREE.Color,
+  t: number,
+  out: THREE.Color
+): THREE.Color {
+  if (t <= 0.55) {
+    // hold the clear afternoon palette (IMG_3781) before easing into golden hour
+    return out.copy(a).lerp(b, THREE.MathUtils.smoothstep(t, 0.24, 0.55));
+  }
+  return out.copy(b).lerp(c, THREE.MathUtils.smoothstep(t, 0.55, 0.86));
+}
+
+export function createLighting(
+  scene: THREE.Scene,
+  renderer: THREE.WebGLRenderer
+): LightingController {
+  // Primary directional sun/moon light with crisp high-res shadows focused on the yard
+  const sunLight = new THREE.DirectionalLight(0xfff6e5, 3.0);
+  sunLight.position.set(-11, 11, 9.5);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(4096, 4096);
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 60;
+  const d = 10;
+  sunLight.shadow.camera.left = -d;
+  sunLight.shadow.camera.right = d;
+  sunLight.shadow.camera.top = d;
+  sunLight.shadow.camera.bottom = -d;
+  sunLight.shadow.bias = -0.0002;
+  sunLight.shadow.normalBias = 0.02;
+  sunLight.shadow.radius = 2.5;
+  sunLight.target.position.set(0, 0, 1);
+  scene.add(sunLight);
+  scene.add(sunLight.target);
+
+  // Gentle cool sky fill from the opposite side (keeps shaded siding readable)
+  const fillLight = new THREE.DirectionalLight(0xc4dcf6, 0.25);
+  fillLight.position.set(8, 5, 7);
+  scene.add(fillLight);
+
+  // Small hemisphere term on top of the sky IBL
+  const hemiLight = new THREE.HemisphereLight(0x9bc8f5, 0x5c6d42, 0.3);
+  scene.add(hemiLight);
+
+  // Procedural gradient sky dome
+  const skyUniforms = {
+    uZenithColor: { value: new THREE.Color(0x2c66c8) },
+    uHorizonColor: { value: new THREE.Color(0xb9daf2) },
+    uGroundColor: { value: new THREE.Color(0x4c5a33) },
+    uSunDir: { value: new THREE.Vector3(-0.62, 0.58, 0.52).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff2cf) },
+    uSunGlow: { value: 1.0 },
+    uSunDisc: { value: 1.0 },
+  };
+  const skyMat = new THREE.ShaderMaterial({
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
+    uniforms: skyUniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+  const skyDome = new THREE.Mesh(new THREE.SphereGeometry(80, 48, 24), skyMat);
+  skyDome.frustumCulled = false;
+  skyDome.renderOrder = -10;
+  skyDome.userData.noAO = true;
+  scene.add(skyDome);
+
+  // --- Sky-derived image-based lighting (replaces the indoor RoomEnvironment) ---
+  // Same gradient, but with a dimmer sun disc so specular highlights aren't doubled.
+  const envUniforms = THREE.UniformsUtils.clone(skyUniforms);
+  const envSkyMat = new THREE.ShaderMaterial({
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
+    uniforms: envUniforms,
+    side: THREE.BackSide,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), envSkyMat));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  let envRT: THREE.WebGLRenderTarget | null = null;
+  let envDirty = true;
+  let lastEnvBake = -1;
+
+  // "White balance" the IBL like a camera would: the visible sky stays a rich blue,
+  // but the light it casts is mostly neutral so warm greige siding stays greige.
+  const neutral = new THREE.Color();
+  function whiteBalanced(src: THREE.Color, amount: number, out: THREE.Color): THREE.Color {
+    const l = src.r * 0.2126 + src.g * 0.7152 + src.b * 0.0722;
+    neutral.setRGB(l * 1.03, l, l * 0.94);
+    return out.copy(src).lerp(neutral, amount);
+  }
+
+  function bakeEnvironment(): void {
+    whiteBalanced(skyUniforms.uZenithColor.value, 0.72, envUniforms.uZenithColor.value);
+    whiteBalanced(skyUniforms.uHorizonColor.value, 0.6, envUniforms.uHorizonColor.value);
+    whiteBalanced(skyUniforms.uGroundColor.value, 0.55, envUniforms.uGroundColor.value);
+    envUniforms.uSunDir.value.copy(skyUniforms.uSunDir.value);
+    envUniforms.uSunColor.value.copy(skyUniforms.uSunColor.value);
+    envUniforms.uSunGlow.value = skyUniforms.uSunGlow.value * 0.6;
+    envUniforms.uSunDisc.value = 0.0;
+    const next = pmrem.fromScene(envScene, 0, 0.1, 50);
+    scene.environment = next.texture;
+    envRT?.dispose();
+    envRT = next;
+    envDirty = false;
+  }
+
+  // Starfield for night mode (IMG_0583 mood!)
+  const starCount = 650;
+  const starPositions = new Float32Array(starCount * 3);
+  for (let i = 0; i < starCount; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(0.12 + Math.random() * 0.88); // upper hemisphere
+    const r = 75;
+    starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    starPositions[i * 3 + 1] = r * Math.cos(phi);
+    starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: 0xeef4ff,
+    size: 1.6,
+    sizeAttenuation: false,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    fog: false,
+  });
+  const stars = new THREE.Points(starGeo, starMat);
+  stars.renderOrder = -9;
+  scene.add(stars);
+
+  // Atmospheric distance haze matching the horizon
+  const fog = new THREE.FogExp2(0xb9daf2, 0.008);
+  scene.fog = fog;
+
+  // Palette anchors: Afternoon -> Golden Hour -> Night (afternoon tuned to IMG_3781's sky)
+  const zenithDay = new THREE.Color(0x2058c4);
+  const zenithGold = new THREE.Color(0x3a5088);
+  const zenithNight = new THREE.Color(0x050a18);
+
+  const horizDay = new THREE.Color(0x9cc6f0);
+  const horizGold = new THREE.Color(0xf3a464);
+  const horizNight = new THREE.Color(0x121c33);
+
+  const groundDay = new THREE.Color(0x48522f);
+  const groundGold = new THREE.Color(0x433d29);
+  const groundNight = new THREE.Color(0x070b10);
+
+  const sunDay = new THREE.Color(0xfff3e0);
+  const sunGold = new THREE.Color(0xffa257);
+  const sunNight = new THREE.Color(0x86a6dc);
+
+  const hemiSkyDay = new THREE.Color(0xa6cdf2);
+  const hemiSkyGold = new THREE.Color(0xe6a77c);
+  const hemiSkyNight = new THREE.Color(0x24365c);
+
+  const hemiGndDay = new THREE.Color(0x667447);
+  const hemiGndGold = new THREE.Color(0x4f4733);
+  const hemiGndNight = new THREE.Color(0x10171f);
+
+  let currentT = 0.18;
+  let baseStarOpacity = 0;
+
+  function setTimeOfDay(t: number): void {
+    currentT = THREE.MathUtils.clamp(t, 0, 1);
+
+    lerpColor3(zenithDay, zenithGold, zenithNight, currentT, skyUniforms.uZenithColor.value);
+    lerpColor3(horizDay, horizGold, horizNight, currentT, skyUniforms.uHorizonColor.value);
+    lerpColor3(groundDay, groundGold, groundNight, currentT, skyUniforms.uGroundColor.value);
+    lerpColor3(sunDay, sunGold, sunNight, currentT, skyUniforms.uSunColor.value);
+    lerpColor3(hemiSkyDay, hemiSkyGold, hemiSkyNight, currentT, hemiLight.color);
+    lerpColor3(hemiGndDay, hemiGndGold, hemiGndNight, currentT, hemiLight.groundColor);
+
+    fog.color.copy(skyUniforms.uHorizonColor.value).multiplyScalar(0.92);
+    fog.density = THREE.MathUtils.lerp(0.008, 0.016, currentT);
+
+    // Sun arc: afternoon high behind-left (backlighting, like IMG_3781) -> golden hour low
+    // warm left -> moonlight overhead-right
+    if (currentT <= 0.72) {
+      const k = currentT / 0.72;
+      const elev = THREE.MathUtils.lerp(0.62, 0.1, k);
+      const azim = THREE.MathUtils.lerp(-0.92, -1.25, k);
+      const radius = 22;
+      sunLight.position.set(
+        Math.sin(azim) * Math.cos(elev) * radius,
+        Math.sin(elev) * radius,
+        Math.cos(azim) * Math.cos(elev) * radius
+      );
+      sunLight.color.copy(skyUniforms.uSunColor.value);
+      sunLight.intensity = THREE.MathUtils.lerp(3.2, 1.7, Math.pow(k, 1.2));
+      skyUniforms.uSunGlow.value =
+        THREE.MathUtils.lerp(0.9, 1.4, k) * (1 - Math.max(0, (k - 0.8) * 5));
+      skyUniforms.uSunDisc.value = 1.0;
+      fillLight.intensity = THREE.MathUtils.lerp(0.25, 0.12, k);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.3, 0.22, k);
+    } else {
+      // Transition into tranquil moonlit night
+      const nk = (currentT - 0.72) / 0.28;
+      sunLight.position.set(9.5, 14.0, 8.5);
+      sunLight.color.copy(sunNight);
+      sunLight.intensity = THREE.MathUtils.lerp(0.3, 0.38, nk);
+      skyUniforms.uSunGlow.value = 0.0;
+      skyUniforms.uSunDisc.value = 0.0;
+      fillLight.intensity = 0.05;
+      hemiLight.intensity = THREE.MathUtils.lerp(0.3, 0.2, nk);
+    }
+
+    skyUniforms.uSunDir.value.copy(sunLight.position).normalize();
+    baseStarOpacity = THREE.MathUtils.smoothstep(currentT, 0.62, 0.92);
+    starMat.opacity = baseStarOpacity;
+    envDirty = true;
+  }
+
+  setTimeOfDay(currentT);
+  bakeEnvironment();
+
+  return {
+    sunLight,
+    hemiLight,
+    setTimeOfDay,
+    getRecommendedNightFactor() {
+      return THREE.MathUtils.smoothstep(currentT, 0.52, 0.78);
+    },
+    getEnvironmentIntensity() {
+      return THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9));
+    },
+    getBloomStrength() {
+      return THREE.MathUtils.lerp(0.05, 0.22, THREE.MathUtils.smoothstep(currentT, 0.5, 0.9));
+    },
+    update(elapsed: number) {
+      // Re-bake the sky IBL at most ~8x per second while the time slider moves
+      if (envDirty && elapsed - lastEnvBake > 0.12) {
+        bakeEnvironment();
+        lastEnvBake = elapsed;
+      }
+      if (baseStarOpacity > 0.01) {
+        starMat.opacity = baseStarOpacity * (0.85 + Math.sin(elapsed * 1.4) * 0.15);
+      }
+    },
+  };
+}

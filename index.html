@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Taj Ma-Shed — 3D Interactive Showcase</title>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="scene-canvas"></canvas>
+
+      <header class="hud-title" id="hud-title">
+        <h1>Taj Ma-Shed</h1>
+        <p class="subtitle">Click doors to open &middot; Click the pup to say hi &middot; Drag to orbit</p>
+      </header>
+
+      <button class="hud-toggle-btn" id="btn-toggle-hud" title="Toggle UI (H)">
+        Hide UI
+      </button>
+
+      <aside class="hud-panel" id="hud-panel">
+        <div class="control-group">
+          <span class="group-label">Camera</span>
+          <div class="btn-row">
+            <button class="pill-btn active" data-cam="front">Front</button>
+            <button class="pill-btn" data-cam="quarter">3/4 View</button>
+            <button class="pill-btn" data-cam="interior">Interior</button>
+            <button class="pill-btn" data-cam="pup">Pup</button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="group-label">Time of Day</span>
+          <div class="btn-row">
+            <button class="pill-btn active" data-time="afternoon">Afternoon</button>
+            <button class="pill-btn" data-time="golden">Golden Hr</button>
+            <button class="pill-btn" data-time="night">Night</button>
+          </div>
+          <div class="slider-row">
+            <input
+              type="range"
+              id="time-slider"
+              min="0"
+              max="1"
+              step="0.005"
+              value="0.18"
+              aria-label="Time of day"
+            />
+          </div>
+        </div>
+
+        <div class="control-group">
+          <span class="group-label">Interact</span>
+          <div class="btn-row">
+            <button class="pill-btn" id="btn-doors">Open Doors</button>
+            <button class="pill-btn" id="btn-soffit">Soffit Lights</button>
+            <button class="pill-btn" id="btn-interior-light">Interior Light</button>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

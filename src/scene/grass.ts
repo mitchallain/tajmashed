@@ -1,0 +1,346 @@
+import * as THREE from 'three';
+import { ENV_UNIFORMS, GLSL_NOISE, fbm2, mulberry32 } from './noise';
+
+/** Axis-aligned ground rectangle (world XZ) where no grass may grow. */
+export interface GroundRect {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+}
+
+export interface LawnOptions {
+  exclusions: GroundRect[];
+  /** Dense near-field area (blades per m² high). */
+  inner: GroundRect;
+  /** Sparse outer area. */
+  outer: GroundRect;
+  groundRadius: number;
+}
+
+const EXCLUSION_GLSL = (count: number) => /* glsl */ `
+#define TJ_EXCL_COUNT ${count}
+uniform vec4 uExcl[TJ_EXCL_COUNT];
+// Signed distance (m) from p to the nearest exclusion rect (negative inside).
+float tjExclDist(vec2 p) {
+  float d = 1e3;
+  for (int i = 0; i < TJ_EXCL_COUNT; i++) {
+    vec4 r = uExcl[i];
+    vec2 c = (r.xy + r.zw) * 0.5;
+    vec2 h = (r.zw - r.xy) * 0.5;
+    vec2 q = abs(p - c) - h;
+    float sd = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+    d = min(d, sd);
+  }
+  return d;
+}
+`;
+
+/** One square patch of blades. All blade shaping happens in the vertex shader. */
+function buildPatchGeometry(blades: number, size: number, seed: number, widthMul: number): THREE.BufferGeometry {
+  const rng = mulberry32(seed);
+  const SEGS = 3;
+  const vertsPerBlade = SEGS * 2 + 1;
+  const pos = new Float32Array(blades * vertsPerBlade * 3);
+  const aRoot = new Float32Array(blades * vertsPerBlade * 4);
+  const aShape = new Float32Array(blades * vertsPerBlade * 4);
+  const aAngle = new Float32Array(blades * vertsPerBlade * 2);
+  const index: number[] = [];
+
+  let v = 0;
+  for (let b = 0; b < blades; b++) {
+    const rx = rng() * size;
+    const rz = rng() * size;
+    const r1 = rng();
+    const r2 = rng();
+    // Mostly short mowed dormant blades, with a few taller seed stalks / weeds
+    const tall = rng() < 0.05;
+    const h = tall ? 0.09 + rng() * 0.05 : 0.028 + Math.pow(rng(), 1.6) * 0.052;
+    const w = (0.0028 + rng() * 0.0026) * widthMul * (tall ? 0.7 : 1);
+    const ang = rng() * Math.PI * 2;
+    const lean = 0.15 + Math.pow(rng(), 1.5) * 0.85;
+    const base = v;
+    for (let s = 0; s <= SEGS; s++) {
+      const t = s / SEGS;
+      const sides = s === SEGS ? [0] : [-1, 1];
+      for (const side of sides) {
+        pos[v * 3] = rx;
+        pos[v * 3 + 1] = h * t;
+        pos[v * 3 + 2] = rz;
+        aRoot.set([rx, rz, r1, r2], v * 4);
+        aShape.set([t, side, h, w], v * 4);
+        aAngle.set([ang, lean], v * 2);
+        v++;
+      }
+    }
+    for (let s = 0; s < SEGS - 1; s++) {
+      const a = base + s * 2;
+      index.push(a, a + 1, a + 3, a, a + 3, a + 2);
+    }
+    const last = base + (SEGS - 1) * 2;
+    index.push(last, last + 1, base + SEGS * 2);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  // (a normal attribute must exist or three compiles the material FLAT_SHADED)
+  const nrm = new Float32Array(pos.length);
+  for (let i = 1; i < nrm.length; i += 3) nrm[i] = 1;
+  geo.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
+  geo.setAttribute('aRoot', new THREE.BufferAttribute(aRoot, 4));
+  geo.setAttribute('aShape', new THREE.BufferAttribute(aShape, 4));
+  geo.setAttribute('aAngle', new THREE.BufferAttribute(aAngle, 2));
+  geo.setIndex(index);
+  geo.boundingBox = new THREE.Box3(new THREE.Vector3(-0.3, 0, -0.3), new THREE.Vector3(size + 0.3, 0.3, size + 0.3));
+  geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+  return geo;
+}
+
+function makeGrassMaterial(exclusions: GroundRect[]): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.82,
+    metalness: 0,
+    side: THREE.DoubleSide,
+  });
+  const excl = exclusions.map((r) => new THREE.Vector4(r.minX, r.minZ, r.maxX, r.maxZ));
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = ENV_UNIFORMS.uTime;
+    shader.uniforms.uWind = ENV_UNIFORMS.uWind;
+    shader.uniforms.uExcl = { value: excl };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        attribute vec4 aRoot;
+        attribute vec4 aShape;
+        attribute vec2 aAngle;
+        uniform float uTime;
+        uniform float uWind;
+        varying vec3 vGrassCol;
+        varying float vGrassT;
+        ${GLSL_NOISE}
+        ${EXCLUSION_GLSL(excl.length)}`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        /* glsl */ `
+        vec2 gRoot = aRoot.xy;
+        mat4 gInst = mat4(1.0);
+        #ifdef USE_INSTANCING
+          gInst = instanceMatrix;
+        #endif
+        vec2 rootW = (modelMatrix * gInst * vec4(gRoot.x, 0.0, gRoot.y, 1.0)).xz;
+        float gT = aShape.x;
+        float gSide = aShape.y;
+
+        // World-space height variation + no blades on bricks/rocks/under the shed
+        float hN = tjFbm(rootW * 0.55 + vec2(4.0, 1.3));
+        float gH = aShape.z * mix(0.6, 1.35, hN);
+        float exclD = tjExclDist(rootW);
+        gH *= smoothstep(0.0, 0.12, exclD);
+        // thin out the lawn in patchy dormant areas
+        float thin = tjFbm(rootW * 1.7 + 20.0);
+        gH *= step(aRoot.w * 0.55, thin + 0.18);
+
+        float gW = aShape.w * (1.0 - 0.82 * gT) * step(0.004, gH);
+        vec2 fdir = vec2(cos(aAngle.x), sin(aAngle.x));
+        vec2 pdir = vec2(-fdir.y, fdir.x);
+
+        // Wind: slow travelling gusts + per-blade flutter
+        vec2 windW = normalize(vec2(1.0, 0.35));
+        float gust = tjNoise(rootW * 0.22 - windW * uTime * 0.9);
+        float flutter = sin(uTime * 3.1 + aRoot.z * 6.283 + dot(rootW, vec2(2.3, 1.1)));
+        float windAmt = uWind * (0.12 + gust * gust * 0.75 + flutter * 0.06);
+        vec2 windL = (transpose(mat3(gInst)) * vec3(windW.x, 0.0, windW.y)).xz;
+        vec2 bend = fdir * aAngle.y * 0.7 + windL * windAmt;
+        float bt = gT * gT;
+
+        vec3 gPos = vec3(gRoot.x, 0.0, gRoot.y);
+        gPos.xz += pdir * gSide * gW;
+        gPos.xz += bend * gH * bt;
+        gPos.y = gH * gT * (1.0 - 0.3 * min(dot(bend, bend), 1.0) * bt);
+
+        vec3 objectNormal = normalize(mix(vec3(fdir.x, 0.0, fdir.y) + vec3(bend.x, 0.0, bend.y) * 0.3, vec3(0.0, 1.0, 0.0), 0.62));
+        #ifdef USE_TANGENT
+          vec3 objectTangent = vec3(tangent.xyz);
+        #endif
+
+        // Colour: lawn albedo at the root, per-blade straw/green jitter, root-to-tip gradient
+        vec3 lawn = tjLawnAlbedo(rootW);
+        vec3 strawBlade = vec3(0.47, 0.37, 0.2);
+        vec3 greenBlade = vec3(0.16, 0.21, 0.07);
+        float pick = aRoot.z;
+        vec3 jitter = pick < 0.18 ? strawBlade : (pick > 0.86 ? greenBlade : lawn);
+        vGrassCol = mix(lawn, jitter, 0.55) * (0.8 + aRoot.w * 0.4);
+        vGrassT = gT;
+        `
+      )
+      .replace('#include <begin_vertex>', 'vec3 transformed = gPos;');
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `#include <common>
+        varying vec3 vGrassCol;
+        varying float vGrassT;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `#include <color_fragment>
+        // dark thatch at the root, sun-bleached tips
+        diffuseColor.rgb *= vGrassCol * mix(0.42, 1.15, smoothstep(0.0, 1.0, vGrassT));`
+      )
+      .replace(
+        '#include <normal_fragment_begin>',
+        /* glsl */ `
+        float faceDirection = gl_FrontFacing ? 1.0 : -1.0;
+        vec3 normal = normalize(vNormal);
+        vec3 nonPerturbedNormal = normal;`
+      );
+  };
+  mat.customProgramCacheKey = () => 'tj-grass-' + excl.length;
+  return mat;
+}
+
+function makeGroundDetailTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = mulberry32(5150);
+  ctx.fillStyle = 'rgb(118,118,118)';
+  ctx.fillRect(0, 0, size, size);
+  // thatch: thousands of short random strokes, light and dark
+  for (let i = 0; i < 14000; i++) {
+    const x = rng() * size;
+    const y = rng() * size;
+    const a = rng() * Math.PI * 2;
+    const len = 3 + rng() * 9;
+    const v = Math.round(70 + rng() * 130);
+    ctx.strokeStyle = `rgba(${v},${v},${v},${0.25 + rng() * 0.35})`;
+    ctx.lineWidth = 0.6 + rng() * 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.stroke();
+  }
+  // soil specks
+  for (let i = 0; i < 1600; i++) {
+    const v = Math.round(30 + rng() * 40);
+    ctx.fillStyle = `rgba(${v},${v},${v},0.5)`;
+    ctx.fillRect(rng() * size, rng() * size, 1 + rng() * 2, 1 + rng() * 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+export interface LawnController {
+  group: THREE.Group;
+}
+
+export function createLawn(opts: LawnOptions): LawnController {
+  const group = new THREE.Group();
+  group.name = 'Lawn';
+
+  // ---------- Ground: soil/thatch detail modulated by the shared lawn albedo ----------
+  const detail = makeGroundDetailTexture();
+  const groundMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.95,
+    bumpMap: detail,
+    bumpScale: 0.8,
+  });
+  groundMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDetail = { value: detail };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vGroundXZ;')
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec2 vGroundXZ;
+        uniform sampler2D uDetail;
+        ${GLSL_NOISE}`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float d1 = texture2D(uDetail, vGroundXZ * 0.9).r;
+        float d2 = texture2D(uDetail, vGroundXZ * 0.23 + 0.37).r;
+        vec3 lawnG = tjLawnAlbedo(vGroundXZ);
+        diffuseColor.rgb *= lawnG * (0.42 + d1 * 0.62) * (0.75 + d2 * 0.45);`
+      );
+  };
+  groundMat.customProgramCacheKey = () => 'tj-ground';
+  // bump UVs: plane UVs scaled so the detail map tiles ~1m
+  const groundGeo = new THREE.CircleGeometry(opts.groundRadius, 96);
+  {
+    const uv = groundGeo.attributes.uv;
+    const p = groundGeo.attributes.position;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, p.getX(i) * 0.9, p.getY(i) * 0.9);
+  }
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  ground.name = 'Ground';
+  group.add(ground);
+
+  // ---------- Instanced grass patches ----------
+  const grassMat = makeGrassMaterial(opts.exclusions);
+  const PATCH = 1.0;
+  const denseGeo = buildPatchGeometry(950, PATCH, 77, 1.05);
+  const sparseGeo = buildPatchGeometry(420, PATCH, 91, 1.5);
+
+  const fullyExcluded = (x0: number, z0: number): boolean =>
+    opts.exclusions.some(
+      (r) => x0 >= r.minX + 0.12 && z0 >= r.minZ + 0.12 && x0 + PATCH <= r.maxX - 0.12 && z0 + PATCH <= r.maxZ - 0.12
+    );
+  const inRect = (r: GroundRect, x: number, z: number) => x >= r.minX && x < r.maxX && z >= r.minZ && z < r.maxZ;
+
+  const dense: THREE.Matrix4[] = [];
+  const sparse: THREE.Matrix4[] = [];
+  const rot = new THREE.Matrix4();
+  const rng = mulberry32(31337);
+  for (let z = opts.outer.minZ; z < opts.outer.maxZ; z += PATCH) {
+    for (let x = opts.outer.minX; x < opts.outer.maxX; x += PATCH) {
+      if (fullyExcluded(x, z)) continue;
+      // random quarter-turn (about the patch centre) breaks up tiling
+      const q = Math.floor(rng() * 4);
+      const m = new THREE.Matrix4().makeTranslation(x + PATCH / 2, 0, z + PATCH / 2);
+      rot.makeRotationY((q * Math.PI) / 2);
+      m.multiply(rot).multiply(new THREE.Matrix4().makeTranslation(-PATCH / 2, 0, -PATCH / 2));
+      const cx = x + PATCH / 2;
+      const cz = z + PATCH / 2;
+      if (inRect(opts.inner, cx, cz)) dense.push(m);
+      else if (fbm2(cx * 0.3, cz * 0.3) > 0.2) sparse.push(m);
+    }
+  }
+
+  for (const [geo, list, name] of [
+    [denseGeo, dense, 'GrassDense'],
+    [sparseGeo, sparse, 'GrassSparse'],
+  ] as const) {
+    const mesh = new THREE.InstancedMesh(geo, grassMat, list.length);
+    list.forEach((m, i) => mesh.setMatrixAt(i, m));
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    mesh.userData.noAO = true;
+    mesh.name = name;
+    group.add(mesh);
+  }
+
+  return { group };
+}
