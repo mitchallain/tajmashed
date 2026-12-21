@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { SHED } from './dimensions';
 import type { TextureBundle } from './textures';
+import { createBall, type BallController } from './ball';
 import { ENV_UNIFORMS, mulberry32 } from './noise';
 import { createLawn, type GroundRect } from './grass';
 import { createFence } from './fence';
@@ -9,6 +10,8 @@ import { createBarkMaterial, createHeroPecan, createLeafyTree, createPine, type 
 
 export interface EnvironmentController {
   group: THREE.Group;
+  /** Draggable fetch ball. */
+  ball: BallController;
   ballHitTarget: THREE.Object3D;
   bounceBall: () => void;
   /** Feed the current sun so foliage translucency follows time of day. */
@@ -19,7 +22,7 @@ export interface EnvironmentController {
   updateLod: (camera: THREE.Camera) => void;
   /** Debug: distance where grass thinning starts. */
   setGrassLodDistance: (metres: number) => void;
-  update: (dt: number, elapsed: number) => void;
+  update: (dt: number, elapsed: number, doorsOpen?: boolean) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -552,35 +555,16 @@ export async function createEnvironment(
 
   // =========================================================================
   // 6. BRIGHT YELLOW-GREEN TEXTURED DOG BALL ON THE FOREGROUND LAWN (IMG_3781!)
+  //    Draggable fetch ball with its own physics + ground projection guide (ball.ts)
   // =========================================================================
-  const ballRadius = 0.068;
-  const ballMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(ballRadius, 32, 24),
-    new THREE.MeshStandardMaterial({
-      map: textures.ballColor,
-      bumpMap: textures.ballBump,
-      bumpScale: 0.8,
-      roughness: 0.6,
-      metalness: 0.0,
-    })
-  );
-  const ballHome = new THREE.Vector3(-1.35, ballRadius, SHED.halfD + 2.55);
-  ballMesh.position.copy(ballHome);
-  ballMesh.castShadow = true;
-  ballMesh.receiveShadow = true;
-  ballMesh.userData.interactive = 'ball';
-  group.add(ballMesh);
-
-  let ballVelY = 0;
-  let ballSpin = 0;
+  const ball = createBall(textures);
+  group.add(ball.group);
 
   return {
     group,
-    ballHitTarget: ballMesh,
-    bounceBall() {
-      ballVelY = 2.6;
-      ballSpin = 8.5;
-    },
+    ball,
+    ballHitTarget: ball.hitTarget,
+    bounceBall: () => ball.bounceInPlace(),
     setGrassDensity(density: number) {
       lawn.setDensity(density);
     },
@@ -596,25 +580,9 @@ export async function createEnvironment(
       const day = THREE.MathUtils.clamp(sun.intensity / 3.0, 0.08, 1);
       backdropMat.color.copy(backdropBase).multiplyScalar(day);
     },
-    update(dt: number, elapsed: number) {
+    update(dt: number, elapsed: number, doorsOpen = false) {
       ENV_UNIFORMS.uTime.value = elapsed;
-
-      if (ballVelY !== 0 || ballMesh.position.y > ballRadius + 0.001) {
-        ballVelY -= 9.8 * dt;
-        ballMesh.position.y += ballVelY * dt;
-        ballMesh.rotation.x += ballSpin * dt;
-        ballMesh.rotation.z += ballSpin * 0.6 * dt;
-        if (ballMesh.position.y <= ballRadius) {
-          ballMesh.position.y = ballRadius;
-          if (Math.abs(ballVelY) > 0.45) {
-            ballVelY = -ballVelY * 0.52;
-            ballSpin *= 0.65;
-          } else {
-            ballVelY = 0;
-            ballSpin = 0;
-          }
-        }
-      }
+      ball.update(dt, doorsOpen);
     },
   };
 }

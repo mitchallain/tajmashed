@@ -1,0 +1,477 @@
+// Yard tennis ball: click-and-hold dragging at a fixed height with a ground projection guide,
+// analytical gravity / bounce / roll physics against the yard model, and carry-in-mouth
+// support for the dog's fetch loop.
+
+import * as THREE from 'three';
+import type { TextureBundle } from './textures.ts';
+import { clampToYard, getYardSurface, resolveYardCollision, YARD_BOUNDS } from './yard.ts';
+
+export type BallState = 'free' | 'dragging' | 'carried';
+
+export const BALL_RADIUS = 0.068;
+/** Fixed drag elevation (m above the lawn). */
+export const BALL_DRAG_Y = 1.15;
+
+const GRAVITY = 9.81;
+const WALL_RESTITUTION = 0.6;
+const MAX_FLICK_SPEED = 4.2;
+const FLICK_WINDOW = 0.08;
+const MIN_BOUNCE_SPEED = 0.35;
+const MIN_ROLL_SPEED = 0.02;
+const MAX_SUBSTEP = 1 / 120;
+/** Drag targets keep this far from obstacles / fences. */
+const DRAG_MARGIN = BALL_RADIUS + 0.08;
+
+export interface BallPhysics {
+  state: BallState;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  quat: THREE.Quaternion;
+  dragSmoothVel: { x: number; z: number };
+  lastDragMoveAt: number;
+}
+
+export interface BallController {
+  group: THREE.Group;
+  hitTarget: THREE.Object3D;
+  readonly state: BallState;
+  readonly position: THREE.Vector3;
+  readonly velocity: THREE.Vector3;
+  beginDrag(worldX: number, worldZ: number, nowSec: number): boolean;
+  updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean): void;
+  endDrag(nowSec: number, wasQuickTap: boolean, doorsOpen: boolean): void;
+  cancelDrag(doorsOpen: boolean): void;
+  attachToMouth(): void;
+  syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion): void;
+  dropFromMouth(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
+  dropAt(x: number, z: number, height?: number): void;
+  bounceInPlace(): void;
+  update(dt: number, doorsOpen: boolean): void;
+}
+
+/**
+ * Where a pointer ray meets the horizontal drag plane, always finite and inside the yard.
+ * Shallow / upward rays (or cameras below the plane) fall back to the ground plane or to a
+ * long horizontal projection clamped at the yard boundary.
+ */
+export function projectRayToDragPlane(
+  ray: THREE.Ray,
+  planeY: number,
+  fallbackPos: { x: number; z: number },
+  doorsOpen: boolean
+): { x: number; z: number } {
+  const o = ray.origin;
+  const d = ray.direction;
+  let x = fallbackPos.x;
+  let z = fallbackPos.z;
+  const maxT = 40;
+  if (d.y < -0.02 && o.y > planeY + 1e-3) {
+    const t = (o.y - planeY) / -d.y;
+    if (t >= 0 && t <= maxT) {
+      x = o.x + d.x * t;
+      z = o.z + d.z * t;
+    } else {
+      const h = Math.hypot(d.x, d.z);
+      if (h > 1e-6) {
+        x = o.x + (d.x / h) * maxT;
+        z = o.z + (d.z / h) * maxT;
+      }
+    }
+  } else if (d.y < -0.02 && o.y > 0) {
+    // Camera below the drag plane looking down: follow the ground point under the cursor
+    const t = Math.min(maxT, o.y / -d.y);
+    x = o.x + d.x * t;
+    z = o.z + d.z * t;
+  } else {
+    const h = Math.hypot(d.x, d.z);
+    if (h > 1e-6) {
+      x = o.x + (d.x / h) * maxT;
+      z = o.z + (d.z / h) * maxT;
+    }
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(z)) {
+    x = Number.isFinite(fallbackPos.x) ? fallbackPos.x : 0;
+    z = Number.isFinite(fallbackPos.z) ? fallbackPos.z : YARD_BOUNDS.maxZ * 0.5;
+  }
+  return clampToYard(x, z, DRAG_MARGIN, doorsOpen);
+}
+
+const _axis = new THREE.Vector3();
+const _dq = new THREE.Quaternion();
+
+/** Advance a free ball: gravity, wall/riser reflection, surface bounce, rolling friction & spin. */
+export function stepBallPhysics(phys: BallPhysics, dt: number, doorsOpen: boolean): void {
+  if (phys.state !== 'free' || !(dt > 0)) return;
+  const steps = Math.max(1, Math.ceil(dt / MAX_SUBSTEP));
+  const h = dt / steps;
+  const p = phys.pos;
+  const v = phys.vel;
+  for (let s = 0; s < steps; s++) {
+    const oldX = p.x;
+    const oldZ = p.z;
+    const oldSurf = getYardSurface(oldX, oldZ).y;
+    v.y -= GRAVITY * h;
+    p.x += v.x * h;
+    p.y += v.y * h;
+    p.z += v.z * h;
+
+    // Step risers: entering a higher tread below its top edge reflects like a wall
+    const newSurf = getYardSurface(p.x, p.z).y;
+    if (newSurf > oldSurf + 0.01 && p.y - BALL_RADIUS < newSurf - 0.004) {
+      const xRaises = getYardSurface(p.x, oldZ).y > oldSurf + 0.01;
+      const zRaises = getYardSurface(oldX, p.z).y > oldSurf + 0.01;
+      if (xRaises || !zRaises) {
+        p.x = oldX;
+        v.x = -v.x * WALL_RESTITUTION;
+      }
+      if (zRaises || !xRaises) {
+        p.z = oldZ;
+        v.z = -v.z * WALL_RESTITUTION;
+      }
+    }
+
+    // Shed walls, trees, liriope, open doors and yard bounds
+    const res = resolveYardCollision(p.x, p.z, BALL_RADIUS, doorsOpen, true);
+    if (res.hit) {
+      p.x = res.x;
+      p.z = res.z;
+      const vn = v.x * res.nx + v.z * res.nz;
+      if (vn < 0) {
+        v.x -= (1 + WALL_RESTITUTION) * vn * res.nx;
+        v.z -= (1 + WALL_RESTITUTION) * vn * res.nz;
+      }
+    }
+
+    // Ground contact
+    const surf = getYardSurface(p.x, p.z);
+    const lawn = surf.surface === 'lawn';
+    const groundY = surf.y + BALL_RADIUS;
+    let grounded = false;
+    if (p.y <= groundY) {
+      p.y = groundY;
+      if (v.y < 0) {
+        if (-v.y > MIN_BOUNCE_SPEED) {
+          v.y = -v.y * (lawn ? 0.48 : 0.64);
+          // Impact scrubs a little horizontal speed (more on grass)
+          const scrub = lawn ? 0.9 : 0.96;
+          v.x *= scrub;
+          v.z *= scrub;
+        } else {
+          v.y = 0;
+          grounded = true;
+        }
+      } else if (v.y === 0) {
+        grounded = true;
+      }
+    }
+    if (grounded) {
+      const k = Math.exp(-(lawn ? 3.2 : 1.1) * h);
+      v.x *= k;
+      v.z *= k;
+      if (Math.hypot(v.x, v.z) < MIN_ROLL_SPEED) {
+        v.x = 0;
+        v.z = 0;
+      }
+    }
+
+    // Rolling spin: ω = (UP × v) / r
+    const speed = Math.hypot(v.x, v.z);
+    if (speed > 1e-5) {
+      _axis.set(v.z, 0, -v.x).divideScalar(speed);
+      _dq.setFromAxisAngle(_axis, (speed / BALL_RADIUS) * h);
+      phys.quat.premultiply(_dq).normalize();
+    }
+  }
+}
+
+function createShadowTexture(): THREE.Texture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(0,0,0,0.85)');
+    g.addColorStop(0.45, 'rgba(0,0,0,0.5)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function decorate(obj: THREE.Object3D): void {
+  obj.userData.noAO = true;
+  obj.castShadow = false;
+  obj.receiveShadow = false;
+  obj.raycast = () => {};
+}
+
+export function createBall(textures: TextureBundle): BallController {
+  const group = new THREE.Group();
+  group.name = 'YardBall';
+
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(BALL_RADIUS, 32, 24),
+    new THREE.MeshStandardMaterial({
+      map: textures.ballColor,
+      bumpMap: textures.ballBump,
+      bumpScale: 0.8,
+      roughness: 0.6,
+      metalness: 0.0,
+    })
+  );
+  mesh.name = 'YardBallMesh';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.userData.interactive = 'ball';
+  group.add(mesh);
+
+  // --- Ground projection guide (visible while dragging) ---
+  const guide = new THREE.Group();
+  guide.name = 'BallDropGuide';
+  guide.visible = false;
+  group.add(guide);
+
+  const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]);
+  const lineMat = new THREE.LineDashedMaterial({
+    color: 0xfaf6ee,
+    dashSize: 0.055,
+    gapSize: 0.045,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const line = new THREE.Line(lineGeo, lineMat);
+  line.frustumCulled = false;
+  decorate(line);
+  guide.add(line);
+
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: createShadowTexture(),
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.34, 0.34), shadowMat);
+  shadow.rotation.x = -Math.PI / 2;
+  decorate(shadow);
+  guide.add(shadow);
+
+  const ringGeo = new THREE.RingGeometry(0.11, 0.135, 36);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfaf6ee,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  decorate(ring);
+  guide.add(ring);
+  // Faint always-on-top copy so the landing spot still reads through tall grass blades
+  const ringGhostMat = ringMat.clone();
+  ringGhostMat.depthTest = false;
+  const ringGhost = new THREE.Mesh(ringGeo, ringGhostMat);
+  ringGhost.rotation.x = -Math.PI / 2;
+  ringGhost.renderOrder = 10;
+  decorate(ringGhost);
+  guide.add(ringGhost);
+
+  const phys: BallPhysics = {
+    state: 'free',
+    pos: new THREE.Vector3(-1.35, BALL_RADIUS, 1.78 + 2.55),
+    vel: new THREE.Vector3(),
+    quat: new THREE.Quaternion(),
+    dragSmoothVel: { x: 0, z: 0 },
+    lastDragMoveAt: 0,
+  };
+  const dragTarget = { x: phys.pos.x, z: phys.pos.z };
+  let lastSampleAt = 0;
+  let guideFade = 0;
+  const carriedRel = new THREE.Quaternion();
+  let needCarriedRel = false;
+  const tmpQ = new THREE.Quaternion();
+
+  const syncMesh = (): void => {
+    mesh.position.copy(phys.pos);
+    mesh.quaternion.copy(phys.quat);
+  };
+  syncMesh();
+
+  const toFree = (): void => {
+    phys.state = 'free';
+  };
+
+  return {
+    group,
+    hitTarget: mesh,
+    get state() {
+      return phys.state;
+    },
+    get position() {
+      return phys.pos;
+    },
+    get velocity() {
+      return phys.vel;
+    },
+    beginDrag(worldX: number, worldZ: number, nowSec: number): boolean {
+      if (phys.state !== 'free') return false;
+      phys.state = 'dragging';
+      phys.vel.set(0, 0, 0);
+      phys.dragSmoothVel.x = 0;
+      phys.dragSmoothVel.z = 0;
+      phys.lastDragMoveAt = nowSec;
+      lastSampleAt = nowSec;
+      dragTarget.x = Number.isFinite(worldX) ? worldX : phys.pos.x;
+      dragTarget.z = Number.isFinite(worldZ) ? worldZ : phys.pos.z;
+      return true;
+    },
+    updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean) {
+      if (phys.state !== 'dragging') return;
+      const p = projectRayToDragPlane(ray, BALL_DRAG_Y, dragTarget, doorsOpen);
+      const dtS = nowSec - lastSampleAt;
+      const dx = p.x - dragTarget.x;
+      const dz = p.z - dragTarget.z;
+      if (dtS > 1e-4) {
+        // ~80 ms exponential smoothing of the pointer's horizontal velocity
+        const a = 1 - Math.exp(-dtS / FLICK_WINDOW);
+        phys.dragSmoothVel.x += (dx / dtS - phys.dragSmoothVel.x) * a;
+        phys.dragSmoothVel.z += (dz / dtS - phys.dragSmoothVel.z) * a;
+        lastSampleAt = nowSec;
+      }
+      if (dx * dx + dz * dz > 1e-8) phys.lastDragMoveAt = nowSec;
+      dragTarget.x = p.x;
+      dragTarget.z = p.z;
+    },
+    endDrag(nowSec: number, wasQuickTap: boolean, doorsOpen: boolean) {
+      if (phys.state !== 'dragging') return;
+      toFree();
+      if (wasQuickTap) {
+        phys.vel.set((Math.random() - 0.5) * 0.9, 2.2, (Math.random() - 0.5) * 0.9);
+      } else if (nowSec - phys.lastDragMoveAt <= FLICK_WINDOW) {
+        let vx = phys.dragSmoothVel.x;
+        let vz = phys.dragSmoothVel.z;
+        const s = Math.hypot(vx, vz);
+        if (!Number.isFinite(s)) {
+          vx = 0;
+          vz = 0;
+        } else if (s > MAX_FLICK_SPEED) {
+          vx *= MAX_FLICK_SPEED / s;
+          vz *= MAX_FLICK_SPEED / s;
+        }
+        phys.vel.set(vx, 0, vz);
+      } else {
+        phys.vel.set(0, 0, 0);
+      }
+      const c = clampToYard(phys.pos.x, phys.pos.z, BALL_RADIUS, doorsOpen);
+      phys.pos.x = c.x;
+      phys.pos.z = c.z;
+    },
+    cancelDrag(doorsOpen: boolean) {
+      if (phys.state === 'dragging') {
+        toFree();
+        phys.vel.set(0, 0, 0);
+        const c = clampToYard(phys.pos.x, phys.pos.z, BALL_RADIUS, doorsOpen);
+        phys.pos.x = c.x;
+        phys.pos.z = c.z;
+      }
+      guideFade = 0;
+      guide.visible = false;
+    },
+    attachToMouth() {
+      phys.state = 'carried';
+      phys.vel.set(0, 0, 0);
+      needCarriedRel = true;
+      guideFade = 0;
+      guide.visible = false;
+    },
+    syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion) {
+      if (phys.state !== 'carried') return;
+      if (needCarriedRel) {
+        carriedRel.copy(worldQuat).invert().multiply(phys.quat);
+        needCarriedRel = false;
+      }
+      phys.pos.copy(worldPos);
+      phys.quat.copy(tmpQ.copy(worldQuat).multiply(carriedRel)).normalize();
+      syncMesh();
+    },
+    dropFromMouth(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }) {
+      if (phys.state !== 'carried') return;
+      toFree();
+      phys.pos.copy(worldPos);
+      const fl = Math.hypot(forwardXZ.x, forwardXZ.z) || 1;
+      const roll = 0.45 + Math.random() * 0.3;
+      phys.vel.set((forwardXZ.x / fl) * roll, 0.25, (forwardXZ.z / fl) * roll);
+      syncMesh();
+    },
+    dropAt(x: number, z: number, height = BALL_DRAG_Y) {
+      const c = clampToYard(x, z, DRAG_MARGIN, false);
+      toFree();
+      phys.pos.set(c.x, Math.max(height, getYardSurface(c.x, c.z).y + BALL_RADIUS), c.z);
+      phys.vel.set(0, 0, 0);
+      guideFade = 0;
+      guide.visible = false;
+      syncMesh();
+    },
+    bounceInPlace() {
+      if (phys.state !== 'free') return;
+      phys.vel.y = Math.max(phys.vel.y, 2.6);
+    },
+    update(dt: number, doorsOpen: boolean) {
+      if (phys.state === 'dragging') {
+        phys.pos.y = THREE.MathUtils.damp(phys.pos.y, BALL_DRAG_Y, 18, dt);
+        phys.pos.x = THREE.MathUtils.damp(phys.pos.x, dragTarget.x, 30, dt);
+        phys.pos.z = THREE.MathUtils.damp(phys.pos.z, dragTarget.z, 30, dt);
+        // Visible spin while being carried around by the pointer
+        const sp = Math.hypot(phys.dragSmoothVel.x, phys.dragSmoothVel.z);
+        if (sp > 1e-3 && Number.isFinite(sp)) {
+          _axis.set(phys.dragSmoothVel.z, 0, -phys.dragSmoothVel.x).divideScalar(sp);
+          _dq.setFromAxisAngle(_axis, Math.min(sp, 4) * 0.4 * dt / BALL_RADIUS);
+          phys.quat.premultiply(_dq).normalize();
+        }
+        if (phys.lastDragMoveAt < lastSampleAt - FLICK_WINDOW) {
+          phys.dragSmoothVel.x *= Math.exp(-12 * dt);
+          phys.dragSmoothVel.z *= Math.exp(-12 * dt);
+        }
+        guideFade = Math.min(1, guideFade + dt / 0.1);
+      } else {
+        if (phys.state === 'free') stepBallPhysics(phys, dt, doorsOpen);
+        guideFade = Math.max(0, guideFade - dt / 0.1);
+      }
+      if (phys.state !== 'carried') syncMesh();
+
+      guide.visible = guideFade > 0.001;
+      if (guide.visible) {
+        const surfY = getYardSurface(phys.pos.x, phys.pos.z).y;
+        const top = phys.pos.y - BALL_RADIUS;
+        const bottom = surfY + 0.01;
+        const pos = lineGeo.getAttribute('position') as THREE.BufferAttribute;
+        pos.setXYZ(0, phys.pos.x, Math.max(top, bottom), phys.pos.z);
+        pos.setXYZ(1, phys.pos.x, bottom, phys.pos.z);
+        pos.needsUpdate = true;
+        line.computeLineDistances();
+        lineMat.opacity = 0.8 * guideFade;
+        const height = Math.max(0, top - surfY);
+        shadow.position.set(phys.pos.x, surfY + 0.008, phys.pos.z);
+        const spread = 1 + height * 0.35;
+        shadow.scale.set(spread, spread, 1);
+        shadowMat.opacity = guideFade * THREE.MathUtils.clamp(0.75 - height * 0.28, 0.3, 0.75);
+        ring.position.set(phys.pos.x, surfY + 0.008, phys.pos.z);
+        ringGhost.position.copy(ring.position);
+        ringMat.opacity = 0.65 * guideFade;
+        ringGhostMat.opacity = 0.22 * guideFade;
+      }
+    },
+  };
+}
