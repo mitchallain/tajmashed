@@ -1,0 +1,972 @@
+// Biomechanical canine gait engine for the corgi/terrier rig.
+//
+// - Continuous gait oscillator (walk / trot / canter / rotary gallop) after Hildebrand-style
+//   footfall diagrams, with Froude-scaled stride frequencies for a 0.245 m dog, duty factors,
+//   inside-lead switching, lumbar flexion/extension and suspension bounce.
+// - World-space stance foot locking (no foot sliding) + cycloid swing arcs to predicted landings.
+// - Analytic leg IK (forelimb with scapula slide + carpal fold, digitigrade hindlimb with the
+//   metatarsus following leg extension) from dogSkeleton.solveLeg.
+// - 4-phase ballistic jumps, sit / play-bow / tippy-tap pose blending, head look-at, jaw/pant,
+//   and spring-damped tail / ear / ID-tag secondary motion.
+//
+// Leg arrays are always ordered like the footfall offsets: [LH, LF, RH, RF].
+
+import * as THREE from 'three';
+import {
+  BONE,
+  BODY_BONES,
+  LEG_CHAINS,
+  createPlayBowPose,
+  createSitPose,
+  createStandPose,
+  createDogSkeleton,
+  applyPoseToSkeleton,
+  solveLeg,
+  restLocalOffset,
+  type DogPose,
+  type DogSkeletonRuntime,
+} from './dogSkeleton.ts';
+import { getYardSurface } from './yard.ts';
+
+export { solveTwoBoneIK } from './dogSkeleton.ts';
+
+export type GaitName = 'idle' | 'walk' | 'trot' | 'canter' | 'gallop';
+
+export interface GaitCommand {
+  speed: number;
+  yawRate: number;
+  sitWeight: number;
+  playBowWeight: number;
+  tippyTapWeight: number;
+  excitement: number;
+  headLookWorld: THREE.Vector3 | null;
+  jawOpenRad: number;
+  pantAmount: number;
+}
+
+export interface JumpSpec {
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  /** Absolute world height of the arc's apex (m). */
+  apexHeight: number;
+  duration: number;
+}
+
+type Quad<T> = [T, T, T, T];
+
+export interface GaitDiagnostics {
+  gait: GaitName;
+  phase: number;
+  dutyFactor: number;
+  strideFreq: number;
+  footOffsets: Quad<number>;
+  leadSide: -1 | 1;
+  jumping: boolean;
+  groundedFeet: Quad<boolean>;
+  footWorldPos: Quad<THREE.Vector3>;
+  earRotL: { x: number; z: number };
+  earRotR: { x: number; z: number };
+  tagRot: { x: number; z: number };
+}
+
+export type DebugPoseName = 'sit' | 'stand' | 'playBow' | 'walk' | 'trot' | 'canter' | 'gallop' | 'jump';
+
+export interface DogGaitEngine {
+  startJump(spec: JumpSpec): void;
+  readonly isJumping: boolean;
+  resetFeetToWorld(rootPos: THREE.Vector3, rootYaw: number): void;
+  forceDebugPose(pose: DebugPoseName, speed?: number, phase?: number): void;
+  clearDebugPose(): void;
+  update(dt: number, elapsed: number, rootPos: THREE.Vector3, rootYaw: number, cmd: GaitCommand, skel: DogSkeletonRuntime): GaitDiagnostics;
+}
+
+// ---------------------------------------------------------------------------
+// Gait table (speeds tuned for a 0.245 m chondrodystrophic dog)
+// ---------------------------------------------------------------------------
+const WALK_OFFSETS: Quad<number> = [0.0, 0.25, 0.5, 0.75];
+const TROT_OFFSETS: Quad<number> = [0.0, 0.52, 0.5, 0.02];
+const CANTER_RIGHT: Quad<number> = [0.0, 0.28, 0.28, 0.58];
+const GALLOP_RIGHT: Quad<number> = [0.0, 0.62, 0.14, 0.48];
+
+function mirrorLead(o: Quad<number>): Quad<number> {
+  // Swap left/right legs: [LH, LF, RH, RF] -> [RH, RF, LH, LF]
+  return [o[2], o[3], o[0], o[1]];
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function clamp01(v: number): number {
+  return clamp(v, 0, 1);
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = clamp01((x - e0) / (e1 - e0));
+  return t * t * (3 - 2 * t);
+}
+
+function fin(v: number, fallback = 0): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
+function frac(v: number): number {
+  return v - Math.floor(v);
+}
+
+function wrapAngle(a: number): number {
+  return a - Math.PI * 2 * Math.floor((a + Math.PI) / (Math.PI * 2));
+}
+
+interface Regime {
+  v0: number;
+  v1: number;
+  f0: number;
+  f1: number;
+  d0: number;
+  d1: number;
+  spine0: number;
+  spine1: number;
+  bounce0: number;
+  bounce1: number;
+  lift0: number;
+  lift1: number;
+}
+
+const REGIMES: Record<Exclude<GaitName, 'idle'>, Regime> = {
+  walk: { v0: 0.15, v1: 0.85, f0: 1.7, f1: 2.3, d0: 0.68, d1: 0.56, spine0: 0.02, spine1: 0.035, bounce0: 0.003, bounce1: 0.005, lift0: 0.026, lift1: 0.034 },
+  trot: { v0: 0.85, v1: 2.15, f0: 2.3, f1: 3.3, d0: 0.54, d1: 0.38, spine0: 0.04, spine1: 0.06, bounce0: 0.008, bounce1: 0.014, lift0: 0.038, lift1: 0.05 },
+  canter: { v0: 2.15, v1: 3.05, f0: 3.3, f1: 3.9, d0: 0.38, d1: 0.3, spine0: 0.16, spine1: 0.26, bounce0: 0.016, bounce1: 0.022, lift0: 0.05, lift1: 0.056 },
+  gallop: { v0: 3.05, v1: 4.7, f0: 3.9, f1: 4.8, d0: 0.3, d1: 0.21, spine0: 0.32, spine1: 0.42, bounce0: 0.022, bounce1: 0.03, lift0: 0.056, lift1: 0.064 },
+};
+
+function regimeValues(r: Regime, speed: number): { f: number; d: number; spine: number; bounce: number; lift: number } {
+  const t = clamp01((speed - r.v0) / (r.v1 - r.v0));
+  return { f: lerp(r.f0, r.f1, t), d: lerp(r.d0, r.d1, t), spine: lerp(r.spine0, r.spine1, t), bounce: lerp(r.bounce0, r.bounce1, t), lift: lerp(r.lift0, r.lift1, t) };
+}
+
+/**
+ * Gait parameters for a ground speed. Continuous scalars (frequency, duty factor, spine flex,
+ * bounce, paw lift) are piecewise-linear across the regime table; footfall offsets are the
+ * regime's diagram (the engine smooths offset changes over time).
+ */
+export function computeGaitParameters(
+  speed: number,
+  leadSide: -1 | 1
+): { gait: GaitName; strideFreq: number; dutyFactor: number; offsets: Quad<number>; spineFlexAmp: number; bounceAmp: number; pawLift: number } {
+  const v = Math.max(0, fin(speed));
+  let gait: GaitName;
+  let offsets: Quad<number>;
+  let r: Regime;
+  if (v < REGIMES.walk.v0) {
+    gait = 'idle';
+    r = REGIMES.walk;
+    offsets = [...WALK_OFFSETS];
+  } else if (v < REGIMES.walk.v1) {
+    gait = 'walk';
+    r = REGIMES.walk;
+    offsets = [...WALK_OFFSETS];
+  } else if (v < REGIMES.trot.v1) {
+    gait = 'trot';
+    r = REGIMES.trot;
+    offsets = [...TROT_OFFSETS];
+  } else if (v < REGIMES.canter.v1) {
+    gait = 'canter';
+    r = REGIMES.canter;
+    offsets = leadSide === 1 ? [...CANTER_RIGHT] : mirrorLead(CANTER_RIGHT);
+  } else {
+    gait = 'gallop';
+    r = REGIMES.gallop;
+    offsets = leadSide === 1 ? [...GALLOP_RIGHT] : mirrorLead(GALLOP_RIGHT);
+  }
+  const p = regimeValues(r, v);
+  return { gait, strideFreq: p.f, dutyFactor: gait === 'idle' ? 1 : p.d, offsets, spineFlexAmp: p.spine, bounceAmp: p.bounce, pawLift: p.lift };
+}
+
+// ---------------------------------------------------------------------------
+// Second-order spring helper (sub-stepped so dt = 0.05 is unconditionally stable)
+// ---------------------------------------------------------------------------
+interface Spring {
+  x: number;
+  v: number;
+}
+
+function stepSpring(s: Spring, target: number, freqHz: number, damping: number, dt: number, force = 0, lo = -2, hi = 2): void {
+  const w = Math.PI * 2 * freqHz;
+  const k = w * w;
+  const c = 2 * damping * w;
+  let remaining = dt;
+  while (remaining > 1e-6) {
+    const h = Math.min(0.016, remaining);
+    remaining -= h;
+    const a = k * (target - s.x) - c * s.v + force;
+    s.v += a * h;
+    s.x += s.v * h;
+    if (!Number.isFinite(s.x) || !Number.isFinite(s.v)) {
+      s.x = target;
+      s.v = 0;
+    }
+    if (s.x < lo) {
+      s.x = lo;
+      if (s.v < 0) s.v = 0;
+    } else if (s.x > hi) {
+      s.x = hi;
+      if (s.v > 0) s.v = 0;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Engine
+// ---------------------------------------------------------------------------
+const PAW_Y = 0.012;
+/** Longest stance sweep (m) the short legs can hold without over-reaching. */
+const MAX_STANCE_SWEEP = 0.19;
+const TORSO_BONES = [BONE.PELVIS, BONE.LUMBAR, BONE.THORAX, BONE.NECK, BONE.HEAD_ANCHOR, BONE.TAIL0, BONE.TAIL1, BONE.TAIL2, BONE.TAIL3] as const;
+const DEFAULT_DEBUG_SPEED: Record<string, number> = { walk: 0.6, trot: 1.5, canter: 2.6, gallop: 4.0 };
+
+interface PoseData {
+  quats: THREE.Quaternion[];
+  rootOffset: THREE.Vector3;
+  paw: Quad<THREE.Vector3>;
+  distal: Quad<THREE.Vector3>;
+  toe: Quad<THREE.Vector3>;
+}
+
+function capturePose(pose: DogPose): PoseData {
+  const s = createDogSkeleton();
+  applyPoseToSkeleton(s, pose);
+  const v = (): THREE.Vector3 => new THREE.Vector3();
+  const data: PoseData = {
+    quats: s.localQuat.map((q) => q.clone()),
+    rootOffset: pose.rootOffset.clone(),
+    paw: [v(), v(), v(), v()],
+    distal: [v(), v(), v(), v()],
+    toe: [v(), v(), v(), v()],
+  };
+  for (let c = 0; c < 4; c++) {
+    const [, , distalBone, pawBone] = LEG_CHAINS[c].bones;
+    s.getBoneWorldPos(pawBone, data.paw[c]);
+    s.getBoneWorldPos(distalBone, data.distal[c]).sub(data.paw[c]).normalize();
+    const e = BODY_BONES[pawBone].capsuleEnd;
+    data.toe[c].set(e[0], e[1], e[2]).applyMatrix4(s.boneMatrices[pawBone]).sub(data.paw[c]).normalize();
+  }
+  return data;
+}
+
+interface LegState {
+  planted: boolean;
+  plant: THREE.Vector3; // world
+  lift: THREE.Vector3; // world, where the current swing started
+  foot: THREE.Vector3; // world, current paw target
+  idleSwingT: number; // idle re-centering step progress (-1 = none)
+  idleTarget: THREE.Vector3;
+}
+
+export function createDogGaitEngine(): DogGaitEngine {
+  const stand = capturePose(createStandPose());
+  const sit = capturePose(createSitPose());
+  const bow = capturePose(createPlayBowPose());
+
+  // Neutral (standing) paw spots in the model frame
+  const neutral: Quad<THREE.Vector3> = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  for (let c = 0; c < 4; c++) {
+    neutral[c].copy(stand.paw[c]);
+    neutral[c].y = 0;
+  }
+  const restShoulderLocal = [restLocalOffset(BONE.FL_SHOULDER), restLocalOffset(BONE.FR_SHOULDER)];
+
+  const legs: LegState[] = [0, 1, 2, 3].map(() => ({
+    planted: true,
+    plant: new THREE.Vector3(),
+    lift: new THREE.Vector3(),
+    foot: new THREE.Vector3(),
+    idleSwingT: -1,
+    idleTarget: new THREE.Vector3(),
+  }));
+
+  // Oscillator state
+  let phase = 0;
+  let speedS = 0;
+  let freqS = REGIMES.walk.f0;
+  let dutyS = 1;
+  let spineS = 0;
+  let bounceS = 0;
+  let liftS = REGIMES.walk.lift0;
+  const offsetsS: Quad<number> = [...WALK_OFFSETS];
+  let lead: -1 | 1 = 1;
+  let pendingLead: -1 | 1 = 1;
+  let gaitName: GaitName = 'idle';
+  let locoWeight = 0;
+  let initialized = false;
+
+  // Root motion measurement
+  const prevRoot = new THREE.Vector3();
+  let prevYaw = 0;
+  const vel = new THREE.Vector3();
+  let yawRateS = 0;
+
+  // Pose weights (smoothed)
+  let sitW = 0;
+  let bowW = 0;
+  let tapW = 0;
+  let jawS = 0;
+
+  // Jump
+  let jump: { from: THREE.Vector3; to: THREE.Vector3; apex: number; duration: number; t: number; yaw: number } | null = null;
+
+  // Secondary dynamics
+  const tailYaw: Spring[] = [0, 1, 2, 3].map(() => ({ x: 0, v: 0 }));
+  const tailPitch: Spring[] = [0, 1, 2, 3].map(() => ({ x: 0, v: 0 }));
+  const earX: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
+  const earZ: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
+  const tagX: Spring = { x: 0, v: 0 };
+  const tagZ: Spring = { x: 0, v: 0 };
+  const scap: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
+  const scapY: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
+  const headYawS: Spring = { x: 0, v: 0 };
+  const headPitchS: Spring = { x: 0, v: 0 };
+  const prevHeadW = new THREE.Vector3();
+  const headVel = new THREE.Vector3();
+  const chestVel = new THREE.Vector3();
+  const prevChestW = new THREE.Vector3();
+  let prevHeadYawW = 0;
+  let secondaryInit = false;
+  let jitter = 1;
+  let jitterLift = 1;
+
+  // Debug override
+  let debug: { pose: DebugPoseName; speed: number; phase: number | undefined } | null = null;
+
+  // Scratch
+  const qA = new THREE.Quaternion();
+  const qB = new THREE.Quaternion();
+  const eul = new THREE.Euler();
+  const tmp = new THREE.Vector3();
+  const tmp2 = new THREE.Vector3();
+  const pawM: Quad<THREE.Vector3> = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const distalM: Quad<THREE.Vector3> = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const toeM: Quad<THREE.Vector3> = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const achieved = new THREE.Vector3();
+  const rootJoint = new THREE.Vector3();
+  const FWD = new THREE.Vector3(0, 0, 1);
+  const LAT = new THREE.Vector3(1, 0, 0);
+  const diag: GaitDiagnostics = {
+    gait: 'idle',
+    phase: 0,
+    dutyFactor: 1,
+    strideFreq: 0,
+    footOffsets: [0, 0, 0, 0],
+    leadSide: 1,
+    jumping: false,
+    groundedFeet: [true, true, true, true],
+    footWorldPos: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()],
+    earRotL: { x: 0, z: 0 },
+    earRotR: { x: 0, z: 0 },
+    tagRot: { x: 0, z: 0 },
+  };
+
+  // Model <-> world for the root (position + yaw about +Y)
+  let rootX = 0;
+  let rootY = 0;
+  let rootZ = 0;
+  let cosY = 1;
+  let sinY = 0;
+  const setRoot = (p: THREE.Vector3, yaw: number): void => {
+    rootX = p.x;
+    rootY = p.y;
+    rootZ = p.z;
+    cosY = Math.cos(yaw);
+    sinY = Math.sin(yaw);
+  };
+  const toWorld = (m: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 =>
+    out.set(rootX + m.x * cosY + m.z * sinY, rootY + m.y, rootZ - m.x * sinY + m.z * cosY);
+  const _land = new THREE.Vector3();
+  const toModel = (w: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 => {
+    const dx = w.x - rootX;
+    const dz = w.z - rootZ;
+    return out.set(dx * cosY - dz * sinY, w.y - rootY, dx * sinY + dz * cosY);
+  };
+  const groundAt = (x: number, z: number): number => getYardSurface(x, z).y;
+
+  const plantAllAtNeutral = (): void => {
+    for (let c = 0; c < 4; c++) {
+      toWorld(neutral[c], legs[c].plant);
+      legs[c].plant.y = groundAt(legs[c].plant.x, legs[c].plant.z) + PAW_Y;
+      legs[c].foot.copy(legs[c].plant);
+      legs[c].lift.copy(legs[c].plant);
+      legs[c].planted = true;
+      legs[c].idleSwingT = -1;
+    }
+  };
+
+  const resetFeetToWorld = (rootPos: THREE.Vector3, rootYaw: number): void => {
+    const yaw = fin(rootYaw);
+    setRoot(rootPos, yaw);
+    plantAllAtNeutral();
+    prevRoot.copy(rootPos);
+    prevYaw = yaw;
+    vel.set(0, 0, 0);
+    yawRateS = 0;
+    initialized = true;
+  };
+
+  /** Swing arc: cycloid horizontal progress, early-peaking lift. */
+  const swingPos = (from: THREE.Vector3, to: THREE.Vector3, s: number, lift: number, out: THREE.Vector3): THREE.Vector3 => {
+    const u = clamp01(s);
+    const hz = u - Math.sin(2 * Math.PI * u) / (2 * Math.PI);
+    out.lerpVectors(from, to, hz);
+    const clearance = lift + Math.max(0, to.y - from.y) * 0.8;
+    out.y = lerp(from.y, to.y, smoothstep(0.1, 0.9, u)) + clearance * Math.sin(Math.PI * Math.pow(u, 0.8));
+    return out;
+  };
+
+  /** Predicted world landing spot for leg c, `tAhead` seconds from now. */
+  const predictLanding = (c: number, tAhead: number, stanceTime: number, out: THREE.Vector3): THREE.Vector3 => {
+    const yawAhead = Math.atan2(sinY, cosY) + clamp(yawRateS * tAhead, -0.9, 0.9);
+    const cy = Math.cos(yawAhead);
+    const sy = Math.sin(yawAhead);
+    const n = neutral[c];
+    const px = rootX + vel.x * tAhead;
+    const pz = rootZ + vel.z * tAhead;
+    const lead = 0.5 * stanceTime;
+    out.set(px + n.x * cy + n.z * sy + vel.x * lead, 0, pz - n.x * sy + n.z * cy + vel.z * lead);
+    // Never reach beyond what the leg can hold through stance (relative to the body now)
+    toModel(out, _land);
+    const hind = LEG_CHAINS[c].hind;
+    _land.z = clamp(_land.z, n.z - 0.1, n.z + (hind ? 0.1 : 0.092));
+    _land.x = clamp(_land.x, n.x - 0.06, n.x + 0.06);
+    _land.y = 0;
+    toWorld(_land, out);
+    out.y = groundAt(out.x, out.z) + PAW_Y;
+    return out;
+  };
+
+  const engine: DogGaitEngine = {
+    startJump(spec: JumpSpec) {
+      const from = spec.from.clone();
+      const to = spec.to.clone();
+      if (![from.x, from.y, from.z, to.x, to.y, to.z].every(Number.isFinite)) return;
+      const dx = to.x - from.x;
+      const dz = to.z - from.z;
+      jump = {
+        from,
+        to,
+        apex: Math.max(fin(spec.apexHeight, Math.max(from.y, to.y) + 0.2), Math.max(from.y, to.y) + 0.02),
+        duration: clamp(fin(spec.duration, 0.45), 0.15, 2),
+        t: 0,
+        yaw: Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0,
+      };
+    },
+    get isJumping() {
+      return jump !== null;
+    },
+    resetFeetToWorld,
+    forceDebugPose(pose: DebugPoseName, speed?: number, ph?: number) {
+      debug = { pose, speed: fin(speed ?? DEFAULT_DEBUG_SPEED[pose] ?? 0), phase: ph === undefined ? undefined : frac(fin(ph)) };
+      if (pose === 'jump') jump = null;
+    },
+    clearDebugPose() {
+      debug = null;
+    },
+    update(dtIn: number, elapsed: number, rootPos: THREE.Vector3, rootYawIn: number, cmd: GaitCommand, skel: DogSkeletonRuntime) {
+      const dt = clamp(fin(dtIn), 0, 0.05);
+      const time = fin(elapsed);
+      const rootYaw = fin(rootYawIn);
+      if (![rootPos.x, rootPos.y, rootPos.z].every(Number.isFinite)) rootPos.set(prevRoot.x, prevRoot.y, prevRoot.z);
+      if (!initialized) resetFeetToWorld(rootPos, rootYaw);
+
+      // ---------------- Ballistic jump drives the root ----------------
+      let jumpU = -1;
+      if (jump) {
+        jump.t += dt;
+        const u = clamp01(jump.t / jump.duration);
+        jumpU = u;
+        const s = clamp01((u - 0.18) / 0.66);
+        const y0 = jump.from.y;
+        const y1 = jump.to.y;
+        const H = Math.max(jump.apex - y0, Math.max(0, y1 - y0) + 0.01);
+        const D = y1 - y0;
+        const b = 2 * H + 2 * Math.sqrt(Math.max(0, H * H - H * D));
+        const a = D - b;
+        rootPos.x = lerp(jump.from.x, jump.to.x, s);
+        rootPos.z = lerp(jump.from.z, jump.to.z, s);
+        rootPos.y = y0 + b * s + a * s * s;
+        if (u >= 0.84) rootPos.copy(jump.to);
+        if (u >= 1) {
+          rootPos.copy(jump.to);
+          jump = null;
+          jumpU = -1;
+          setRoot(rootPos, rootYaw);
+          plantAllAtNeutral();
+          prevRoot.copy(rootPos);
+          vel.set(0, 0, 0);
+        }
+      } else if (debug?.pose === 'jump') {
+        jumpU = debug.phase ?? frac(time * 0.8);
+      }
+      setRoot(rootPos, rootYaw);
+
+      // ---------------- Root motion measurement ----------------
+      if (dt > 1e-5) {
+        const mvx = (rootPos.x - prevRoot.x) / dt;
+        const mvz = (rootPos.z - prevRoot.z) / dt;
+        const ms = Math.hypot(mvx, mvz);
+        const k = ms > 7 ? 7 / ms : 1;
+        const a = 1 - Math.exp(-14 * dt);
+        vel.x += (mvx * k - vel.x) * a;
+        vel.z += (mvz * k - vel.z) * a;
+        const yr = clamp(wrapAngle(rootYaw - prevYaw) / dt, -14, 14);
+        yawRateS += (yr - yawRateS) * (1 - Math.exp(-10 * dt));
+      }
+      prevRoot.copy(rootPos);
+      prevYaw = rootYaw;
+      if (jumpU >= 0) vel.set(0, 0, 0);
+
+      // ---------------- Gait parameters ----------------
+      const debugGait = debug && (debug.pose === 'walk' || debug.pose === 'trot' || debug.pose === 'canter' || debug.pose === 'gallop');
+      const cmdSpeed = debugGait ? debug!.speed : clamp(fin(cmd.speed), 0, 6);
+      speedS += (cmdSpeed - speedS) * (1 - Math.exp(-(debugGait ? 60 : 8) * dt));
+      const yawCmd = fin(cmd.yawRate);
+      if (yawCmd > 0.35) pendingLead = -1;
+      else if (yawCmd < -0.35) pendingLead = 1;
+      const params = computeGaitParameters(speedS, lead);
+      gaitName = params.gait;
+      const pa = 1 - Math.exp(-(debugGait ? 60 : 6) * dt);
+      freqS += (params.strideFreq * jitter - freqS) * pa;
+      dutyS += (params.dutyFactor - dutyS) * pa;
+      spineS += (params.spineFlexAmp - spineS) * pa;
+      bounceS += (params.bounceAmp - bounceS) * pa;
+      liftS += (params.pawLift * jitterLift - liftS) * pa;
+      const oa = 1 - Math.exp(-(debugGait ? 60 : 5) * dt);
+      for (let c = 0; c < 4; c++) {
+        const d = frac(params.offsets[c] - offsetsS[c] + 0.5) - 0.5;
+        offsetsS[c] = frac(offsetsS[c] + d * oa);
+      }
+      const moving = speedS > 0.12 && jumpU < 0;
+      locoWeight += ((moving ? 1 : 0) - locoWeight) * (1 - Math.exp(-6 * dt));
+
+      if (debugGait && debug!.phase !== undefined) {
+        phase = debug!.phase;
+      } else if (moving || debugGait) {
+        const prev = phase;
+        phase = frac(phase + freqS * dt);
+        if (phase < prev) {
+          // New stride: lead change (during the gathered suspension) + organic micro-jitter
+          lead = pendingLead;
+          const r = Math.sin(time * 12.9898 + prev * 78.233) * 43758.5453;
+          jitter = 1 + (frac(r) - 0.5) * 0.08;
+          jitterLift = 1 + (frac(r * 1.7) - 0.5) * 0.08;
+        }
+      }
+      const gallopness = smoothstep(2.4, 3.6, speedS);
+      const trotness = smoothstep(0.75, 1.0, speedS) * (1 - smoothstep(2.1, 2.3, speedS));
+      const runW = debugGait ? 1 : locoWeight;
+
+      // ---------------- Pose weights ----------------
+      let wantSit = clamp01(fin(cmd.sitWeight));
+      let wantBow = clamp01(fin(cmd.playBowWeight));
+      let wantTap = clamp01(fin(cmd.tippyTapWeight));
+      if (debug) {
+        wantSit = debug.pose === 'sit' ? 1 : 0;
+        wantBow = debug.pose === 'playBow' ? 1 : 0;
+        wantTap = 0;
+      }
+      const wa = 1 - Math.exp(-(debug ? 60 : 5) * dt);
+      sitW += (wantSit - sitW) * wa;
+      bowW += (wantBow - bowW) * wa;
+      tapW += (wantTap - tapW) * (1 - Math.exp(-8 * dt));
+      const excitement = clamp01(fin(cmd.excitement, 0.5));
+
+      // ---------------- Torso / spine ----------------
+      const TAU = Math.PI * 2;
+      // Lumbar flexion (+) / extension (-): arched in the gathered suspension, extended in the
+      // extended suspension of the rotary gallop; mild at symmetric gaits.
+      const flex = Math.cos(TAU * (phase - 0.94));
+      const spineAmp = spineS * runW;
+      const bounceWave = lerp(-Math.cos(TAU * 2 * phase), Math.cos(TAU * (phase - 0.44)), gallopness + smoothstep(2.1, 2.4, speedS) * (1 - gallopness));
+      let bodyY = bounceS * runW * bounceWave - (0.022 * gallopness + 0.008 * trotness) * runW;
+      // Terrain: average ground under the four feet relative to the root
+      let gFore = 0;
+      let gHind = 0;
+      for (let c = 0; c < 4; c++) {
+        const g = legs[c].planted ? legs[c].plant.y - PAW_Y : groundAt(legs[c].foot.x, legs[c].foot.z);
+        if (LEG_CHAINS[c].hind) gHind += g * 0.5;
+        else gFore += g * 0.5;
+      }
+      if (jumpU >= 0) {
+        gFore = rootY;
+        gHind = rootY;
+      }
+      const terrainPitch = clamp(Math.atan2(gFore - gHind, 0.24), -0.45, 0.45);
+      bodyY += clamp((gFore + gHind) * 0.5 - rootY, -0.2, 0.2);
+      // Walk: lateral hip sway / counter-yaw
+      const walkness = runW * (1 - smoothstep(0.75, 1.0, speedS));
+      const sway = Math.sin(TAU * phase) * walkness;
+      // Banking into turns at speed
+      const bank = clamp(-yawRateS * speedS * 0.09, -0.38, 0.38) * runW;
+
+      // Jump body shaping
+      let jumpCrouch = 0;
+      let jumpPitch = 0;
+      let jumpStretch = 0;
+      if (jumpU >= 0) {
+        const anticip = smoothstep(0, 0.18, jumpU) * (1 - smoothstep(0.18, 0.26, jumpU));
+        const launch = smoothstep(0.16, 0.26, jumpU) * (1 - smoothstep(0.4, 0.55, jumpU));
+        const land = smoothstep(0.82, 0.88, jumpU) * (1 - smoothstep(0.9, 1.0, jumpU));
+        jumpCrouch = -0.05 * anticip - 0.045 * land + 0.01 * launch;
+        jumpPitch = 0.18 * anticip - 0.25 * launch + 0.12 * smoothstep(0.6, 0.84, jumpU) * (1 - land) + 0.1 * land;
+        jumpStretch = launch - 0.6 * smoothstep(0.55, 0.8, jumpU) * (1 - smoothstep(0.84, 0.9, jumpU));
+      }
+      bodyY += jumpCrouch;
+
+      // Tippy taps: bouncy shoulders
+      const tapPhase = time * TAU * 6.2;
+      bodyY += tapW * 0.004 * Math.abs(Math.sin(tapPhase));
+      // Breathing
+      const breath = Math.sin(time * 2.6) * (1 - runW);
+
+      const pelvisPitch = -terrainPitch - spineAmp * 0.5 * flex - jumpPitch * 0.6 + jumpStretch * -0.12;
+      const lumbarPitch = spineAmp * 1.25 * flex + 0.006 * breath + jumpStretch * 0.1;
+      const thoraxPitch = -spineAmp * 0.45 * flex + jumpPitch * 0.3;
+      skel.localPos[BONE.PELVIS].set(BODY_BONES[0].restPos[0], BODY_BONES[0].restPos[1] + bodyY, BODY_BONES[0].restPos[2]);
+      qA.setFromEuler(eul.set(pelvisPitch, 0.05 * sway, bank + 0.035 * sway));
+      skel.localQuat[BONE.PELVIS].copy(qA);
+      skel.localQuat[BONE.LUMBAR].setFromEuler(eul.set(lumbarPitch, -0.04 * sway, 0));
+      skel.localQuat[BONE.THORAX].setFromEuler(eul.set(thoraxPitch, -0.03 * sway, -bank * 0.25));
+
+      // Neck & head: carriage + look-at, gallop outstretched, walk head bob
+      const headBob = (walkness * 0.04 + trotness * 0.025 * runW) * Math.cos(TAU * 2 * phase);
+      const neckCarriage = 0.38 * gallopness * runW - 0.1 * trotness * runW + headBob + jumpStretch * 0.2;
+      let lookYaw = 0;
+      let lookPitch = 0;
+      if (cmd.headLookWorld && [cmd.headLookWorld.x, cmd.headLookWorld.y, cmd.headLookWorld.z].every(Number.isFinite)) {
+        toModel(cmd.headLookWorld, tmp);
+        skel.getBoneWorldPos(BONE.HEAD_ANCHOR, tmp2);
+        tmp.sub(tmp2);
+        tmp.z += 0.06;
+        const hz = Math.hypot(tmp.x, tmp.z);
+        lookYaw = clamp(Math.atan2(tmp.x, Math.max(tmp.z, -hz)), -1.15, 1.15);
+        lookPitch = clamp(Math.atan2(tmp.y, Math.max(hz, 1e-3)), -0.55, 0.75);
+      }
+      stepSpring(headYawS, lookYaw, 2.2, 0.85, dt, 0, -1.3, 1.3);
+      stepSpring(headPitchS, lookPitch, 2.2, 0.85, dt, 0, -0.7, 0.9);
+      const lookAmt = 1 - 0.6 * gallopness * runW;
+      const yawL = headYawS.x * lookAmt;
+      const pitchL = headPitchS.x * lookAmt;
+      skel.localQuat[BONE.NECK].setFromEuler(eul.set(neckCarriage * 0.6 - pitchL * 0.4, yawL * 0.45, 0, 'YXZ'));
+      const tilt = Math.sin(time * 0.55) * 0.06 * (1 - runW) + Math.sin(time * 3.1) * 0.12 * excitement * tapW;
+      skel.localQuat[BONE.HEAD_ANCHOR].setFromEuler(eul.set(neckCarriage * 0.4 - pitchL * 0.6 + terrainPitch * 0.5, yawL * 0.55, tilt, 'YXZ'));
+
+      // Tail: traveling wave; arousal raises it, speed streams it, turns swing it outward
+      const wagF = lerp(1.6, 7.5, excitement) * (1 - 0.4 * gallopness * runW);
+      const wagA = lerp(0.12, 0.55, excitement) * (1 - 0.7 * gallopness * runW);
+      const elev = lerp(-0.1, 0.75, excitement) * (1 - runW * 0.4) + runW * lerp(0.15, 0.25, gallopness) - 0.3 * flex * spineAmp;
+      for (let i = 0; i < 4; i++) {
+        const ty = wagA * (0.55 + i * 0.2) * Math.sin(time * TAU * wagF - i * 0.75) + clamp(yawRateS * 0.06, -0.3, 0.3) * (i + 1) * 0.5;
+        const tp = i === 0 ? elev : (i === 1 ? 0.12 : 0.06) * (excitement - 0.3) - runW * 0.04 * Math.sin(TAU * phase - i);
+        stepSpring(tailYaw[i], ty, 6 + i, 0.55, dt, 0, -1.2, 1.2);
+        stepSpring(tailPitch[i], tp, 6 + i, 0.6, dt, 0, -1.2, 1.4);
+        skel.localQuat[BONE.TAIL0 + i].setFromEuler(eul.set(tailPitch[i].x, tailYaw[i].x, 0));
+      }
+
+      // Blend torso with sit / play-bow poses (look-at & wag ride on top)
+      const poseW = Math.max(sitW, bowW);
+      if (poseW > 1e-3) {
+        for (const id of TORSO_BONES) {
+          qA.copy(skel.localQuat[id]);
+          if (id === BONE.NECK || id === BONE.HEAD_ANCHOR || id >= BONE.TAIL0) {
+            // Additive: pose base * live offset
+            qB.copy(stand.quats[id]).slerp(sit.quats[id], sitW).slerp(bow.quats[id], bowW / Math.max(1e-3, sitW + bowW) * bowW);
+            skel.localQuat[id].copy(qB).multiply(qA);
+          } else {
+            qB.copy(sit.quats[id]);
+            if (bowW > 1e-3) qB.slerp(bow.quats[id], bowW / (sitW + bowW));
+            skel.localQuat[id].copy(qA).slerp(qB, poseW);
+          }
+        }
+        tmp.copy(sit.rootOffset).multiplyScalar(sitW).addScaledVector(bow.rootOffset, bowW);
+        skel.localPos[BONE.PELVIS].add(tmp);
+      }
+
+      // Scapula slide (forelimb reach) + landing shock absorption
+      for (let f = 0; f < 2; f++) {
+        const c = f === 0 ? 1 : 3;
+        const id = f === 0 ? BONE.FL_SHOULDER : BONE.FR_SHOULDER;
+        toModel(legs[c].foot, tmp);
+        const reach = clamp((tmp.z - neutral[c].z) * 0.28, -0.022, 0.026) * runW;
+        stepSpring(scap[f], reach, 7, 0.8, dt, 0, -0.04, 0.04);
+        stepSpring(scapY[f], 0, 5, 0.45, dt, 0, -0.03, 0.02);
+        skel.localPos[id].copy(restShoulderLocal[f]);
+        skel.localPos[id].z += scap[f].x;
+        skel.localPos[id].y += -Math.abs(scap[f].x) * 0.35 + scapY[f].x;
+      }
+
+      skel.updateBodyMatrices();
+
+      // ---------------- Feet ----------------
+      // Short corgi legs can't hold a stance longer than their reach: the duty factor gives
+      // way (stance ends sooner) instead of letting planted paws slide.
+      const duty = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP * freqS) / Math.max(speedS, 1e-3)));
+      const stanceTime = duty / Math.max(freqS, 0.5);
+      const grounded: Quad<boolean> = [true, true, true, true];
+      for (let c = 0; c < 4; c++) {
+        const leg = legs[c];
+        const chain = LEG_CHAINS[c];
+        const hind = chain.hind;
+        let fold = 0;
+        let swingS = -1;
+        if (jumpU >= 0) {
+          // Airborne leg shaping in the model frame
+          const n = neutral[c];
+          const tuck = smoothstep(0.2, 0.4, jumpU) * (1 - smoothstep(0.62, 0.82, jumpU));
+          const reachF = smoothstep(0.6, 0.82, jumpU) * (1 - smoothstep(0.84, 0.95, jumpU));
+          const trail = smoothstep(0.22, 0.36, jumpU) * (1 - smoothstep(0.5, 0.7, jumpU));
+          const htuck = smoothstep(0.55, 0.75, jumpU) * (1 - smoothstep(0.84, 0.95, jumpU));
+          const hindPlanted = jumpU < 0.3 || jumpU > 0.84;
+          const forePlanted = jumpU < 0.2 || jumpU > 0.84;
+          if (hind) {
+            pawM[c].set(n.x, PAW_Y + 0.05 * htuck + 0.02 * trail, n.z - 0.09 * trail + 0.04 * htuck);
+            grounded[c] = hindPlanted;
+            fold = 0.5 * htuck;
+          } else {
+            pawM[c].set(n.x, PAW_Y + 0.085 * tuck + 0.03 * reachF, n.z - 0.03 * tuck + 0.075 * reachF);
+            grounded[c] = forePlanted;
+            fold = tuck;
+          }
+          if (grounded[c]) {
+            // Planted feet stay on the take-off / landing surface
+            pawM[c].y = (jumpU < 0.5 ? jump?.from.y ?? rootY : rootY) - rootY + PAW_Y;
+            if (jumpU < 0.5 && jump) {
+              // Push-off: hind feet stay where they were
+              toModel(leg.plant, pawM[c]);
+            }
+          }
+          toWorld(pawM[c], leg.foot);
+          leg.planted = grounded[c];
+          if (grounded[c] && jumpU < 0.5 && jump) leg.foot.copy(leg.plant);
+          else leg.plant.copy(leg.foot);
+        } else if (debugGait) {
+          // Treadmill: analytic foot cycle in the model frame (deterministic for screenshots)
+          const p = frac(phase - offsetsS[c]);
+          const L = (speedS / Math.max(freqS, 0.5)) * duty;
+          const n = neutral[c];
+          if (p < duty) {
+            pawM[c].set(n.x, PAW_Y, n.z + L * 0.5 - (p / duty) * L);
+            grounded[c] = true;
+          } else {
+            const s = (p - duty) / (1 - duty);
+            swingS = s;
+            tmp.set(n.x, PAW_Y, n.z - L * 0.5);
+            tmp2.set(n.x, PAW_Y, n.z + L * 0.5);
+            swingPos(tmp, tmp2, s, liftS, pawM[c]);
+            grounded[c] = false;
+          }
+          toWorld(pawM[c], leg.foot);
+          leg.foot.y = rootY + pawM[c].y;
+          leg.plant.copy(leg.foot);
+          leg.planted = grounded[c];
+        } else if (moving || locoWeight > 0.5) {
+          const p = frac(phase - offsetsS[c]);
+          const stance = p < duty || !moving;
+          if (stance) {
+            if (!leg.planted) {
+              leg.planted = true;
+              leg.plant.copy(leg.foot);
+              leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
+              if (!hind) scapY[c === 1 ? 0 : 1].v -= 0.25 + 0.35 * gallopness;
+            }
+            leg.idleSwingT = -1;
+          } else {
+            if (leg.planted) {
+              leg.planted = false;
+              leg.lift.copy(leg.plant);
+            }
+            const s = (p - duty) / Math.max(1 - duty, 1e-3);
+            swingS = s;
+            const tRem = (1 - s) * (1 - duty) / Math.max(freqS, 0.5);
+            predictLanding(c, tRem, stanceTime, tmp);
+            swingPos(leg.lift, tmp, s, liftS, leg.foot);
+          }
+          grounded[c] = leg.planted;
+        } else {
+          // Idle: keep feet planted; re-centre with single unhurried steps when stretched out
+          if (leg.idleSwingT < 0 && !leg.planted) {
+            leg.idleSwingT = 0;
+            leg.lift.copy(leg.foot);
+          }
+          if (leg.idleSwingT >= 0) {
+            leg.idleSwingT += dt / 0.24;
+            toWorld(neutral[c], leg.idleTarget);
+            leg.idleTarget.y = groundAt(leg.idleTarget.x, leg.idleTarget.z) + PAW_Y;
+            swingS = Math.min(1, leg.idleSwingT);
+            swingPos(leg.lift, leg.idleTarget, swingS, 0.025, leg.foot);
+            leg.planted = false;
+            if (leg.idleSwingT >= 1) {
+              leg.idleSwingT = -1;
+              leg.planted = true;
+              leg.plant.copy(leg.idleTarget);
+              leg.foot.copy(leg.plant);
+              swingS = -1;
+            }
+          } else if (poseW < 0.05) {
+            toWorld(neutral[c], tmp);
+            const stretched = Math.hypot(tmp.x - leg.plant.x, tmp.z - leg.plant.z) > 0.045;
+            const anyStepping = legs.some((l) => l.idleSwingT >= 0);
+            if (stretched && !anyStepping) {
+              leg.idleSwingT = 0;
+              leg.lift.copy(leg.plant);
+              leg.planted = false;
+            }
+          }
+          grounded[c] = leg.planted;
+        }
+
+        // Safety slip clamp: a planted paw may never be left beyond the leg's reach
+        if (leg.planted && jumpU < 0 && !debugGait) {
+          toModel(leg.plant, tmp);
+          const n = neutral[c];
+          const dx = tmp.x - n.x;
+          const dz = tmp.z - n.z;
+          const dh = Math.hypot(dx, dz);
+          const maxR = hind ? 0.13 : 0.12;
+          if (dh > maxR) {
+            tmp.x = n.x + (dx / dh) * maxR;
+            tmp.z = n.z + (dz / dh) * maxR;
+            toWorld(tmp, leg.plant);
+          }
+          leg.foot.copy(leg.plant);
+        }
+        if (swingS >= 0) fold = Math.max(fold, Math.sin(Math.PI * clamp01(swingS / 0.8)));
+        if (jumpU < 0 && !debugGait) toModel(leg.foot, pawM[c]);
+
+        // Distal segment direction (pastern / metatarsus) and toes
+        const restDistal = hind ? tmp.set(0, 0.934, -0.356) : tmp.set(0, 0.906, -0.423);
+        distalM[c].copy(restDistal);
+        if (hind) {
+          // Metatarsus follows leg extension so the hock reaches back on push-off
+          const parent = BODY_BONES[chain.bones[0]].parent;
+          rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
+          tmp2.subVectors(rootJoint, pawM[c]);
+          const ext = smoothstep(0.17, 0.205, tmp2.length());
+          distalM[c].lerp(tmp2.normalize(), ext * 0.85).normalize();
+          distalM[c].lerp(tmp2.set(0, 0.55, 0.835), fold * 0.55).normalize();
+          toeM[c].set(0, -0.08, 1).lerp(tmp2.set(0, -0.9, 0.45), fold).normalize();
+        } else {
+          const parent = BODY_BONES[chain.bones[0]].parent;
+          rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
+          tmp2.subVectors(rootJoint, pawM[c]);
+          const ext = smoothstep(0.165, 0.19, tmp2.length());
+          distalM[c].lerp(tmp2.normalize(), ext * 0.7).normalize();
+          // Carpal fold: the paw flips back under the forearm in early swing
+          distalM[c].lerp(tmp2.set(0, 0.55, 0.835), fold * 0.85).normalize();
+          toeM[c].set(0, -0.08, 1).lerp(tmp2.set(0, -1, -0.25), fold).normalize();
+        }
+
+        // Tippy taps: alternate quick front paw lifts on the spot
+        if (!hind && tapW > 1e-3 && !moving) {
+          const ph = c === 1 ? tapPhase : tapPhase + Math.PI;
+          const up = Math.max(0, Math.sin(ph));
+          pawM[c].y += tapW * 0.032 * up;
+          toeM[c].lerp(tmp2.set(0, -0.8, 0.6), tapW * up * 0.7).normalize();
+        }
+
+        // Pose blending (sit / play bow) in the model frame
+        if (poseW > 1e-3) {
+          const tw = bowW / Math.max(1e-3, sitW + bowW);
+          tmp.copy(sit.paw[c]).lerp(bow.paw[c], tw);
+          pawM[c].lerp(tmp, poseW);
+          tmp.copy(sit.distal[c]).lerp(bow.distal[c], tw);
+          distalM[c].lerp(tmp, poseW).normalize();
+          tmp.copy(sit.toe[c]).lerp(bow.toe[c], tw);
+          toeM[c].lerp(tmp, poseW).normalize();
+          if (!moving && jumpU < 0 && leg.idleSwingT < 0) {
+            toWorld(pawM[c], leg.plant);
+            leg.foot.copy(leg.plant);
+            leg.planted = true;
+            grounded[c] = true;
+          }
+        }
+
+        solveLeg(skel, c, { paw: pawM[c], distalDir: distalM[c], toeDir: toeM[c], forward: FWD, lateral: LAT }, achieved);
+        toWorld(achieved, diag.footWorldPos[c]);
+      }
+      skel.updateBodyMatrices();
+
+      // ---------------- Jaw / pant ----------------
+      const pant = clamp01(fin(cmd.pantAmount));
+      const jawTarget = clamp(fin(cmd.jawOpenRad), 0, 0.7) + pant * (0.2 + 0.05 * Math.sin(time * TAU * 3.2));
+      jawS += (jawTarget - jawS) * (1 - Math.exp(-14 * dt));
+      skel.updateHeadMatrices(jawS);
+
+      // ---------------- Secondary: ears & tag ----------------
+      skel.getBoneWorldPos(BONE.HEAD_ANCHOR, tmp);
+      toWorld(tmp, tmp2);
+      skel.getBoneWorldPos(BONE.THORAX, tmp);
+      const chestW = toWorld(tmp, new THREE.Vector3());
+      const headYawW = rootYaw + yawL;
+      if (!secondaryInit || dt <= 1e-5) {
+        prevHeadW.copy(tmp2);
+        prevChestW.copy(chestW);
+        prevHeadYawW = headYawW;
+        headVel.set(0, 0, 0);
+        chestVel.set(0, 0, 0);
+        secondaryInit = true;
+      }
+      let accY = 0;
+      let accFwd = 0;
+      let accLat = 0;
+      let headYawRate = 0;
+      if (dt > 1e-5) {
+        tmp.subVectors(tmp2, prevHeadW).divideScalar(dt);
+        if (tmp.length() > 12) tmp.setLength(12);
+        accY = clamp((tmp.y - headVel.y) / dt, -60, 60);
+        headVel.copy(tmp);
+        tmp.subVectors(chestW, prevChestW).divideScalar(dt);
+        if (tmp.length() > 12) tmp.setLength(12);
+        const ax = (tmp.x - chestVel.x) / dt;
+        const az = (tmp.z - chestVel.z) / dt;
+        accFwd = clamp(ax * sinY + az * cosY, -40, 40);
+        accLat = clamp(ax * cosY - az * sinY, -40, 40);
+        chestVel.copy(tmp);
+        headYawRate = clamp(wrapAngle(headYawW - prevHeadYawW) / dt, -12, 12);
+      }
+      prevHeadW.copy(tmp2);
+      prevChestW.copy(chestW);
+      prevHeadYawW = headYawW;
+      const airspeed = Math.hypot(headVel.x, headVel.z);
+      for (let e = 0; e < 2; e++) {
+        const side = e === 0 ? 1 : -1;
+        const sweep = clamp(airspeed * 0.12, 0, 0.55);
+        const perk = clamp01(fin(cmd.excitement)) * 0.12 * (1 - runW) * (cmd.headLookWorld ? 1 : 0);
+        stepSpring(earX[e], sweep - perk, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25), -0.6, 1.0);
+        stepSpring(earZ[e], 0.04 * excitement, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5, -40, 40), -0.25, 0.9);
+      }
+      diag.earRotL.x = earX[0].x;
+      diag.earRotL.z = 0.05 + earZ[0].x;
+      diag.earRotR.x = earX[1].x;
+      diag.earRotR.z = -(0.05 + earZ[1].x);
+      stepSpring(tagX, 0, 2.6, 0.18, dt, clamp(-accFwd * 3 - accY * 1.2, -80, 80), -1.1, 0.9);
+      stepSpring(tagZ, 0, 2.6, 0.18, dt, clamp(accLat * 3, -80, 80), -0.9, 0.9);
+      diag.tagRot.x = Math.min(0, tagX.x);
+      diag.tagRot.z = tagZ.x;
+
+      diag.gait = jumpU >= 0 ? diag.gait : debugGait ? (debug!.pose as GaitName) : moving ? gaitName : 'idle';
+      diag.phase = phase;
+      diag.dutyFactor = duty;
+      diag.strideFreq = freqS;
+      for (let c = 0; c < 4; c++) {
+        diag.footOffsets[c] = offsetsS[c];
+        diag.groundedFeet[c] = grounded[c];
+      }
+      diag.leadSide = lead;
+      diag.jumping = jump !== null || debug?.pose === 'jump';
+      return diag;
+    },
+  };
+  return engine;
+}
