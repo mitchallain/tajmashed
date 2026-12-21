@@ -5,6 +5,7 @@ import { SHED } from './scene/dimensions';
 import { createTextures } from './scene/textures';
 import { createShed } from './scene/shed';
 import { createDog } from './scene/dog';
+import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
 import { createLoader, nextPaint } from './ui/loader';
@@ -455,10 +456,10 @@ async function boot(): Promise<void> {
   function endBallDrag(e: PointerEvent): void {
     const now = performance.now() / 1000;
     const dist = Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY);
-    const wasQuickTap = dist < 6 && now - drag.downAt < 0.18;
+    const wasQuickTap = dist < TAP_MAX_PX && now - drag.downAt < TAP_MAX_SEC;
     drag.active = false;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen);
+    ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen, dist);
     ball.endDrag(now, wasQuickTap, shed.doorsOpen);
     controls.enabled = true;
     setCursor(null);
@@ -493,7 +494,7 @@ async function boot(): Promise<void> {
       camTween = null;
       canvas.setPointerCapture(e.pointerId);
       setCursor('grabbing');
-      ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen);
+      ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen, 0);
       dog.onBallDragStart(ball.position);
     },
     { capture: true }
@@ -530,7 +531,10 @@ async function boot(): Promise<void> {
   let hoverPending: { x: number; y: number } | null = null;
   canvas.addEventListener('pointermove', (e) => {
     if (drag.active) {
-      if (e.pointerId === drag.pointerId) ball.updateDragFromRay(rayAt(e.clientX, e.clientY), performance.now() / 1000, shed.doorsOpen);
+      if (e.pointerId === drag.pointerId) {
+        const moved = Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY);
+        ball.updateDragFromRay(rayAt(e.clientX, e.clientY), performance.now() / 1000, shed.doorsOpen, moved);
+      }
       return;
     }
     if (e.buttons !== 0) {

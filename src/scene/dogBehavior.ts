@@ -129,6 +129,8 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   let returnSpeed = 3.5;
   let relocating = false;
   let chaseTime = 0;
+  /** Time spent perched on the steps reaching for a ball resting there. */
+  let perchTime = 0;
   let eagerness = 1;
 
   const cmd: GaitCommand = {
@@ -218,6 +220,29 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       const res = resolveYardCollision(position.x + fwdX() * speed * dt, position.z + fwdZ() * speed * dt, DOG_RADIUS, doorsOpen, false);
       position.set(res.x, getYardSurface(res.x, res.z).y, res.z);
     }
+  };
+
+  /**
+   * Clear ground to hop onto / off the steps from while chasing. With the doors open their swing
+   * keep-outs cover the front approach, so use the gap straight out from the doorway instead
+   * (a hop from there passes between the open leaves).
+   */
+  const stepApproach = (): XZ => (doorsOpen ? { x: SHED.door.centerX, z: SHED.halfD + 1.32 } : getStepFrontApproach());
+
+  /**
+   * Where to stand on the steps so the mouth reaches a ball resting on a tread: one mouth-length
+   * back from the ball along the line from the front approach, kept on the treads.
+   */
+  const stepPerch = (ballPos: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 => {
+    const front = stepApproach();
+    const dx = ballPos.x - front.x;
+    const dz = ballPos.z - front.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const halfW = SHED.steps.width / 2 - 0.1;
+    const x = clamp(ballPos.x - (dx / l) * MOUTH_AHEAD, SHED.steps.centerX - halfW, SHED.steps.centerX + halfW);
+    const zBack = SHED.halfD + 0.09;
+    const z = clamp(ballPos.z - (dz / l) * MOUTH_AHEAD, zBack, SHED.halfD + 0.03 + SHED.steps.treadDepth * 1.92 - 0.04);
+    return out.set(x, getYardSurface(x, z).y, z);
   };
 
   const mouthPos = (out: THREE.Vector3): THREE.Vector3 =>
@@ -522,7 +547,44 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           const lead = clamp(dist / 3.8, 0, 0.45);
           const target = { x: ball.pos.x + ball.vel.x * lead, z: ball.pos.z + ball.vel.z * lead };
           const top = clamp(lerp(1.6, 4.5, clamp((dist - 0.4) / 3.5, 0, 1)) * eagerness, 1.2, 4.7);
-          steerTo(target, top, dt, 0.05);
+          const ballSurf = getYardSurface(ball.pos.x, ball.pos.z);
+          const ballOnStep =
+            (ballSurf.surface === 'stepHigh' || ballSurf.surface === 'stepLow') &&
+            ball.pos.y < ballSurf.y + 0.12 &&
+            ball.vel.lengthSq() < 0.5 * 0.5;
+          let reach = CATCH_DIST;
+          if (onStep(position)) {
+            // Perched on the steps: reach for the ball, or hop back down if it is not up here
+            brake(dt);
+            turnToward(Math.atan2(ball.pos.x - position.x, ball.pos.z - position.z), 6, dt);
+            perchTime += dt;
+            reach = CATCH_DIST + 0.12;
+            if ((!ballOnStep && perchTime > 0.3) || perchTime > 1.5) {
+              const front = stepApproach();
+              const to = groundSpot(front.x, front.z, new THREE.Vector3());
+              startJump(cb, to, position.y + 0.15, 0.3 + 0.1 * Math.hypot(to.x - position.x, to.z - position.z), null);
+              perchTime = 0;
+              break;
+            }
+          } else if (ballOnStep) {
+            // Ball resting on a tread: the steps block a ground-level reach, so go round to the
+            // front and hop up beside it (the same climb RETURNING uses)
+            // (or, doors closed, from anywhere close beside them)
+            perchTime = 0;
+            const front = stepApproach();
+            const fd = Math.hypot(front.x - position.x, front.z - position.z);
+            const perch = stepPerch(ball.pos, new THREE.Vector3());
+            const pd = Math.hypot(perch.x - position.x, perch.z - position.z);
+            if (fd >= 0.14 && (doorsOpen || pd >= 0.9)) steerTo(front, fd > 2.5 ? top : Math.min(top, 1.6), dt, 0.0);
+            else {
+              brake(dt);
+              const err = turnToward(Math.atan2(perch.x - position.x, perch.z - position.z), 6, dt);
+              if (err < 0.35 && speed < 0.6) startJump(cb, perch, SHED.steps.topY + 0.15, 0.3 + 0.1 * pd, null);
+            }
+          } else {
+            perchTime = 0;
+            steerTo(target, top, dt, 0.05);
+          }
           mouthPos(tmp);
           const mouthD = Math.hypot(ball.pos.x - tmp.x, ball.pos.z - tmp.z);
           const groundY = getYardSurface(position.x, position.z).y;
@@ -532,10 +594,22 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             const to = groundSpot(position.x + fwdX() * 0.35, position.z + fwdZ() * 0.35, new THREE.Vector3());
             startJump(cb, to, Math.max(position.y, to.y) + 0.2, 0.36, null);
           }
-          if ((mouthD < CATCH_DIST && low) || (chaseTime > 10 && mouthD < 0.6)) {
+          if ((mouthD < reach && low) || (chaseTime > 10 && mouthD < 0.6)) {
             carrying = true;
             cb.onCatchBall();
+            if (onStep(position)) {
+              // Caught up on the steps: hop down to the front before tearing off (ground steering
+              // never runs on the treads)
+              const front = stepApproach();
+              const to = groundSpot(front.x, front.z + 0.1, new THREE.Vector3());
+              startJump(cb, to, position.y + 0.15, 0.3 + 0.1 * Math.hypot(to.x - position.x, to.z - position.z), null);
+            }
             startZoomies();
+          } else if (chaseTime > 12 && !onStep(position)) {
+            // Out of reach (e.g. tucked under an open door beside the steps): give up and head
+            // home rather than circling forever; grabbing the ball again starts a new round
+            beginReturn(false);
+            break;
           }
           cmd.headLookWorld = look.copy(ball.pos);
           cmd.jawOpenRad = mouthD < 0.6 ? JAW_CARRY * 0.9 : 0.1;

@@ -11,6 +11,9 @@ export type BallState = 'free' | 'dragging' | 'carried';
 export const BALL_RADIUS = 0.068;
 /** Fixed drag elevation (m above the lawn). */
 export const BALL_DRAG_Y = 1.15;
+/** A press that moves less than this (px) and lasts less than TAP_MAX_SEC is a tap, not a drag. */
+export const TAP_MAX_PX = 6;
+export const TAP_MAX_SEC = 0.18;
 
 const GRAVITY = 9.81;
 const WALL_RESTITUTION = 0.6;
@@ -38,7 +41,12 @@ export interface BallController {
   readonly position: THREE.Vector3;
   readonly velocity: THREE.Vector3;
   beginDrag(worldX: number, worldZ: number, nowSec: number): boolean;
-  updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean): void;
+  /**
+   * Steer the drag toward the pointer ray's drag-plane hit. `pointerMovedPx` is the pointer's
+   * distance from where it went down; until the press is a drag (moved >= TAP_MAX_PX or held
+   * >= TAP_MAX_SEC) the ball lifts in place so a quick tap pops it up where it lies.
+   */
+  updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean, pointerMovedPx?: number): void;
   endDrag(nowSec: number, wasQuickTap: boolean, doorsOpen: boolean): void;
   cancelDrag(doorsOpen: boolean): void;
   attachToMouth(): void;
@@ -298,6 +306,8 @@ export function createBall(textures: TextureBundle): BallController {
   };
   const dragTarget = { x: phys.pos.x, z: phys.pos.z };
   let lastSampleAt = 0;
+  let grabAt = 0;
+  let following = false;
   let guideFade = 0;
   const carriedRel = new THREE.Quaternion();
   let needCarriedRel = false;
@@ -333,12 +343,25 @@ export function createBall(textures: TextureBundle): BallController {
       phys.dragSmoothVel.z = 0;
       phys.lastDragMoveAt = nowSec;
       lastSampleAt = nowSec;
+      grabAt = nowSec;
+      following = false;
       dragTarget.x = Number.isFinite(worldX) ? worldX : phys.pos.x;
       dragTarget.z = Number.isFinite(worldZ) ? worldZ : phys.pos.z;
       return true;
     },
-    updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean) {
+    updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean, pointerMovedPx = Infinity) {
       if (phys.state !== 'dragging') return;
+      if (!following) {
+        lastSampleAt = nowSec;
+        if (!(pointerMovedPx >= TAP_MAX_PX) && nowSec - grabAt < TAP_MAX_SEC) return;
+        // The press became a drag: jump the target to the pointer without counting it as a flick
+        following = true;
+        const p0 = projectRayToDragPlane(ray, BALL_DRAG_Y, dragTarget, doorsOpen);
+        dragTarget.x = p0.x;
+        dragTarget.z = p0.z;
+        phys.lastDragMoveAt = nowSec;
+        return;
+      }
       const p = projectRayToDragPlane(ray, BALL_DRAG_Y, dragTarget, doorsOpen);
       const dtS = nowSec - lastSampleAt;
       const dx = p.x - dragTarget.x;

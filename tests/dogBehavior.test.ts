@@ -4,10 +4,27 @@ import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot } from '../src/scene/dogBehavior.ts';
 import { ASIDE_POS, STEP_POS, getYardSurface } from '../src/scene/yard.ts';
 import type { JumpSpec } from '../src/scene/dogGait.ts';
+import { SHED } from '../src/scene/dimensions.ts';
 
 function makeRng(seed = 777): () => number {
   let s = seed;
   return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+
+// Open door leaves (plan view): hinged at the jambs, swung out 0.62 pi (see shed.ts maxDoorAngle)
+const OPEN_LEAVES: [{ x: number; z: number }, { x: number; z: number }][] = [-1, 1].map((side) => {
+  const hingeX = side < 0 ? SHED.door.leftX : SHED.door.rightX;
+  const a = Math.PI * 0.62;
+  const leaf = SHED.door.width * 0.5;
+  return [
+    { x: hingeX, z: SHED.halfD - 0.03 },
+    { x: hingeX - side * Math.cos(a) * leaf, z: SHED.halfD - 0.03 + Math.sin(a) * leaf },
+  ];
+});
+
+function segmentsCross(a: { x: number; z: number }, b: { x: number; z: number }, c: { x: number; z: number }, d: { x: number; z: number }): boolean {
+  const orient = (p: { x: number; z: number }, q: { x: number; z: number }, r: { x: number; z: number }) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
+  return orient(a, b, c) * orient(a, b, d) < 0 && orient(c, d, a) * orient(c, d, b) < 0;
 }
 
 describe('stochastic fetch AI state machine', () => {
@@ -119,4 +136,129 @@ describe('stochastic fetch AI state machine', () => {
     const groundY = getYardSurface(beh.position.x, beh.position.z).y;
     assert.ok(Math.abs(beh.position.y - groundY) < 0.05);
   });
+
+  it('fetches a ball resting on the steps (even the pup\'s own seat) without stalling at the riser', () => {
+    const spots = [
+      { x: STEP_POS.x, z: STEP_POS.z }, // top step, where the pup sits
+      { x: -0.4, z: 1.95 }, // top step, right side
+      { x: -0.85, z: 2.24 }, // lower step
+      { x: -0.88, z: 1.86 }, // back of the top step, left (perch lands deep on the treads)
+    ];
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    for (const doors of [false, true]) for (const spot of spots) {
+      for (const seed of [3, 11, 29]) {
+        const beh = createDogBehavior(makeRng(seed));
+        beh.setDoorsOpen(doors);
+        if (doors) beh.position.set(ASIDE_POS.x, ASIDE_POS.y, ASIDE_POS.z); // where the pup rests with the doors open
+        const ball: BallSnapshot = { state: 'dragging', pos: new THREE.Vector3(spot.x, 1.15, spot.z), vel: new THREE.Vector3() };
+        let jumpRemain = 0;
+        const jumpTarget = new THREE.Vector3();
+        const cb = {
+          onCatchBall() { ball.state = 'carried'; },
+          onDropBall() {},
+          onStartJump(spec: JumpSpec) {
+            jumpRemain = spec.duration;
+            jumpTarget.copy(spec.to);
+            if (doors) {
+              for (const leaf of OPEN_LEAVES) {
+                assert.ok(!segmentsCross(spec.from, spec.to, leaf[0], leaf[1]), `seed ${seed}: hop ${spec.from.toArray().map((v) => v.toFixed(2))} -> ${spec.to.toArray().map((v) => v.toFixed(2))} passes through an open door leaf`);
+              }
+            }
+          },
+        };
+        const step = (t: number) => {
+          const dt = 1 / 60;
+          if (jumpRemain > 0) {
+            jumpRemain = Math.max(0, jumpRemain - dt);
+            if (jumpRemain === 0) beh.position.copy(jumpTarget);
+          }
+          beh.update(dt, t, ball, jumpRemain > 0, cam, cb);
+        };
+        beh.onBallDragStart(ball.pos);
+        for (let i = 0; i < 60; i++) step(i / 60);
+        ball.state = 'free';
+        ball.pos.set(spot.x, getYardSurface(spot.x, spot.z).y + 0.068, spot.z);
+        beh.onBallReleased(ball.pos);
+        let caughtAt = -1;
+        for (let i = 0; i < 60 * 6 && caughtAt < 0; i++) {
+          step(1 + i / 60);
+          if (ball.state === 'carried') caughtAt = i / 60;
+        }
+        assert.ok(caughtAt >= 0 && caughtAt < 4, `ball on step (${spot.x}, ${spot.z}) doors=${doors} seed ${seed}: caught at ${caughtAt.toFixed(2)} s (state ${beh.state})`);
+        // ...and tears off into the yard from there, never through the shed wall
+        for (let i = 0; i < 60 * 3; i++) {
+          step(10 + i / 60);
+          const p = beh.position;
+          assert.ok(!(Math.abs(p.x) < SHED.halfW && Math.abs(p.z) < SHED.halfD), `dog inside the shed at ${p.toArray().map((v) => v.toFixed(2))} (${beh.state}) seed ${seed}`);
+        }
+      }
+    }
+  });
+
+  it('gives up on an unreachable ball and goes home instead of chasing forever', () => {
+    // Doors open: a ball resting in the nook between the steps and the open left door is out of reach
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const beh = createDogBehavior(makeRng(5));
+    beh.setDoorsOpen(true);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-1.1, getYardSurface(-1.1, 2.05).y + 0.068, 2.05), vel: new THREE.Vector3() };
+    let jumpRemain = 0;
+    const jumpTarget = new THREE.Vector3();
+    const cb = {
+      onCatchBall() { ball.state = 'carried'; },
+      onDropBall(p: THREE.Vector3) { ball.state = 'free'; ball.pos.copy(p); },
+      onStartJump(spec: JumpSpec) { jumpRemain = spec.duration; jumpTarget.copy(spec.to); },
+    };
+    beh.onBallReleased(ball.pos);
+    let longestChase = 0;
+    let chase = 0;
+    for (let i = 0; i < 60 * 40; i++) {
+      const dt = 1 / 60;
+      if (jumpRemain > 0) {
+        jumpRemain = Math.max(0, jumpRemain - dt);
+        if (jumpRemain === 0) beh.position.copy(jumpTarget);
+      }
+      beh.update(dt, i * dt, ball, jumpRemain > 0, cam, cb);
+      chase = beh.state === 'CHASING' ? chase + dt : 0;
+      longestChase = Math.max(longestChase, chase);
+    }
+    assert.ok(longestChase < 13, `chased for ${longestChase.toFixed(1)} s`);
+    assert.equal(beh.state, 'IDLE_STOOP');
+  });
+
+  it('with the doors open, hops onto the steps between the open leaves, never through one', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    // The pup starts on the bricks just right of the open right leaf (beside the wall)
+    for (const start of [{ x: 0.25, z: 2.3 }, { x: 0.1, z: 2.5 }]) {
+      for (const spot of [{ x: STEP_POS.x, z: STEP_POS.z }, { x: -0.4, z: 1.95 }]) {
+        const beh = createDogBehavior(makeRng(3));
+        beh.setDoorsOpen(true);
+        const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(spot.x, getYardSurface(spot.x, spot.z).y + 0.068, spot.z), vel: new THREE.Vector3() };
+        let jumpRemain = 0;
+        const jumpTarget = new THREE.Vector3();
+        const cb = {
+          onCatchBall() { ball.state = 'carried'; },
+          onDropBall() {},
+          onStartJump(spec: JumpSpec) {
+            jumpRemain = spec.duration;
+            jumpTarget.copy(spec.to);
+            for (const leaf of OPEN_LEAVES) {
+              assert.ok(!segmentsCross(spec.from, spec.to, leaf[0], leaf[1]), `hop ${spec.from.toArray().map((v) => v.toFixed(2))} -> ${spec.to.toArray().map((v) => v.toFixed(2))} passes through an open door leaf`);
+            }
+          },
+        };
+        beh.update(1 / 60, 0, ball, false, cam, cb);
+        beh.position.set(start.x, getYardSurface(start.x, start.z).y, start.z);
+        beh.onBallReleased(ball.pos);
+        for (let i = 0; i < 60 * 8 && ball.state !== 'carried'; i++) {
+          if (jumpRemain > 0) {
+            jumpRemain = Math.max(0, jumpRemain - 1 / 60);
+            if (jumpRemain === 0) beh.position.copy(jumpTarget);
+          }
+          beh.update(1 / 60, i / 60, ball, jumpRemain > 0, cam, cb);
+        }
+        assert.equal(ball.state, 'carried', `start ${start.x},${start.z} ball ${spot.x},${spot.z}`);
+      }
+    }
+  });
 });
+

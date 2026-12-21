@@ -4,11 +4,17 @@ import * as THREE from 'three';
 import {
   BALL_RADIUS,
   BALL_DRAG_Y,
+  createBall,
   projectRayToDragPlane,
   stepBallPhysics,
   type BallPhysics,
 } from '../src/scene/ball.ts';
 import { YARD_BOUNDS, getYardSurface } from '../src/scene/yard.ts';
+import type { TextureBundle } from '../src/scene/textures.ts';
+
+// createBall paints its contact-shadow disc on a canvas; under node a context-less canvas stub is enough
+(globalThis as { document?: unknown }).document ??= { createElement: () => ({ width: 0, height: 0, getContext: () => null }) };
+const fakeTextures = { ballColor: new THREE.Texture(), ballBump: new THREE.Texture() } as unknown as TextureBundle;
 
 function makePhys(x: number, y: number, z: number, vx = 0, vy = 0, vz = 0): BallPhysics {
   return {
@@ -53,4 +59,56 @@ describe('ball drag projection and kinematics', () => {
     assert.ok(Number.isFinite(p2.x) && Number.isFinite(p2.z));
     assert.ok(p2.z >= YARD_BOUNDS.minZ && p2.z <= YARD_BOUNDS.maxZ);
   });
+
+  it('a quick tap pops the ball up where it lies instead of pulling it toward the camera', () => {
+    // The hop adds a small random sideways nudge: check both extremes of Math.random
+    const realRandom = Math.random;
+    try {
+      for (const r of [0, 0.9999]) {
+        Math.random = () => r;
+        tapOnce();
+      }
+    } finally {
+      Math.random = realRandom;
+    }
+  });
+
+  function tapOnce(): void {
+    const ball = createBall(fakeTextures);
+    const start = ball.position.clone();
+    // Default front camera looking at the resting ball: the drag plane hit is ~5.5 m closer to the camera
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ray = new THREE.Ray(cam, start.clone().sub(cam).normalize());
+    let t = 10;
+    assert.ok(ball.beginDrag(start.x, start.z, t));
+    ball.updateDragFromRay(ray, t, false, 0);
+    for (let i = 0; i < 6; i++) {
+      ball.update(1 / 60, false);
+      t += 1 / 60;
+      ball.updateDragFromRay(ray, t, false, 2);
+    }
+    ball.endDrag(t, true, false);
+    let peak = 0;
+    for (let i = 0; i < 300; i++) {
+      ball.update(1 / 60, false);
+      peak = Math.max(peak, ball.position.y);
+    }
+    const moved = Math.hypot(ball.position.x - start.x, ball.position.z - start.z);
+    assert.ok(moved < 1.2, `tap moved the ball ${moved.toFixed(2)} m`);
+    assert.ok(peak > start.y + 0.15, 'tap still pops the ball up');
+  }
+
+  it('follows the pointer once the press becomes a drag (moved or held)', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const aimAt = (x: number, z: number) => new THREE.Ray(cam, new THREE.Vector3(x, BALL_DRAG_Y, z).sub(cam).normalize());
+    for (const [px, dtHold] of [[24, 0.05], [0, 0.3]] as const) {
+      const ball = createBall(fakeTextures);
+      const t0 = 10;
+      ball.beginDrag(ball.position.x, ball.position.z, t0);
+      ball.updateDragFromRay(aimAt(1.5, 6.0), t0 + dtHold, false, px);
+      for (let i = 0; i < 60; i++) ball.update(1 / 60, false);
+      assert.ok(Math.hypot(ball.position.x - 1.5, ball.position.z - 6.0) < 0.05, `px=${px} hold=${dtHold}: ball at ${ball.position.x.toFixed(2)},${ball.position.z.toFixed(2)}`);
+    }
+  });
 });
+
