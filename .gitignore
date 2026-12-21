@@ -1,3 +1,6 @@
 node_modules/
 dist/
 .DS_Store
+
+# Reference photos stay local (large, personal)
+images/

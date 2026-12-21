@@ -94,7 +94,9 @@ export function createShed(textures: TextureBundle): ShedController {
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x1b252b,
     transparent: true,
-    opacity: 0.5,
+    // Hemi/fill lights are unoccluded indoors, so a slightly denser tint keeps the lites
+    // reading dark like IMG_3781 while interior props stay visible
+    opacity: 0.62,
     roughness: 0.03,
     metalness: 0.0,
     ior: 1.5,

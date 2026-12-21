@@ -1,13 +1,41 @@
 # Session Handoff — Taj Ma-Shed (Three.js 3D Showcase)
 
 ## Start Here (Next Session)
-The initial commit (`f51150f`) is on `master`, and a full project polish + bug-review pass has been completed and verified across all presets and interactions. **Ten modified files (`src/**`) plus this updated `HANDOFF.md` are currently uncommitted in the working tree.**
+All work is committed on `master`; the working tree is clean. The latest commit (`Rebuild dog to match reference photos; polish cameras and glass`) contains the rebuilt dog (`src/scene/dog.ts`, matched to `images/IMG_2428.jpeg` & `images/IMG_3534.jpeg`), small scene polish (`src/main.ts`, `src/scene/shed.ts`), and `TODO.md`. Reference photos in `images/` are local-only: the folder is git-ignored and untracked, and history was rewritten so no commit contains them (back up `images/` separately).
 
-Before committing, confirm with the user:
-1. Whether to **commit the polish & review fixes** on `master` (and whether to keep or remove `HANDOFF.md` in that commit or a follow-up).
-2. Whether any further visual/UX tweaks or new features are desired.
+Before starting new work, confirm with the user:
+1. Whether the dog needs further tweaks after seeing it in a real browser (`Pup` preset + orbit). It has only been verified via headless SwiftShader screenshots.
+2. Which `TODO.md` item to tackle first (loading experience, `localStorage` performance knobs, and/or overall performance optimization). Note the rebuilt dog adds ~600 hair cards and its marching-cubes bakes are part of the startup cost.
 
-### Repository Map (`src/`)
+---
+
+## 1. Upcoming Priorities (`TODO.md`)
+- [ ] **Loading experience:** Currently navigating to the site shows a plain white HTML page with black text for ~10 seconds while JS/procedural scene generation runs synchronously on startup. Needs a styled immediate loading splash/progress UI (and ideally yielding/chunking heavy startup work so the UI actually paints and updates smoothly before first frame).
+- [ ] **Performance knobs persisted in `localStorage`:** Must be runnable smoothly on an older laptop (e.g., **2016 MacBook Pro** integrated/older discrete GPU). Needs user-facing quality/performance settings saved in `localStorage` (e.g. preset tiers + toggles for GTAO, Bloom, shadows, grass density, fur shell count, DPR cap, etc.).
+- [ ] **Optimize performance without sacrificing visual fidelity:** Reduce startup blocking time and GPU/CPU frame cost while preserving the look on capable hardware.
+
+### Known Hotspots to Investigate First
+- **Startup blocking (~10s):** Synchronous procedural Marching Cubes polygonization (`src/scene/dog.ts` — body/head/ears/tail/nose), procedural canvas texture generation (`src/scene/textures.ts`, `src/scene/foliage.ts`), and PMREM environment generation (`src/scene/lighting.ts`) all run synchronously before the first frame renders.
+- **GPU frame cost:** Full-res `GTAOPass` + `UnrealBloomPass` + `HalfFloatType` composer target (`src/main.ts`), `FUR_SHELL_COUNT = 28` instanced fur shells with 8-tap 3D Worley loop per fragment (`src/scene/dog.ts`), shadow map resolution & PCF shadows, high instanced grass blade counts (`src/scene/grass.ts`), and alpha-tested foliage overdraw (`src/scene/trees.ts`, `src/scene/foliage.ts`).
+- Note: `?quality=low` already exists as a partial URL param in `src/main.ts` — inspect how it's wired before building the full `localStorage`-backed settings panel.
+
+---
+
+## 2. Project Goal & Reference Photos
+Interactive Three.js (r187, TypeScript, Vite) 3D showcase of the user's shed ("Taj Ma-Shed") modeled after `images/`:
+- **`images/IMG_3781.heic`**: primary shed & yard reference (finished shed, dog on step, brick apron, lawn, fence, trees).
+- **`images/IMG_0576.jpeg`**: straight-on construction shot showing facade proportions & cinderblock piers.
+- **`images/IMG_0579.jpeg`**: close-up of gable transom, ridge cap, soffit lights.
+- **`images/IMG_0583.jpeg`**: night shot with soffit downlights.
+- **`images/View #7.5.JPEG`**: CAD render showing side-wall depth.
+- **`images/IMG_2428.jpeg`** *(new, untracked)*: close-up portrait of the actual dog (scruffy shaggy black/white/grey-taupe terrier-corgi-beagle mix with flared feathered dark ears, narrow white blaze, radiating white mustache/beard, warm dark eyes, smiling black lower lip with tiny white lower teeth).
+- **`images/IMG_3534.jpeg`** *(new, untracked)*: full-body sitting photo of the dog showing solid black saddle across back/flanks, snowy white chest ruff/front legs/belly/hind legs with light grey lower-leg freckling, thick bushy black tail with bright white curled plume tip, and dusty denim-blue patterned harness.
+
+Standing preferences: omit white plastic stools, wooden bench, utility pole, tarps, and anything dilapidated. Keep brick apron, gravel, liriope, lawn, trees, fallen pink camellias, yellow-green ball, and no left-side fence run.
+
+---
+
+## 3. Repository Map (`src/`)
 - `src/main.ts`, `src/style.css` — renderer, post-processing (`GTAOPass` + `UnrealBloomPass` + `OutputPass`), HUD, camera presets, URL params, interaction loop.
 - `src/scene/dimensions.ts` — shed measurements calibrated from `images/IMG_3781.heic`.
 - `src/scene/shed.ts` — shed structure, brick apron, river rock, steps, craftsman doors, gable transom, mitered eave returns, interior, soffit spotlights.
@@ -19,69 +47,41 @@ Before committing, confirm with the user:
 - `src/scene/foliage.ts` — procedural alpha-tested foliage textures, wind-swayed translucent materials, crossed cards.
 - `src/scene/trees.ts` — tapered-tube procedural trees (`createHeroPecan`, `createLeafyTree`, `createPine`).
 - `src/scene/environment.ts` — backyard assembly (lawn, liriope, fence, trees, camellias, leaf litter, backdrop ring, interactive ball).
-- `src/scene/dog.ts` — SDF + Marching Cubes + 16-layer instanced shell fur corgi/beagle mix (`DogController`) with lightweight raycast proxy.
+- `src/scene/dog.ts` — SDF + Marching Cubes + 28-shell clumped fur + alpha-tested hair cards (hand-placed + scattered scruff), step-in harness, `DogController` with lightweight `DogHitProxy`.
 
 ---
 
-## 1. Project Goal
-An interactive Three.js (r187, TypeScript, Vite) 3D showcase of the user's shed ("Taj Ma-Shed") modeled after the reference photos in `images/`:
-- **`images/IMG_3781.heic`**: primary reference (finished shed, dog on the step, brick apron, lawn, fence, trees).
-- **`images/IMG_0576.jpeg`**: straight-on construction shot showing facade proportions and cinderblock piers.
-- **`images/IMG_0579.jpeg`**: close-up of the gable transom, ridge cap and soffit lights.
-- **`images/IMG_0583.jpeg`**: night shot with the soffit downlights.
-- **`images/View #7.5.JPEG`**: CAD render showing side-wall depth.
-
-Standing preferences: omit the white plastic stools, wooden bench, utility pole, tarps, and anything dilapidated. Keep the brick apron, gravel, liriope, lawn, trees, fallen pink camellias, and yellow-green ball. The dog is a **corgi + beagle mix**. No left-side fence run.
+## 4. What Was Completed in This Session
+1. **Committed previous polish pass (`7df7fbb`):** `Polish scene visuals, fix rendering bugs, and optimize runtime performance`.
+2. **Rebuilt `src/scene/dog.ts`.** A first pass read as a tall white-faced cavalier spaniel; it was then reworked against `IMG_2428.jpeg`, `IMG_3534.jpeg` and the dog in `IMG_3781.heic`:
+   - **Build & pose:** long, low corgi-type body with short sturdy legs; relaxed sit with the back sloping ~25° to a rump on the ground, hind feet forward, tail lying on the step curled to the dog's left. `BODY_YAW = -0.82` sits the dog along the step (rump toward the hinge side, clear of the door); `HEAD_YAW = 1.0` turns the head to the viewer. Tail wag only sweeps away from the wall.
+   - **Head:** rounded skull, medium muzzle, recessed small dark eyes (single catchlight), broad flattened nose. Grizzled black/silver crown, black eye patches, faint tan brow spots, thin grey-white blaze, white muzzle/beard/throat. Mouth closed under the beard (tongue still appears when excited).
+   - **Ears:** thin drop-ear leather hanging below the jaw, turned slightly forward; long straight hair cards rooted on the flap surface (`earCenterX` + `surfaceRoot`), black roots → grizzled grey/silver/tan ends.
+   - **Coat:** solid black saddle (back, flanks, rump, back of neck); white chest/legs/belly with grey roan ticking (heavier on legs); black tail with white last third.
+   - **Fur rendering:** shell grizzle is now bidirectional (silver strands in dark fur, grey ticks in white fur). Hair cards are shaded with the skin normal (no flat "chips"). `scatterScruffCards` adds flyaway cards over every furred part using the bake colors/comb for a scruffy silhouette.
+   - **Harness:** step-in style (tilted neck loop + sternum strap + girth strap) in denim blue with pale printed lettering; copper-rose tag at the neck strap.
+3. **Scene polish:** `interior` camera preset centered on the doorway (clear of both door swings); `pup` preset retargeted for the new dog position; door/window glass opacity 0.5 → 0.62 so lites read darker like the photo.
 
 ---
 
-## 2. Git & Build Status
+## 5. Git, Build & Verification Notes
 - **Branch:** `master`
-- **HEAD:** `f51150f` (`Initial commit: Taj Ma-Shed Three.js 3D showcase`)
-- **Uncommitted changes:** `src/main.ts`, `src/style.css`, `src/scene/{dog,environment,fence,foliage,lighting,shed,textures,trees}.ts`, `HANDOFF.md`
-- **Build check:** `nix develop --command npm run build` (`tsc --noEmit && vite build`) passes cleanly (0 errors, 0 WebGL/console errors).
-- **Dev servers:** User's own Vite dev server is running on port `5173`. Temporary screenshot Vite server on port `5174` has been stopped.
-
----
-
-## 3. What Was Completed in This Session (Uncommitted Working Tree)
-
-### A. Bugs & Rendering Issues Fixed
-- **Camera `maxPolarAngle` clamping (`src/main.ts`):** `OrbitControls` had `maxPolarAngle = Math.PI * 0.492`, which clamped upward-tilted presets (`front`, `interior`) up to `y ≈ 3.36m` and pushed the yellow-green ball out of frame. Raised `maxPolarAngle` to `Math.PI * 0.56` with a post-update floor clamp (`camera.position.y >= 0.25`), and calibrated `front` (`pos: (-0.3, 1.55, 11.8)`, `target: (0, 2.55, 0)`) to true human eye height with the ball (`src/scene/environment.ts`, `z = SHED.halfD + 2.55`) clearly visible above the HUD bar.
-- **HalfFloat bloom fireflies on tree twigs & roof peak (`src/scene/trees.ts`, `src/scene/shed.ts`, `src/scene/textures.ts`):** Sub-pixel 3-sided tree twigs using `bumpMap` produced zero screen-space position derivatives in `perturbNormalArb`, spiking to `~8164` in the HalfFloat target and blooming into a large white orb in `UnrealBloomPass`; `interiorLight` (`distance: 7.5`, no shadows) also leaked through the roof deck onto the exterior metal drip edge at night. Removed `bumpMap` from `createBarkMaterial` (and removed unused `barkBump`), tightened `interiorLight` (`distance: 4.4`, `y = gablePeakY - 0.85`), and tucked `frontDrip`/`backDrip` cleanly on top of the fascia.
-- **Dusk-to-moonlight pop (`src/scene/lighting.ts`):** Smoothed the `t = 0.72` transition by fading sun intensity/glow/disc to `0` over `t = 0.58..0.72` before swapping to moonlight and ramping moonlight up over `0.72..0.86`. Fixed `SKY_VERT` (`wp.xyz - cameraPosition`), made starfield deterministic with `mulberry32`, and marked `stars.userData.noAO = true`.
-- **Fence texture UV wrapping (`src/scene/fence.ts`):** Enabled `THREE.RepeatWrapping` on weathered cedar `map` and `bump` textures (previously defaulted to `ClampToEdgeWrapping`, smearing rails and picket side edges). Removed dead `x += 0;`.
-- **Interior door face normal orientation (`src/scene/shed.ts`):** Removed negative-scale reflection (`rotation.y = Math.PI; scale.x = -1`) on the interior beveled door face frame and translated it directly without reflection.
-- **Three.js r187 `bumpScale` calibration (`src/scene/shed.ts`):** Updated legacy `0.004–0.015` `bumpScale` values (`sidingMat`, `beadboardMat`, `cinderMat`, `lvpMat`, `sheetrockMat`, `rafterMat`) to r187 screen-space values (`0.2–0.55`).
-
-### B. Visual Polish
-- **Hero pecan trunks (`src/scene/trees.ts`):** Rebuilt both pecan trunks as continuous Catmull-Rom curves from ground to crown apex with tucked fork bases, eliminating the trunk radius step above the roofline, plus added a parallel-transport degeneracy guard in `TubeBuilder.addBranch`.
-- **Mitered boxed eave returns (`src/scene/shed.ts`):** Extended `eaveReturn` across `totalRoofZ` and replaced the blocky front `cornerCap` rectangle with roof-rake-mitered caps on both front and back gable corners.
-- **Door color, soffit wash & pegboard frame (`src/scene/textures.ts`, `src/scene/shed.ts`):** Lightened `doorColor` from `#6e7073` to `#797c80`; tightened soffit spotlight cones (`Math.PI * 0.32`, `distance: 7.5`) so night lighting hugs the facade and brick apron; added left/right vertical wood frame bars on the interior pegboard.
-- **Dog step-aside placement (`src/scene/dog.ts`):** Pulled `asidePos.z` to `SHED.halfD + 0.44` so all four paws sit squarely on the flat brick field clear of the raised front edge course when doors open.
-
-### C. Performance, Hygiene & UX
-- **Startup & VRAM (`src/scene/textures.ts`, `src/scene/environment.ts`, `src/scene/trees.ts`, `src/scene/dog.ts`):** Removed 7 unused procedural textures (`brickColor/Bump`, `cedarFenceColor/Bump`, `lawnColor/Bump`, `barkBump`), deduplicated `mulberry32` into `src/scene/noise.ts`, shared cached `oak`/`broad` foliage materials across the 8 background trees, and tuned the dog's nose Marching Cubes cell from `0.0007` to `0.0012` (~4.7× faster polygonization).
-- **Runtime performance (`src/main.ts`, `src/scene/dog.ts`):** Cached the static `userData.noAO` list once at startup instead of running `scene.traverse()` inside GTAO every frame; replaced full-mesh dog raycasting (50k+ MC triangles on every `pointermove`) with an invisible bounding-box `DogHitProxy`; added explicit `customProgramCacheKey` to the dog's custom shaders.
-- **Cleanup & accessibility (`src/main.ts`, `src/style.css`, `src/scene/foliage.ts`, `src/scene/environment.ts`):** Removed the temporary `?hide=` debug param; synced DPR on `renderer` + `composer` in `resize`; replaced `innerHTML` with `textContent` in `showFatalError`; guarded `H` shortcut against modifier keys and input focus; added `:focus-visible` outlines in `src/style.css`; excluded the box steps footprint from `LeafLitter`; cleaned up no-op ternary in `mergeGeos`.
-
----
-
-## 4. Verification & Tooling Notes
-- **Build/typecheck:** `nix develop --command npm run build`
-- **Dev server (temporary screenshot port if needed):** `nix develop --command npx vite --host 127.0.0.1 --port 5174` (user's own dev server uses `5173`).
+- **Recent commits:**
+  - HEAD `Rebuild dog to match reference photos; polish cameras and glass`
+  - `7df7fbb` `Polish scene visuals, fix rendering bugs, and optimize runtime performance`
+  - `d8cbd10` `Initial commit: Taj Ma-Shed Three.js 3D showcase`
+- **Build/typecheck:** `nix develop --command npm run build` (`tsc --noEmit && vite build`) passes cleanly (`0` errors).
+- **Dev servers:** User's own Vite dev server runs on port `5173`. Leftover screenshot Vite servers from earlier sessions were still running on `5174`–`5176` at the end of this session (not stopped); reuse `5174` or start a fresh one.
 - **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`, `hud=hidden`, `quality=low`, `pos=x,y,z&tgt=x,y,z`.
 - **Headless Chrome screenshot command** (run ≤2 concurrently under SwiftShader):
   ```bash
   timeout 90 google-chrome --headless=new --no-sandbox --disable-gpu-sandbox \
     --enable-webgl --ignore-gpu-blocklist --use-gl=angle --use-angle=swiftshader \
-    --window-size=1280,840 --virtual-time-budget=6000 --hide-scrollbars \
+    --window-size=1280,840 --virtual-time-budget=15000 --hide-scrollbars \
     --screenshot=/tmp/out.png "http://127.0.0.1:5174/?hud=hidden"
   ```
-- **Latest verified screenshots (in `/tmp`, may not survive reboot):**
-  - `/tmp/final_front_hud.png` — eye-level front afternoon with HUD + yellow ball + smooth pecan trunks + mitered eave returns
-  - `/tmp/final_night.png` — front night with soft soffit scallops and zero bloom fireflies
-  - `/tmp/polish_quarter.png`, `/tmp/polish_interior.png`, `/tmp/polish_pup.png` — 3/4 golden + open doors, interior, pup portrait
+- **Dog iteration tip:** a dog-only lab page (2x2 grid of views, canonical pose) made iteration ~5s/shot vs ~15s for the full scene; it was deleted after use and is easy to recreate (`createDog()` + RoomEnvironment PMREM + NeutralToneMapping, zero `DogBodyRig`/`DogHeadPivot` yaw).
 - **Three.js r187 notes:**
   - Do not downgrade below `0.187` (`0.175` `ExtrudeGeometry` drops cap faces).
-  - `bumpScale` is screen-space normalized (`~0.2–1.0` for visible bump); avoid `bumpMap` on sub-pixel thin tube geometry feeding a HalfFloat + `UnrealBloomPass` pipeline (`dFdx`/`dFdy` in `perturbNormalArb` can spike on degenerate screen-space triangles).
+  - `bumpScale` is screen-space normalized (`~0.2–1.0`); avoid `bumpMap` on sub-pixel thin tube geometry feeding a HalfFloat + `UnrealBloomPass` pipeline.
+  - Remember `diffuseColor.rgb` inside Three.js fragment shaders is in **linear** color space (not sRGB).

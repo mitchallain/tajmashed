@@ -163,13 +163,14 @@ const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
   },
   // Glides inside the doorway to showcase sheetrock, click-vinyl floor, workbench & exposed rafters
   interior: {
-    pos: new THREE.Vector3(-0.92, 1.54, 2.25),
+    // Centered on the doorway so the camera stays clear of both swinging leaves (radius 0.79 m)
+    pos: new THREE.Vector3(-1.03, 1.54, 2.12),
     target: new THREE.Vector3(0.22, 1.78, -1.25),
   },
-  // Close-up portrait of our corgi-beagle mix on the steps
+  // Close-up portrait of the scruffy corgi/terrier mix sitting along the top step
   pup: {
-    pos: new THREE.Vector3(-0.24, 0.68, 3.22),
-    target: new THREE.Vector3(SHED.steps.centerX - 0.04, SHED.steps.topY + 0.21, SHED.halfD + 0.16),
+    pos: new THREE.Vector3(-0.26, 0.7, 3.2),
+    target: new THREE.Vector3(SHED.steps.centerX - 0.02, SHED.steps.topY + 0.2, SHED.halfD + 0.2),
   },
 };
 
