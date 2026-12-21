@@ -458,7 +458,7 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
   // Leg zones: below the belly line and out to the side of the midline
   const lateral = smoothstep(0.016, 0.03, ax);
   const foreZone = smoothstep(0.172, 0.138, y) * smoothstep(-0.01, 0.015, z) * lateral;
-  const hindZone = smoothstep(0.182, 0.146, y) * smoothstep(-0.06, -0.085, z) * smoothstep(-0.21, -0.19, z) * lateral;
+  const hindZone = smoothstep(0.182, 0.146, y) * smoothstep(-0.06, -0.085, z) * smoothstep(-0.25, -0.222, z) * lateral;
   const legZone = Math.max(foreZone, hindZone);
   // Tail: behind the rump near the tail axis
   const tailZone = smoothstep(-0.2, -0.226, z) * smoothstep(0.05, 0.03, ax) * smoothstep(0.09, 0.12, y);
@@ -501,10 +501,21 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
   return topFour(_raw);
 }
 
-/** Head (bone 0) vs lower jaw (bone 1) weights in the head-local frame. */
+/** Lip line (head-local y) and where the mouth slit opens (z), shared with the head SDF. */
+export const MOUTH_SLIT_Y = 0.0165;
+export const MOUTH_SLIT_Z0 = 0.032;
+
+/**
+ * Head (bone 0) vs lower jaw (bone 1) weights in the head-local frame. In front of the mouth
+ * corners the split is crisp at the lip line (the SDF carves a slit there); behind them the
+ * cheeks blend softly so the commissure stretches instead of tearing.
+ */
 export function computeHeadSkinWeights(x: number, y: number, z: number): SkinResult {
   void x;
-  const jaw = smoothstep(JAW_HINGE[1] + 0.012, JAW_HINGE[1] + 0.004, y) * smoothstep(JAW_HINGE[2] - 0.012, JAW_HINGE[2] + 0.004, z);
+  const soft = smoothstep(JAW_HINGE[1] + 0.012, JAW_HINGE[1] - 0.004, y);
+  const crisp = smoothstep(MOUTH_SLIT_Y + 0.0012, MOUTH_SLIT_Y - 0.0012, y);
+  const front = smoothstep(MOUTH_SLIT_Z0, MOUTH_SLIT_Z0 + 0.012, z);
+  const jaw = (soft + (crisp - soft) * front) * smoothstep(JAW_HINGE[2] - 0.012, JAW_HINGE[2] + 0.004, z);
   if (jaw >= 0.5) return { indices: [1, 0, 0, 0], weights: [jaw, 1 - jaw, 0, 0] };
   return { indices: [0, 1, 0, 0], weights: [1 - jaw, jaw, 0, 0] };
 }
