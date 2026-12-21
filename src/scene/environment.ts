@@ -13,6 +13,12 @@ export interface EnvironmentController {
   bounceBall: () => void;
   /** Feed the current sun so foliage translucency follows time of day. */
   syncSun: (sun: THREE.DirectionalLight) => void;
+  /** Fraction of grass blades drawn (quality setting). */
+  setGrassDensity: (density: number) => void;
+  /** Camera-dependent level of detail (grass chunks); call once per frame. */
+  updateLod: (camera: THREE.Camera) => void;
+  /** Debug: distance where grass thinning starts. */
+  setGrassLodDistance: (metres: number) => void;
   update: (dt: number, elapsed: number) => void;
 }
 
@@ -110,7 +116,13 @@ function createLitterGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-export function createEnvironment(textures: TextureBundle): EnvironmentController {
+/** Awaited between build stages so the loading screen can paint. */
+export type YieldFn = (label?: string) => Promise<void>;
+
+export async function createEnvironment(
+  textures: TextureBundle,
+  yieldTo: YieldFn = () => Promise.resolve()
+): Promise<EnvironmentController> {
   const group = new THREE.Group();
   group.name = 'BackyardEnvironment';
   const rng = mulberry32(4242);
@@ -190,6 +202,8 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
     ])
   );
 
+  await yieldTo('Growing the pecan');
+
   // =========================================================================
   // 4. TREES
   // =========================================================================
@@ -201,6 +215,8 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
 
   // A. Hero bare pecan behind the shed (with resurrection fern + moss)
   treesGroup.add(createHeroPecan(pecanBark));
+
+  await yieldTo('Leafing out the oaks');
 
   // B. Dense dark southern live oak (left, behind the fence line)
   const liveOak = createLeafyTree({
@@ -345,6 +361,8 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
   });
   treesGroup.add(rightTree.group);
 
+  await yieldTo('Planting the tree line');
+
   // E. Background: distant broadleaf masses + tall loblolly pines
   const bgSpecs: [number, number, number, number, 'oak' | 'broad'][] = [
     [-21, -16, 1.0, 51, 'oak'],
@@ -457,6 +475,8 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
   backdrop.name = 'Backdrop';
   group.add(backdrop);
 
+  await yieldTo('Raking the leaves');
+
   // =========================================================================
   // 5. LEAF LITTER (pecan / oak leaves on the lawn & bricks)
   // =========================================================================
@@ -560,6 +580,15 @@ export function createEnvironment(textures: TextureBundle): EnvironmentControlle
     bounceBall() {
       ballVelY = 2.6;
       ballSpin = 8.5;
+    },
+    setGrassDensity(density: number) {
+      lawn.setDensity(density);
+    },
+    updateLod(camera: THREE.Camera) {
+      lawn.updateLod(camera);
+    },
+    setGrassLodDistance(metres: number) {
+      lawn.setLodDistance(metres);
     },
     syncSun(sun: THREE.DirectionalLight) {
       ENV_UNIFORMS.uSunDir.value.copy(sun.position).sub(sun.target.position).normalize();

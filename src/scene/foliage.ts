@@ -310,11 +310,19 @@ const foliageSway = /* glsl */ `
   transformed += fSway * (0.35 + uv.y);
 `;
 
-/** Shared wind-swayed, translucent, alpha-tested foliage material + matching shadow depth material. */
-export function createFoliageMaterial(
-  map: THREE.Texture,
-  opts: FoliageMaterialOptions = {}
-): { material: THREE.MeshStandardMaterial; depthMaterial: THREE.MeshDepthMaterial } {
+export interface FoliageMaterials {
+  material: THREE.MeshStandardMaterial;
+  /** Shadow-map depth material (same sway + alpha test). */
+  depthMaterial: THREE.MeshDepthMaterial;
+  /** Depth-only pre-pass material (see buildCardMesh). */
+  prepassMaterial: THREE.MeshBasicMaterial;
+}
+
+/**
+ * Shared wind-swayed, translucent, alpha-tested foliage material + matching shadow depth and
+ * depth pre-pass materials.
+ */
+export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialOptions = {}): FoliageMaterials {
   const sway = { value: opts.sway ?? 0.03 };
   const transl = { value: opts.translucency ?? 0.6 };
   const canopyMix = opts.canopyNormal ?? 0.7;
@@ -396,7 +404,40 @@ export function createFoliageMaterial(
       .replace('#include <begin_vertex>', foliageSway);
   };
   depthMaterial.customProgramCacheKey = () => 'tj-foliage-depth';
-  return { material, depthMaterial };
+
+  // Depth pre-pass: alpha-tested leaf cards use `discard`, which defeats early-Z, so overlapping
+  // cards in a dense crown would each run the full PBR + shadow + translucency shader. Laying
+  // down depth first with this trivial shader means the shading pass only runs for the
+  // front-most leaf per pixel. The pre-pass is pushed back a hair (polygon offset) so the main
+  // pass, which computes the same swayed positions, always passes the LessEqual depth test.
+  const prepassMaterial = new THREE.MeshBasicMaterial({
+    map,
+    alphaTest: opts.alphaTest ?? 0.4,
+    side: THREE.DoubleSide,
+    colorWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+    fog: false,
+    toneMapped: false,
+  });
+  prepassMaterial.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = ENV_UNIFORMS.uTime;
+    shader.uniforms.uWind = ENV_UNIFORMS.uWind;
+    shader.uniforms.uSway = sway;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform float uWind;
+        uniform float uSway;`
+      )
+      .replace('#include <begin_vertex>', foliageSway);
+  };
+  prepassMaterial.customProgramCacheKey = () => 'tj-foliage-prepass';
+
+  return { material, depthMaterial, prepassMaterial };
 }
 
 /** Two crossed quads with the pivot at the bottom-centre of the card. */
@@ -462,7 +503,7 @@ export interface CardInstance {
 /** Build an InstancedMesh of foliage cards. */
 export function buildCardMesh(
   geometry: THREE.BufferGeometry,
-  mats: { material: THREE.Material; depthMaterial: THREE.Material },
+  mats: { material: THREE.Material; depthMaterial: THREE.Material; prepassMaterial?: THREE.Material },
   cards: CardInstance[],
   rng: () => number,
   castShadow = true
@@ -493,5 +534,20 @@ export function buildCardMesh(
   mesh.receiveShadow = true;
   mesh.customDepthMaterial = mats.depthMaterial;
   mesh.userData.noAO = true;
+
+  if (mats.prepassMaterial) {
+    // Depth-only twin sharing the geometry and instance transforms, drawn before all opaque
+    // geometry (renderOrder). As a child it inherits the transform and visibility.
+    const pre = new THREE.InstancedMesh(geo, mats.prepassMaterial, cards.length);
+    pre.instanceMatrix = mesh.instanceMatrix;
+    pre.boundingSphere = mesh.boundingSphere;
+    pre.renderOrder = -1;
+    pre.castShadow = false;
+    pre.receiveShadow = false;
+    pre.userData.noAO = true;
+    pre.raycast = () => {};
+    pre.name = 'FoliageDepthPrepass';
+    mesh.add(pre);
+  }
   return mesh;
 }

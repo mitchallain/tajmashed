@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeStaticMeshes } from './merge';
 import { mulberry32 } from './noise';
 
 // Weathered gray dog-eared cedar privacy fence (IMG_3781: ≈ rgb(72,64,60) in shade).
@@ -232,5 +233,6 @@ export function createFence(runs: [number, number, number, number][]): THREE.Gro
     post.receiveShadow = true;
     group.add(post);
   }
+  mergeStaticMeshes(group);
   return group;
 }

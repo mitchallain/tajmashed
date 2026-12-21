@@ -96,7 +96,18 @@ function buildPatchGeometry(blades: number, size: number, seed: number, widthMul
   return geo;
 }
 
-function makeGrassMaterial(exclusions: GroundRect[]): THREE.MeshStandardMaterial {
+// Distance LOD: full blade density within LOD_START metres of the camera, then thinning ~1/d
+// down to LOD_MIN. Thinned blades are widened (1/sqrt(fraction)) so lawn coverage is preserved.
+const LOD_START = 6.5;
+const LOD_MIN = 0.3;
+const INDICES_PER_BLADE = 15;
+
+interface GrassUniforms {
+  uGrassDensity: { value: number };
+  uGrassLodStart: { value: number };
+}
+
+function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.82,
@@ -108,6 +119,8 @@ function makeGrassMaterial(exclusions: GroundRect[]): THREE.MeshStandardMaterial
     shader.uniforms.uTime = ENV_UNIFORMS.uTime;
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
     shader.uniforms.uExcl = { value: excl };
+    shader.uniforms.uGrassDensity = lodUniforms.uGrassDensity;
+    shader.uniforms.uGrassLodStart = lodUniforms.uGrassLodStart;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -118,6 +131,8 @@ function makeGrassMaterial(exclusions: GroundRect[]): THREE.MeshStandardMaterial
         attribute vec2 aAngle;
         uniform float uTime;
         uniform float uWind;
+        uniform float uGrassDensity;
+        uniform float uGrassLodStart;
         varying vec3 vGrassCol;
         varying float vGrassT;
         ${GLSL_NOISE}
@@ -144,7 +159,9 @@ function makeGrassMaterial(exclusions: GroundRect[]): THREE.MeshStandardMaterial
         float thin = tjFbm(rootW * 1.7 + 20.0);
         gH *= step(aRoot.w * 0.55, thin + 0.18);
 
-        float gW = aShape.w * (1.0 - 0.82 * gT) * step(0.004, gH);
+        // match the per-chunk blade thinning (see LOD_START / LOD_MIN) with wider blades
+        float lodFrac = clamp(uGrassLodStart / max(distance(rootW, cameraPosition.xz), 0.01), ${LOD_MIN.toFixed(2)}, 1.0) * uGrassDensity;
+        float gW = aShape.w * (1.0 - 0.82 * gT) * step(0.004, gH) * inversesqrt(max(lodFrac, 0.05));
         vec2 fdir = vec2(cos(aAngle.x), sin(aAngle.x));
         vec2 pdir = vec2(-fdir.y, fdir.x);
 
@@ -242,6 +259,19 @@ function makeGroundDetailTexture(): THREE.CanvasTexture {
 
 export interface LawnController {
   group: THREE.Group;
+  /** Fraction of blades drawn everywhere (quality setting, 0.25 – 1). */
+  setDensity: (density: number) => void;
+  /** Per-chunk distance LOD; call once per frame. */
+  updateLod: (camera: THREE.Camera) => void;
+  /** Distance (m) where blade thinning starts (debug / A-B comparisons). */
+  setLodDistance: (metres: number) => void;
+}
+
+interface GrassChunk {
+  mesh: THREE.InstancedMesh;
+  geometry: THREE.BufferGeometry;
+  blades: number;
+  box: THREE.Box3;
 }
 
 export function createLawn(opts: LawnOptions): LawnController {
@@ -297,7 +327,8 @@ export function createLawn(opts: LawnOptions): LawnController {
   group.add(ground);
 
   // ---------- Instanced grass patches ----------
-  const grassMat = makeGrassMaterial(opts.exclusions);
+  const lodUniforms: GrassUniforms = { uGrassDensity: { value: 1 }, uGrassLodStart: { value: LOD_START } };
+  const grassMat = makeGrassMaterial(opts.exclusions, lodUniforms);
   const PATCH = 1.0;
   const denseGeo = buildPatchGeometry(950, PATCH, 77, 1.05);
   const sparseGeo = buildPatchGeometry(420, PATCH, 91, 1.5);
@@ -327,20 +358,65 @@ export function createLawn(opts: LawnOptions): LawnController {
     }
   }
 
-  for (const [geo, list, name] of [
-    [denseGeo, dense, 'GrassDense'],
-    [sparseGeo, sparse, 'GrassSparse'],
+  // Spatial chunks: lets the renderer frustum-cull grass behind / beside the camera and lets each
+  // chunk draw its own blade count. Every chunk gets a lightweight geometry view sharing the
+  // patch's GPU buffers, so only the draw range differs.
+  const CHUNK = 4;
+  const chunks: GrassChunk[] = [];
+  const tmpPos = new THREE.Vector3();
+  for (const [geo, list, name, blades] of [
+    [denseGeo, dense, 'GrassDense', 950],
+    [sparseGeo, sparse, 'GrassSparse', 420],
   ] as const) {
-    const mesh = new THREE.InstancedMesh(geo, grassMat, list.length);
-    list.forEach((m, i) => mesh.setMatrixAt(i, m));
-    mesh.instanceMatrix.needsUpdate = true;
-    mesh.computeBoundingSphere();
-    mesh.receiveShadow = true;
-    mesh.castShadow = false;
-    mesh.userData.noAO = true;
-    mesh.name = name;
-    group.add(mesh);
+    const byChunk = new Map<string, THREE.Matrix4[]>();
+    for (const m of list) {
+      tmpPos.setFromMatrixPosition(m);
+      const key = `${Math.floor(tmpPos.x / CHUNK)},${Math.floor(tmpPos.z / CHUNK)}`;
+      let arr = byChunk.get(key);
+      if (!arr) byChunk.set(key, (arr = []));
+      arr.push(m);
+    }
+    for (const mats of byChunk.values()) {
+      const view = new THREE.BufferGeometry();
+      for (const [k, attr] of Object.entries(geo.attributes)) view.setAttribute(k, attr);
+      view.setIndex(geo.index);
+      view.boundingBox = geo.boundingBox!.clone();
+      view.boundingSphere = geo.boundingSphere!.clone();
+      const mesh = new THREE.InstancedMesh(view, grassMat, mats.length);
+      mats.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.computeBoundingBox();
+      mesh.receiveShadow = true;
+      mesh.castShadow = false;
+      mesh.userData.noAO = true;
+      mesh.name = name;
+      group.add(mesh);
+      chunks.push({ mesh, geometry: view, blades, box: mesh.boundingBox!.clone() });
+    }
   }
 
-  return { group };
+  let density = 1;
+  const camPos = new THREE.Vector3();
+  return {
+    group,
+    setDensity(d: number) {
+      density = THREE.MathUtils.clamp(d, 0.1, 1);
+      lodUniforms.uGrassDensity.value = density;
+    },
+    setLodDistance(metres: number) {
+      lodUniforms.uGrassLodStart.value = metres;
+    },
+    updateLod(camera: THREE.Camera) {
+      camera.getWorldPosition(camPos);
+      for (const c of chunks) {
+        // horizontal distance to the nearest point of the chunk (conservative => never too sparse)
+        const dx = Math.max(c.box.min.x - camPos.x, 0, camPos.x - c.box.max.x);
+        const dz = Math.max(c.box.min.z - camPos.z, 0, camPos.z - c.box.max.z);
+        const d = Math.hypot(dx, dz);
+        const frac = THREE.MathUtils.clamp(lodUniforms.uGrassLodStart.value / Math.max(d, 0.01), LOD_MIN, 1) * density;
+        c.geometry.setDrawRange(0, Math.max(1, Math.ceil(c.blades * frac)) * INDICES_PER_BLADE);
+      }
+    },
+  };
 }

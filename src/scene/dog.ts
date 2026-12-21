@@ -8,8 +8,18 @@ export interface DogController {
   hitTarget: THREE.Object3D;
   triggerHappy: () => void;
   setSteppedAside: (aside: boolean) => void;
+  /** Upper bound on fur shells (quality setting, 8 – 28). */
+  setMaxFurShells: (count: number) => void;
+  /** Pick the shell count from the dog's on-screen size: distant dogs need far fewer shells. */
+  updateLod: (camera: THREE.PerspectiveCamera, viewportHeightPx: number) => void;
+  /** Shells currently drawn per furred part (for stats). */
+  readonly furShellCount: number;
   update: (dt: number, elapsed: number) => void;
 }
+
+/** Awaited between build stages so the loading screen can paint. */
+export type YieldFn = (label?: string) => Promise<void>;
+const noYield: YieldFn = () => Promise.resolve();
 
 // Scruffy corgi/terrier mix modeled after IMG_2428.jpeg, IMG_3534.jpeg and IMG_3781.heic:
 // - Long, low body with short sturdy legs, sitting with the back sloping down to the rump.
@@ -41,8 +51,17 @@ interface FurSample {
 
 type FurBake = (x: number, y: number, z: number, nx: number, ny: number, nz: number, out: FurSample) => void;
 
-// 28 tightly spaced shells (~0.4-0.6 mm step) => velvety continuous locks with zero onion-slicing.
+// Up to 28 tightly spaced shells (~0.4-0.6 mm step) => velvety continuous locks with zero
+// onion-slicing in the close-up. The live count is chosen per frame from the on-screen fur size.
 const FUR_SHELL_COUNT = 28;
+// Distant dogs keep ~30% of the configured shells (4 – 8): below that the coat starts to speckle
+const FUR_SHELL_MIN_FRACTION = 0.3;
+// Longest fur (m) used to estimate how many pixels the shell stack spans on screen
+const FUR_LOD_LENGTH = 0.022;
+// Target screen-space spacing between shells (px); finer than this is invisible
+const FUR_LOD_PX_PER_SHELL = 1.25;
+// Switch furred parts to their half-resolution mesh when a coarse lattice cell is below this (px)
+const FUR_COARSE_PX = 1.5;
 
 // ---------------------------------------------------------------------------
 // Math / noise helpers
@@ -234,130 +253,201 @@ const MC_CORNERS: ReadonlyArray<Vec3> = [
   [0, 1, 1],
 ];
 
-function polygonizeFur(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake): THREE.BufferGeometry {
+// Narrow-band marching cubes settings (see polygonizeFur)
+const MC_NARROW_BAND = true;
+const MC_TOP_BLOCK = 8;
+// Safety factor on the SDF's Lipschitz constant (smooth unions / ellipsoid bounds aren't exact)
+const MC_LIPSCHITZ = 1.6;
+// Far-block margin in cells: no lattice edge up to this long (the stride-2 LOD) may leave a
+// sign-only block across the surface
+const MC_EDGE_MARGIN = 2;
+
+/**
+ * Polygonize an SDF and bake fur attributes per vertex. `strides` selects levels of detail
+ * extracted from the same field: 1 = full resolution, 2 = every other lattice node (1/4 of the
+ * triangles, used for distant fur shells).
+ */
+function polygonizeFurLods(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake, strides: number[]): THREE.BufferGeometry[] {
   const nx = Math.ceil((max[0] - min[0]) / cell) + 1;
   const ny = Math.ceil((max[1] - min[1]) / cell) + 1;
   const nz = Math.ceil((max[2] - min[2]) / cell) + 1;
   const sliceXY = nx * ny;
   const field = new Float32Array(nx * ny * nz);
-  for (let k = 0; k < nz; k++) {
-    const z = min[2] + k * cell;
-    for (let j = 0; j < ny; j++) {
-      const y = min[1] + j * cell;
-      for (let i = 0; i < nx; i++) {
-        field[i + nx * j + sliceXY * k] = sdf(min[0] + i * cell, y, z);
-      }
-    }
-  }
-
-  const edgeVertex = new Int32Array(nx * ny * nz * 3).fill(-1);
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const indices: number[] = [];
-  const grad: Vec3 = [0, 0, 0];
-  const gradEps = cell * 0.35;
-  const axisStep = [1, nx, sliceXY];
-
-  const vertexOnEdge = (i: number, j: number, k: number, axis: number): number => {
-    const gi = i + nx * j + sliceXY * k;
-    const key = gi * 3 + axis;
-    const existing = edgeVertex[key];
-    if (existing >= 0) return existing;
-    const va = field[gi];
-    const vb = field[gi + axisStep[axis]];
-    const t = Math.abs(va - vb) < 1e-12 ? 0.5 : va / (va - vb);
-    let x = min[0] + i * cell;
-    let y = min[1] + j * cell;
-    let z = min[2] + k * cell;
-    if (axis === 0) x += t * cell;
-    else if (axis === 1) y += t * cell;
-    else z += t * cell;
-    const d = sdf(x, y, z);
-    sdfGradient(sdf, x, y, z, gradEps, grad);
-    if (Math.abs(d) < cell) {
-      x -= d * grad[0];
-      y -= d * grad[1];
-      z -= d * grad[2];
-      sdfGradient(sdf, x, y, z, gradEps, grad);
-    }
-    const index = positions.length / 3;
-    positions.push(x, y, z);
-    normals.push(grad[0], grad[1], grad[2]);
-    edgeVertex[key] = index;
-    return index;
-  };
-
-  const cellVerts = new Int32Array(12);
-  for (let k = 0; k < nz - 1; k++) {
-    for (let j = 0; j < ny - 1; j++) {
-      for (let i = 0; i < nx - 1; i++) {
-        let cubeIndex = 0;
-        for (let c = 0; c < 8; c++) {
-          const o = MC_CORNERS[c];
-          const v = field[i + o[0] + nx * (j + o[1]) + sliceXY * (k + o[2])];
-          if (v < 0) cubeIndex |= 1 << c;
-        }
-        const bits = edgeTable[cubeIndex];
-        if (bits === 0) continue;
-        for (let e = 0; e < 12; e++) {
-          if (bits & (1 << e)) {
-            const l = MC_EDGE_LATTICE[e];
-            cellVerts[e] = vertexOnEdge(i + l[0], j + l[1], k + l[2], l[3]);
+  // Hierarchical narrow-band evaluation. Marching cubes only needs exact values on edges that
+  // cross the surface; everywhere else the sign alone decides the cube case. A block of nodes
+  // whose centre lies far enough from the surface (Lipschitz bound + one cell, so no edge out of
+  // the block can cross either) is filled with the centre value; other blocks are subdivided
+  // 8 -> 4 -> 2 -> exact. Output is identical to dense sampling with ~4x fewer SDF calls.
+  const fillBlock = (i0: number, j0: number, k0: number, size: number): void => {
+    const i1 = Math.min(nx, i0 + size);
+    const j1 = Math.min(ny, j0 + size);
+    const k1 = Math.min(nz, k0 + size);
+    if (size > 1) {
+      const half = (size - 1) * 0.5;
+      const dc = sdf(min[0] + (i0 + half) * cell, min[1] + (j0 + half) * cell, min[2] + (k0 + half) * cell);
+      if (Math.abs(dc) > MC_LIPSCHITZ * cell * (Math.sqrt(3) * half + MC_EDGE_MARGIN)) {
+        for (let k = k0; k < k1; k++) {
+          for (let j = j0; j < j1; j++) {
+            const row = nx * j + sliceXY * k;
+            field.fill(dc, i0 + row, i1 + row);
           }
         }
-        const base = cubeIndex << 4;
-        for (let t = 0; triTable[base + t] !== -1; t += 3) {
-          const a = cellVerts[triTable[base + t]];
-          const b = cellVerts[triTable[base + t + 1]];
-          const c = cellVerts[triTable[base + t + 2]];
-          if (a === b || b === c || a === c) continue;
-          const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
-          const e1x = positions[b * 3] - ax, e1y = positions[b * 3 + 1] - ay, e1z = positions[b * 3 + 2] - az;
-          const e2x = positions[c * 3] - ax, e2y = positions[c * 3 + 1] - ay, e2z = positions[c * 3 + 2] - az;
-          const cx = e1y * e2z - e1z * e2y;
-          const cy = e1z * e2x - e1x * e2z;
-          const cz = e1x * e2y - e1y * e2x;
-          const sx = normals[a * 3] + normals[b * 3] + normals[c * 3];
-          const sy = normals[a * 3 + 1] + normals[b * 3 + 1] + normals[c * 3 + 1];
-          const sz = normals[a * 3 + 2] + normals[b * 3 + 2] + normals[c * 3 + 2];
-          if (cx * sx + cy * sy + cz * sz >= 0) indices.push(a, b, c);
-          else indices.push(a, c, b);
+        return;
+      }
+      if (size > 2) {
+        const h = size >> 1;
+        for (let dk = 0; dk < size; dk += h) {
+          for (let dj = 0; dj < size; dj += h) {
+            for (let di = 0; di < size; di += h) {
+              if (i0 + di < nx && j0 + dj < ny && k0 + dk < nz) fillBlock(i0 + di, j0 + dj, k0 + dk, h);
+            }
+          }
         }
+        return;
+      }
+    }
+    for (let k = k0; k < k1; k++) {
+      const z = min[2] + k * cell;
+      for (let j = j0; j < j1; j++) {
+        const y = min[1] + j * cell;
+        const row = nx * j + sliceXY * k;
+        for (let i = i0; i < i1; i++) field[i + row] = sdf(min[0] + i * cell, y, z);
+      }
+    }
+  };
+  if (MC_NARROW_BAND) {
+    for (let k = 0; k < nz; k += MC_TOP_BLOCK) {
+      for (let j = 0; j < ny; j += MC_TOP_BLOCK) {
+        for (let i = 0; i < nx; i += MC_TOP_BLOCK) fillBlock(i, j, k, MC_TOP_BLOCK);
+      }
+    }
+  } else {
+    for (let k = 0; k < nz; k++) {
+      for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) field[i + nx * j + sliceXY * k] = sdf(min[0] + i * cell, min[1] + j * cell, min[2] + k * cell);
       }
     }
   }
 
-  const vertexCount = positions.length / 3;
-  const colors = new Float32Array(vertexCount * 3);
-  const furLength = new Float32Array(vertexCount);
-  const furComb = new Float32Array(vertexCount * 3);
-  const furGrizzle = new Float32Array(vertexCount);
-  const sample: FurSample = { r: 1, g: 1, b: 1, length: 0, combX: 0, combY: -1, combZ: 0, grizzle: 0 };
-  for (let v = 0; v < vertexCount; v++) {
-    const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
-    const nxv = normals[v * 3], nyv = normals[v * 3 + 1], nzv = normals[v * 3 + 2];
-    bake(x, y, z, nxv, nyv, nzv, sample);
-    colors[v * 3] = srgbToLinear(sample.r);
-    colors[v * 3 + 1] = srgbToLinear(sample.g);
-    colors[v * 3 + 2] = srgbToLinear(sample.b);
-    furLength[v] = sample.length;
-    const dn = sample.combX * nxv + sample.combY * nyv + sample.combZ * nzv;
-    furComb[v * 3] = sample.combX - dn * nxv;
-    furComb[v * 3 + 1] = sample.combY - dn * nyv;
-    furComb[v * 3 + 2] = sample.combZ - dn * nzv;
-    furGrizzle[v] = sample.grizzle;
-  }
+  const extract = (stride: number): THREE.BufferGeometry => {
+    const c = cell * stride;
+    const cnx = Math.floor((nx - 1) / stride) + 1;
+    const cny = Math.floor((ny - 1) / stride) + 1;
+    const cnz = Math.floor((nz - 1) / stride) + 1;
+    const cslice = cnx * cny;
+    const fieldAt = (i: number, j: number, k: number): number => field[i * stride + nx * (j * stride) + sliceXY * (k * stride)];
+    const edgeVertex = new Int32Array(cnx * cny * cnz * 3).fill(-1);
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const indices: number[] = [];
+    const grad: Vec3 = [0, 0, 0];
+    const gradEps = c * 0.35;
 
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute('furLength', new THREE.BufferAttribute(furLength, 1));
-  geometry.setAttribute('furComb', new THREE.BufferAttribute(furComb, 3));
-  geometry.setAttribute('furGrizzle', new THREE.BufferAttribute(furGrizzle, 1));
-  geometry.setIndex(indices);
-  geometry.computeBoundingSphere();
-  return geometry;
+    const vertexOnEdge = (i: number, j: number, k: number, axis: number): number => {
+      const key = (i + cnx * j + cslice * k) * 3 + axis;
+      const existing = edgeVertex[key];
+      if (existing >= 0) return existing;
+      const va = fieldAt(i, j, k);
+      const vb = fieldAt(i + (axis === 0 ? 1 : 0), j + (axis === 1 ? 1 : 0), k + (axis === 2 ? 1 : 0));
+      const t = Math.abs(va - vb) < 1e-12 ? 0.5 : va / (va - vb);
+      let x = min[0] + i * c;
+      let y = min[1] + j * c;
+      let z = min[2] + k * c;
+      if (axis === 0) x += t * c;
+      else if (axis === 1) y += t * c;
+      else z += t * c;
+      const d = sdf(x, y, z);
+      sdfGradient(sdf, x, y, z, gradEps, grad);
+      if (Math.abs(d) < c) {
+        x -= d * grad[0];
+        y -= d * grad[1];
+        z -= d * grad[2];
+        sdfGradient(sdf, x, y, z, gradEps, grad);
+      }
+      const index = positions.length / 3;
+      positions.push(x, y, z);
+      normals.push(grad[0], grad[1], grad[2]);
+      edgeVertex[key] = index;
+      return index;
+    };
+
+    const cellVerts = new Int32Array(12);
+    for (let k = 0; k < cnz - 1; k++) {
+      for (let j = 0; j < cny - 1; j++) {
+        for (let i = 0; i < cnx - 1; i++) {
+          let cubeIndex = 0;
+          for (let corner = 0; corner < 8; corner++) {
+            const o = MC_CORNERS[corner];
+            const v = fieldAt(i + o[0], j + o[1], k + o[2]);
+            if (v < 0) cubeIndex |= 1 << corner;
+          }
+          const bits = edgeTable[cubeIndex];
+          if (bits === 0) continue;
+          for (let e = 0; e < 12; e++) {
+            if (bits & (1 << e)) {
+              const l = MC_EDGE_LATTICE[e];
+              cellVerts[e] = vertexOnEdge(i + l[0], j + l[1], k + l[2], l[3]);
+            }
+          }
+          const base = cubeIndex << 4;
+          for (let t = 0; triTable[base + t] !== -1; t += 3) {
+            const a = cellVerts[triTable[base + t]];
+            const b = cellVerts[triTable[base + t + 1]];
+            const v2 = cellVerts[triTable[base + t + 2]];
+            if (a === b || b === v2 || a === v2) continue;
+            const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
+            const e1x = positions[b * 3] - ax, e1y = positions[b * 3 + 1] - ay, e1z = positions[b * 3 + 2] - az;
+            const e2x = positions[v2 * 3] - ax, e2y = positions[v2 * 3 + 1] - ay, e2z = positions[v2 * 3 + 2] - az;
+            const cx = e1y * e2z - e1z * e2y;
+            const cy = e1z * e2x - e1x * e2z;
+            const cz = e1x * e2y - e1y * e2x;
+            const sx = normals[a * 3] + normals[b * 3] + normals[v2 * 3];
+            const sy = normals[a * 3 + 1] + normals[b * 3 + 1] + normals[v2 * 3 + 1];
+            const sz = normals[a * 3 + 2] + normals[b * 3 + 2] + normals[v2 * 3 + 2];
+            if (cx * sx + cy * sy + cz * sz >= 0) indices.push(a, b, v2);
+            else indices.push(a, v2, b);
+          }
+        }
+      }
+    }
+
+    const vertexCount = positions.length / 3;
+    const colors = new Float32Array(vertexCount * 3);
+    const furLength = new Float32Array(vertexCount);
+    const furComb = new Float32Array(vertexCount * 3);
+    const furGrizzle = new Float32Array(vertexCount);
+    const sample: FurSample = { r: 1, g: 1, b: 1, length: 0, combX: 0, combY: -1, combZ: 0, grizzle: 0 };
+    for (let v = 0; v < vertexCount; v++) {
+      const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+      const nxv = normals[v * 3], nyv = normals[v * 3 + 1], nzv = normals[v * 3 + 2];
+      bake(x, y, z, nxv, nyv, nzv, sample);
+      colors[v * 3] = srgbToLinear(sample.r);
+      colors[v * 3 + 1] = srgbToLinear(sample.g);
+      colors[v * 3 + 2] = srgbToLinear(sample.b);
+      furLength[v] = sample.length;
+      const dn = sample.combX * nxv + sample.combY * nyv + sample.combZ * nzv;
+      furComb[v * 3] = sample.combX - dn * nxv;
+      furComb[v * 3 + 1] = sample.combY - dn * nyv;
+      furComb[v * 3 + 2] = sample.combZ - dn * nzv;
+      furGrizzle[v] = sample.grizzle;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute('furLength', new THREE.BufferAttribute(furLength, 1));
+    geometry.setAttribute('furComb', new THREE.BufferAttribute(furComb, 3));
+    geometry.setAttribute('furGrizzle', new THREE.BufferAttribute(furGrizzle, 1));
+    geometry.setIndex(indices);
+    geometry.computeBoundingSphere();
+    return geometry;
+  };
+  return strides.map(extract);
+}
+
+function polygonizeFur(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake): THREE.BufferGeometry {
+  return polygonizeFurLods(sdf, min, max, cell, bake, [1])[0];
 }
 
 function polygonizePlain(sdf: Sdf, min: Vec3, max: Vec3, cell: number): THREE.BufferGeometry {
@@ -402,11 +492,11 @@ function createFurSkinMaterial(): THREE.MeshStandardMaterial {
   return material;
 }
 
-function createFurShellMaterial(timeUniform: { value: number }): THREE.MeshStandardMaterial {
+function createFurShellMaterial(timeUniform: { value: number }, shellCountUniform: { value: number }): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uFurTime = timeUniform;
-    shader.uniforms.uFurShellCount = { value: FUR_SHELL_COUNT };
+    shader.uniforms.uFurShellCount = shellCountUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -504,13 +594,25 @@ diffuseColor.rgb += mix(vec3(0.012, 0.011, 0.009), vec3(0.038, 0.035, 0.031), 1.
   return material;
 }
 
+/** A furred part with a full-resolution and a coarse (stride-2) mesh for distant views. */
+interface FurredPart {
+  skin: THREE.Mesh;
+  shells: THREE.InstancedMesh;
+  fine: THREE.BufferGeometry;
+  coarse: THREE.BufferGeometry;
+  /** Lattice spacing of the coarse mesh (m). */
+  coarseCell: number;
+  usingCoarse: boolean;
+}
+
 function createFurredPart(
   name: string,
-  geometry: THREE.BufferGeometry,
+  [geometry, coarse]: THREE.BufferGeometry[],
+  cell: number,
   skinMaterial: THREE.Material,
   shellMaterial: THREE.Material,
   parent: THREE.Object3D
-): void {
+): FurredPart {
   const skin = new THREE.Mesh(geometry, skinMaterial);
   skin.name = `${name}Skin`;
   skin.castShadow = true;
@@ -529,6 +631,7 @@ function createFurredPart(
   shells.userData.noAO = true;
   shells.raycast = () => {};
   parent.add(shells);
+  return { skin, shells, fine: geometry, coarse, coarseCell: cell * 2, usingCoarse: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -1664,7 +1767,7 @@ function buildTailTuftCards(): TuftCardSpec[] {
 // ---------------------------------------------------------------------------
 // Dog assembly
 // ---------------------------------------------------------------------------
-export function createDog(): DogController {
+export async function createDog(yieldTo: YieldFn = noYield): Promise<DogController> {
   const root = new THREE.Group();
   root.name = 'CorgiTerrierPup';
 
@@ -1673,8 +1776,10 @@ export function createDog(): DogController {
   root.position.copy(stepPos);
 
   const furTime = { value: 0 };
+  const furShellCount = { value: FUR_SHELL_COUNT };
+  const furredParts: FurredPart[] = [];
   const skinMaterial = createFurSkinMaterial();
-  const shellMaterial = createFurShellMaterial(furTime);
+  const shellMaterial = createFurShellMaterial(furTime, furShellCount);
   const tuftMaterial = createTuftCardMaterial(createFurTuftTexture(), furTime);
 
   // Body turned to sit along the step (rump toward the hinge side) with the head turned to the viewer
@@ -1719,8 +1824,9 @@ export function createDog(): DogController {
   const sternumPoints = strapPath(bodySdf, sternumSamples, false);
 
   const bodyBake = createBodyBake([...neckPoints, ...girthPoints, ...sternumPoints]);
-  const bodyGeometry = polygonizeFur(bodySdf, [-0.125, -0.004, -0.27], [0.125, 0.33, 0.13], 0.004, bodyBake);
-  createFurredPart('DogBody', bodyGeometry, skinMaterial, shellMaterial, torso);
+  const bodyLods = polygonizeFurLods(bodySdf, [-0.125, -0.004, -0.27], [0.125, 0.33, 0.13], 0.004, bodyBake, [1, 2]);
+  const bodyGeometry = bodyLods[0];
+  furredParts.push(createFurredPart('DogBody', bodyLods, 0.004, skinMaterial, shellMaterial, torso));
   addTuftMesh(
     'DogBodyTufts',
     [
@@ -1758,13 +1864,16 @@ export function createDog(): DogController {
   tag.position.set(0, -0.019, tagRestZ);
   tagPivot.add(tag);
 
+  await yieldTo('Brushing the tail');
+
   // --- TAIL ---
   const tailPivot = new THREE.Group();
   tailPivot.position.set(TAIL_ROOT[0], TAIL_ROOT[1], TAIL_ROOT[2]);
   bodyRig.add(tailPivot);
   const tailBake = createTailBake();
-  const tailGeometry = polygonizeFur(tailSdf, [-0.035, -0.1, -0.13], [0.19, 0.03, 0.03], 0.0032, tailBake);
-  createFurredPart('DogTail', tailGeometry, skinMaterial, shellMaterial, tailPivot);
+  const tailLods = polygonizeFurLods(tailSdf, [-0.035, -0.1, -0.13], [0.19, 0.03, 0.03], 0.0032, tailBake, [1, 2]);
+  const tailGeometry = tailLods[0];
+  furredParts.push(createFurredPart('DogTail', tailLods, 0.0032, skinMaterial, shellMaterial, tailPivot));
   addTuftMesh(
     'DogTailTufts',
     [
@@ -1775,6 +1884,8 @@ export function createDog(): DogController {
     tailPivot
   );
 
+  await yieldTo('Combing the beard');
+
   // --- HEAD ---
   const headPivot = new THREE.Group();
   headPivot.name = 'DogHeadPivot';
@@ -1784,8 +1895,9 @@ export function createDog(): DogController {
   headPivot.add(headModel);
 
   const headBake = createHeadBake();
-  const headGeometry = polygonizeFur(headSdf, [-0.075, -0.035, -0.06], [0.075, 0.1, 0.12], 0.0025, headBake);
-  createFurredPart('DogHead', headGeometry, skinMaterial, shellMaterial, headModel);
+  const headLods = polygonizeFurLods(headSdf, [-0.075, -0.035, -0.06], [0.075, 0.1, 0.12], 0.0025, headBake, [1, 2]);
+  const headGeometry = headLods[0];
+  furredParts.push(createFurredPart('DogHead', headLods, 0.0025, skinMaterial, shellMaterial, headModel));
   addTuftMesh(
     'DogHeadTufts',
     [
@@ -1870,6 +1982,8 @@ export function createDog(): DogController {
   tongue.visible = false;
   headModel.add(tongue);
 
+  await yieldTo('Fluffing the ears');
+
   // --- EARS: long shaggy drop ears turned slightly forward to frame the face ---
   const earPivots: THREE.Group[] = [];
   for (const side of [-1, 1]) {
@@ -1878,14 +1992,16 @@ export function createDog(): DogController {
     earPivot.rotation.y = -side * 0.38;
     headModel.add(earPivot);
     const earBake = createEarBake(side);
-    const earGeometry = polygonizeFur(
+    const earLods = polygonizeFurLods(
       earSdf(side),
       [side > 0 ? -0.015 : -0.048, -0.108, -0.04],
       [side > 0 ? 0.048 : 0.015, 0.02, 0.045],
       0.0024,
-      earBake
+      earBake,
+      [1, 2]
     );
-    createFurredPart(side > 0 ? 'DogEarLeft' : 'DogEarRight', earGeometry, skinMaterial, shellMaterial, earPivot);
+    const earGeometry = earLods[0];
+    furredParts.push(createFurredPart(side > 0 ? 'DogEarLeft' : 'DogEarRight', earLods, 0.0024, skinMaterial, shellMaterial, earPivot));
     addTuftMesh(
       side > 0 ? 'DogEarLeftTufts' : 'DogEarRightTufts',
       [
@@ -1916,6 +2032,17 @@ export function createDog(): DogController {
     obj.userData.interactive = 'dog';
   });
 
+  // Fur shell LOD
+  let maxShells = FUR_SHELL_COUNT;
+  let minShells = 8;
+  const setShellCount = (n: number): void => {
+    const count = Math.max(1, Math.min(FUR_SHELL_COUNT, Math.round(n)));
+    if (count === furShellCount.value) return;
+    furShellCount.value = count;
+    for (const p of furredParts) p.shells.count = count;
+  };
+  const lodCenter = new THREE.Vector3();
+
   // Animation state
   let happyTimer = 0;
   let steppedAside = false;
@@ -1929,6 +2056,32 @@ export function createDog(): DogController {
     },
     setSteppedAside(aside: boolean) {
       steppedAside = aside;
+    },
+    setMaxFurShells(count: number) {
+      maxShells = THREE.MathUtils.clamp(Math.round(count), 4, FUR_SHELL_COUNT);
+      minShells = THREE.MathUtils.clamp(Math.round(maxShells * FUR_SHELL_MIN_FRACTION), 4, 8);
+      setShellCount(Math.min(furShellCount.value, maxShells));
+    },
+    updateLod(camera: THREE.PerspectiveCamera, viewportHeightPx: number) {
+      hitProxy.getWorldPosition(lodCenter);
+      const dist = Math.max(0.05, lodCenter.distanceTo(camera.position) - 0.2);
+      const pxPerMeter = viewportHeightPx / (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) / camera.zoom);
+      const wanted = Math.ceil((FUR_LOD_LENGTH * pxPerMeter) / FUR_LOD_PX_PER_SHELL);
+      setShellCount(THREE.MathUtils.clamp(wanted, minShells, maxShells));
+      // Coarse meshes once their lattice spacing is well under 2 px on screen (with hysteresis)
+      for (const p of furredParts) {
+        const px = p.coarseCell * pxPerMeter;
+        const coarse = p.usingCoarse ? px < FUR_COARSE_PX * 1.2 : px < FUR_COARSE_PX;
+        if (coarse !== p.usingCoarse) {
+          p.usingCoarse = coarse;
+          const g = coarse ? p.coarse : p.fine;
+          p.skin.geometry = g;
+          p.shells.geometry = g;
+        }
+      }
+    },
+    get furShellCount() {
+      return furShellCount.value;
     },
     update(dt: number, elapsed: number) {
       furTime.value = elapsed;

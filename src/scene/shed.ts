@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
+import { mergeStaticMeshes } from './merge';
 
 export interface ShedController {
   group: THREE.Group;
@@ -1928,6 +1929,11 @@ export function createShed(textures: TextureBundle): ShedController {
   interiorGroup.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const src = o.material as THREE.Material;
+    // The bulb's emissive is animated through interiorBulbMat, so it must stay the same instance
+    if (src === interiorBulbMat) {
+      interiorBulbMat.envMapIntensity = 0.12;
+      return;
+    }
     let m = interiorMatCache.get(src);
     if (!m) {
       m = src.clone();
@@ -1936,6 +1942,17 @@ export function createShed(textures: TextureBundle): ShedController {
     }
     o.material = m;
   });
+
+  // =========================================================================
+  // 9b. DRAW-CALL REDUCTION: collapse the ~430 static boards/trims/hardware meshes into one
+  //     mesh per material. Each door leaf is merged inside its own swinging pivot.
+  // =========================================================================
+  mergeStaticMeshes(leftDoorPivot);
+  mergeStaticMeshes(rightDoorPivot);
+  mergeStaticMeshes(group, { skip: [leftDoorPivot, rightDoorPivot] });
+  // Merged door meshes keep userData.interactive = 'door'; raycast the pivots recursively.
+  doorHitTargets.length = 0;
+  doorHitTargets.push(leftDoorPivot, rightDoorPivot);
 
   // =========================================================================
   // 10. INTERACTION & ANIMATION CONTROLLER

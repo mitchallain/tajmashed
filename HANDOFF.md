@@ -1,25 +1,40 @@
 # Session Handoff — Taj Ma-Shed (Three.js 3D Showcase)
 
 ## Start Here (Next Session)
-All work is committed on `master`; the working tree is clean. The latest commit (`Rebuild dog to match reference photos; polish cameras and glass`) contains the rebuilt dog (`src/scene/dog.ts`, matched to `images/IMG_2428.jpeg` & `images/IMG_3534.jpeg`), small scene polish (`src/main.ts`, `src/scene/shed.ts`), and `TODO.md`. Reference photos in `images/` are local-only: the folder is git-ignored and untracked, and history was rewritten so no commit contains them (back up `images/` separately).
+All work is committed on `master` and the working tree is clean. HEAD is `Add loading screen, persisted quality settings, and performance optimizations`, which closes the three original `TODO.md` items (loading experience, `localStorage` quality knobs, performance). Reference photos in `images/` remain local-only (git-ignored; back them up separately).
 
-Before starting new work, confirm with the user:
-1. Whether the dog needs further tweaks after seeing it in a real browser (`Pup` preset + orbit). It has only been verified via headless SwiftShader screenshots.
-2. Which `TODO.md` item to tackle first (loading experience, `localStorage` performance knobs, and/or overall performance optimization). Note the rebuilt dog adds ~600 hair cards and its marching-cubes bakes are part of the startup cost.
-
----
-
-## 1. Upcoming Priorities (`TODO.md`)
-- [ ] **Loading experience:** Currently navigating to the site shows a plain white HTML page with black text for ~10 seconds while JS/procedural scene generation runs synchronously on startup. Needs a styled immediate loading splash/progress UI (and ideally yielding/chunking heavy startup work so the UI actually paints and updates smoothly before first frame).
-- [ ] **Performance knobs persisted in `localStorage`:** Must be runnable smoothly on an older laptop (e.g., **2016 MacBook Pro** integrated/older discrete GPU). Needs user-facing quality/performance settings saved in `localStorage` (e.g. preset tiers + toggles for GTAO, Bloom, shadows, grass density, fur shell count, DPR cap, etc.).
-- [ ] **Optimize performance without sacrificing visual fidelity:** Reduce startup blocking time and GPU/CPU frame cost while preserving the look on capable hardware.
-
-### Known Hotspots to Investigate First
-- **Startup blocking (~10s):** Synchronous procedural Marching Cubes polygonization (`src/scene/dog.ts` — body/head/ears/tail/nose), procedural canvas texture generation (`src/scene/textures.ts`, `src/scene/foliage.ts`), and PMREM environment generation (`src/scene/lighting.ts`) all run synchronously before the first frame renders.
-- **GPU frame cost:** Full-res `GTAOPass` + `UnrealBloomPass` + `HalfFloatType` composer target (`src/main.ts`), `FUR_SHELL_COUNT = 28` instanced fur shells with 8-tap 3D Worley loop per fragment (`src/scene/dog.ts`), shadow map resolution & PCF shadows, high instanced grass blade counts (`src/scene/grass.ts`), and alpha-tested foliage overdraw (`src/scene/trees.ts`, `src/scene/foliage.ts`).
-- Note: `?quality=low` already exists as a partial URL param in `src/main.ts` — inspect how it's wired before building the full `localStorage`-backed settings panel.
+The only open item in `TODO.md` is verifying on the real 2016 MacBook Pro. Before starting new work, ask the user:
+1. How it behaves on the 2016 MacBook Pro: which preset was auto-detected (Quality panel note says "Recommended for this device"), FPS / GPU ms via Quality → Show frame rate, and load time. All verification so far was headless Chrome on an RTX 3070 Ti (ANGLE GL-EGL) plus SwiftShader, with CPU throttling to simulate a slow laptop. Tune `PRESETS` / `detectGpu` in `src/settings.ts` based on the answer.
+2. Whether the dog still needs tweaks after seeing it in a real browser (`Pup` preset + orbit).
+3. Whether to pursue the remaining hotspots below (trees GPU cost, dog bake off the main thread).
 
 ---
+
+## 1. Performance / Loading / Settings Work (latest commit)
+
+### Loading
+- `index.html` inlines the splash CSS + markup (shed line-drawing whose siding fills as stages complete; windows light up at the end). It paints at ~180 ms, before any JS; the HUD stays hidden (`#app.booting`) until ready.
+- `src/main.ts` is an async `boot()`: each stage calls `loader.step(progress, label)` (`src/ui/loader.ts`), which yields one paint. `createDog()` and `createEnvironment()` are now `async` and accept a yield callback for sub-steps. Shaders are warmed with `renderer.compileAsync()` (parallel compile via `KHR_parallel_shader_compile`). Stage `performance.mark('tj:<label>')`s show up in DevTools.
+- Dog marching cubes use a hierarchical narrow-band field (`MC_NARROW_BAND`, 8→4→2→exact blocks, Lipschitz bound 1.6, 2-cell edge margin). Output verified bit-identical to dense sampling for all parts and both LODs.
+- Measured (4× CPU throttle, prod build): first paint ~180 ms (was blank until ~3.3 s); ready ~3.2 s.
+
+### Quality settings (`src/settings.ts`, `src/quality.ts`, `src/ui/settingsPanel.ts`)
+- Presets Low / Medium / High / Ultra + knobs: max pixel ratio, adaptive resolution, MSAA (0/2/4 on the HDR target), AO (off / half-res / full), shadows (off / 1024 / 2048 / 4096), bloom, grass density, fur detail (max shells), show frame rate (FPS, GPU ms via `EXT_disjoint_timer_query_webgl2`, draws, tris).
+- All knobs apply live (no reload). Stored in `localStorage` key `tajmashed.quality.v1` as `{ settings, userChosen }`; values are sanitized on load.
+- First visit: preset from the GPU renderer string (`detectGpu`: Intel HD/Iris/SwiftShader/mobile → Low, Radeon Pro 4xx/5xx & unknown → Medium, Apple M-series/RTX/modern discrete → High).
+- `QualityManager` always renders through the composer (Render → [GTAO] → [Bloom] → Output); the WebGL context is created with `antialias: false`. Adaptive resolution scales DPR (×0.5–1) to hold ~42–56 fps; if still < ~22 fps at minimum resolution for 5 s and the user hasn't chosen settings, it steps the preset down and shows a toast.
+- `?quality=low|medium|high|ultra` overrides for one visit (never saved). `?debug` exposes `window.__tj` (renderer, scene, camera, quality, dog, environment, getSettings). Keyboard: `Q` toggles the Quality panel.
+
+### Optimizations (verified pixel-equivalent at Ultra vs the previous build, within animation noise)
+- `src/scene/merge.ts` `mergeStaticMeshes()`: merges static opaque meshes per material/flags (skips transparent, custom-shader, instanced). Applied to the shed (door leaves merged inside their own pivots; `doorHitTargets` are now the pivots) and the fence. Draw calls 1,868 → ~440; shadow casters 430 → 76.
+- Dog fur: shell count LOD from on-screen fur size (`updateLod`, ≥1.25 px per shell, floor = 30% of the Fur-detail max), plus a stride-2 coarse mesh (25% of the vertices) for skin + shells when a coarse cell is < 1.5 px. Front-view fur triangles 2.5M → ~0.1–0.2M.
+- Grass: patches split into 4 m chunks (frustum culling; the interior view no longer draws the lawn), per-chunk distance LOD via shared-buffer draw ranges (full density within 6.5 m, ~1/d to 30%), with blades widened by 1/sqrt(fraction) so coverage/tone is preserved.
+- Foliage: depth-only pre-pass (`prepassMaterial`, renderOrder −1, polygon offset) so leaf cards are shaded once per pixel instead of once per overlapping card.
+- Bug fix: `interiorBulbMat` was being cloned by the interior env-intensity pass, so the bulb never glowed when Interior Light was toggled.
+
+### Remaining hotspots / ideas
+- Trees are now the largest GPU cost (foliage shading + foliage shadow casting at 4096²). Ideas: lower shadow update rate on Low, tree bark tube LOD.
+- Dog body bake is the largest startup stage (~0.85 s at 4× throttle). A Web Worker (or caching the generated buffers in IndexedDB keyed by a build hash) would take it off the main thread.
 
 ## 2. Project Goal & Reference Photos
 Interactive Three.js (r187, TypeScript, Vite) 3D showcase of the user's shed ("Taj Ma-Shed") modeled after `images/`:
@@ -36,7 +51,11 @@ Standing preferences: omit white plastic stools, wooden bench, utility pole, tar
 ---
 
 ## 3. Repository Map (`src/`)
-- `src/main.ts`, `src/style.css` — renderer, post-processing (`GTAOPass` + `UnrealBloomPass` + `OutputPass`), HUD, camera presets, URL params, interaction loop.
+- `src/main.ts`, `src/style.css` — async staged boot, HUD, camera presets, URL params, interaction loop.
+- `src/quality.ts` — `QualityManager`: post chain (`GTAOPass` + `UnrealBloomPass` + `OutputPass`), MSAA, shadows, adaptive resolution, stats.
+- `src/settings.ts` — quality presets, GPU detection, `localStorage` persistence.
+- `src/ui/loader.ts`, `src/ui/settingsPanel.ts` — loading screen controller, Quality panel.
+- `src/scene/merge.ts` — static mesh merging utility.
 - `src/scene/dimensions.ts` — shed measurements calibrated from `images/IMG_3781.heic`.
 - `src/scene/shed.ts` — shed structure, brick apron, river rock, steps, craftsman doors, gable transom, mitered eave returns, interior, soffit spotlights.
 - `src/scene/textures.ts` — procedural canvas textures (siding, doors, roof, beadboard, brick face, gravel, LVP, sheetrock, rafters, sheathing, bark, cinderblock, ball).
@@ -47,11 +66,11 @@ Standing preferences: omit white plastic stools, wooden bench, utility pole, tar
 - `src/scene/foliage.ts` — procedural alpha-tested foliage textures, wind-swayed translucent materials, crossed cards.
 - `src/scene/trees.ts` — tapered-tube procedural trees (`createHeroPecan`, `createLeafyTree`, `createPine`).
 - `src/scene/environment.ts` — backyard assembly (lawn, liriope, fence, trees, camellias, leaf litter, backdrop ring, interactive ball).
-- `src/scene/dog.ts` — SDF + Marching Cubes + 28-shell clumped fur + alpha-tested hair cards (hand-placed + scattered scruff), step-in harness, `DogController` with lightweight `DogHitProxy`.
+- `src/scene/dog.ts` — SDF + narrow-band Marching Cubes (2 LODs) + up-to-28-shell clumped fur with distance LOD + alpha-tested hair cards (hand-placed + scattered scruff), step-in harness, `DogController` with lightweight `DogHitProxy`.
 
 ---
 
-## 4. What Was Completed in This Session
+## 4. Previous Session (dog rebuild)
 1. **Committed previous polish pass (`7df7fbb`):** `Polish scene visuals, fix rendering bugs, and optimize runtime performance`.
 2. **Rebuilt `src/scene/dog.ts`.** A first pass read as a tall white-faced cavalier spaniel; it was then reworked against `IMG_2428.jpeg`, `IMG_3534.jpeg` and the dog in `IMG_3781.heic`:
    - **Build & pose:** long, low corgi-type body with short sturdy legs; relaxed sit with the back sloping ~25° to a rump on the ground, hind feet forward, tail lying on the step curled to the dog's left. `BODY_YAW = -0.82` sits the dog along the step (rump toward the hinge side, clear of the door); `HEAD_YAW = 1.0` turns the head to the viewer. Tail wag only sweeps away from the wall.
@@ -67,12 +86,14 @@ Standing preferences: omit white plastic stools, wooden bench, utility pole, tar
 ## 5. Git, Build & Verification Notes
 - **Branch:** `master`
 - **Recent commits:**
-  - HEAD `Rebuild dog to match reference photos; polish cameras and glass`
+  - HEAD `Add loading screen, persisted quality settings, and performance optimizations`
+  - `7317d40` `Rebuild dog to match reference photos; polish cameras and glass`
   - `7df7fbb` `Polish scene visuals, fix rendering bugs, and optimize runtime performance`
   - `d8cbd10` `Initial commit: Taj Ma-Shed Three.js 3D showcase`
 - **Build/typecheck:** `nix develop --command npm run build` (`tsc --noEmit && vite build`) passes cleanly (`0` errors).
-- **Dev servers:** User's own Vite dev server runs on port `5173`. Leftover screenshot Vite servers from earlier sessions were still running on `5174`–`5176` at the end of this session (not stopped); reuse `5174` or start a fresh one.
-- **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`, `hud=hidden`, `quality=low`, `pos=x,y,z&tgt=x,y,z`.
+- **Dev servers:** User's own Vite dev server runs on port `5173`. Leftover screenshot Vite servers from earlier sessions were still running on `5174`–`5176` (not stopped); `5174` serves this repo's working tree and was used for all profiling. Note: a Vite server bound to `localhost` may only listen on `::1`, so use `http://localhost:<port>` rather than `127.0.0.1` for freshly started servers.
+- **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`, `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`.
+- **Real-GPU headless profiling:** `--use-gl=angle --use-angle=gl-egl` runs on the RTX 3070 Ti with `KHR_parallel_shader_compile` and GPU timer queries. A CDP harness (launch Chrome with `--remote-debugging-port`, `Runtime.evaluate` against `window.__tj`, `Profiler.start/stop`, `Emulation.setCPUThrottlingRate`) was used for timings; it lived in `/tmp` and is easy to recreate.
 - **Headless Chrome screenshot command** (run ≤2 concurrently under SwiftShader):
   ```bash
   timeout 90 google-chrome --headless=new --no-sandbox --disable-gpu-sandbox \

@@ -1,0 +1,329 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import type { QualitySettings, ShadowMode } from './settings';
+
+const SHADOW_MAP_SIZE: Record<Exclude<ShadowMode, 'off'>, number> = {
+  low: 1024,
+  medium: 2048,
+  high: 4096,
+};
+// PCF kernel radius is in shadow texels: keep penumbrae the same width in world units.
+const SHADOW_RADIUS_AT_4K = 2.5;
+
+// Adaptive resolution: hold the frame time between these bounds (ms).
+const SLOW_FRAME_MS = 1000 / 42;
+const FAST_FRAME_MS = 1000 / 56;
+const MIN_PIXEL_RATIO = 0.6;
+const MIN_SCALE = 0.5;
+
+export interface FrameStats {
+  fps: number;
+  frameMs: number;
+  /** GPU time per frame from timer queries (ms), or null when the browser doesn't expose it. */
+  gpuMs: number | null;
+  drawCalls: number;
+  triangles: number;
+  pixelRatio: number;
+  width: number;
+  height: number;
+}
+
+export interface QualityManagerOptions {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  sun: THREE.DirectionalLight;
+  /** Called after a sustained period of very low FPS at the lowest adaptive resolution. */
+  onStruggling?: () => void;
+}
+
+export class QualityManager {
+  readonly composer: EffectComposer;
+  settings!: QualitySettings;
+
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly sun: THREE.DirectionalLight;
+  private readonly onStruggling?: () => void;
+
+  private gtaoPass: GTAOPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private bloomStrength = 0.08;
+  private aoScale = 1;
+
+  // adaptive resolution state
+  private scale = 1;
+  private frameEma = 16.7;
+  private sinceChange = 0;
+  private raiseBlockedFor = 0;
+  private lastChangeWasRaise = false;
+  private slowAtMinFor = 0;
+
+  // stats
+  private statFrames = 0;
+  private statTime = 0;
+  private statWorst = 0;
+
+  // GPU timer queries (EXT_disjoint_timer_query_webgl2), only while stats are shown
+  private gl: WebGL2RenderingContext;
+  private timerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null;
+  private pendingQueries: WebGLQuery[] = [];
+  private gpuSamples: number[] = [];
+  readonly stats: FrameStats = { fps: 0, frameMs: 0, gpuMs: null, drawCalls: 0, triangles: 0, pixelRatio: 1, width: 0, height: 0 };
+
+  constructor(opts: QualityManagerOptions) {
+    this.renderer = opts.renderer;
+    this.scene = opts.scene;
+    this.camera = opts.camera;
+    this.sun = opts.sun;
+    this.onStruggling = opts.onStruggling;
+
+    this.renderer.info.autoReset = false;
+    this.gl = this.renderer.getContext() as WebGL2RenderingContext;
+    this.timerExt = this.gl.getExtension('EXT_disjoint_timer_query_webgl2');
+
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 0 });
+    this.composer = new EffectComposer(this.renderer, target);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(new OutputPass());
+  }
+
+  /** Apply all knobs live. Safe to call repeatedly; only changed parts are rebuilt. */
+  apply(next: QualitySettings): void {
+    const prev = this.settings;
+    this.settings = { ...next };
+
+    if (!prev || prev.maxPixelRatio !== next.maxPixelRatio || prev.adaptiveResolution !== next.adaptiveResolution) {
+      this.scale = 1;
+      this.slowAtMinFor = 0;
+      this.resize();
+    }
+    if (!prev || prev.antialias !== next.antialias) this.setMsaa(next.antialias);
+    if (!prev || prev.ambientOcclusion !== next.ambientOcclusion) this.setAo(next.ambientOcclusion);
+    if (!prev || prev.bloom !== next.bloom) this.setBloom(next.bloom);
+    if (!prev || prev.shadows !== next.shadows) this.setShadows(next.shadows);
+  }
+
+  setBloomStrength(strength: number): void {
+    this.bloomStrength = strength;
+    if (this.bloomPass) this.bloomPass.strength = strength;
+  }
+
+  get pixelRatio(): number {
+    const base = Math.min(window.devicePixelRatio || 1, this.settings.maxPixelRatio);
+    const pr = base * (this.settings.adaptiveResolution ? this.scale : 1);
+    return Math.max(Math.min(base, MIN_PIXEL_RATIO), pr);
+  }
+
+  resize(): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const pr = this.pixelRatio;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(pr);
+    this.composer.setSize(w, h);
+    this.stats.pixelRatio = pr;
+    this.stats.width = Math.round(w * pr);
+    this.stats.height = Math.round(h * pr);
+  }
+
+  /** Render one frame through the post chain; `frameMs` is the wall time since the last frame. */
+  render(dt: number, frameMs: number): void {
+    this.renderer.info.reset();
+    const timing = this.settings.showStats && this.timerExt !== null && this.pendingQueries.length < 4;
+    let query: WebGLQuery | null = null;
+    if (timing) {
+      query = this.gl.createQuery();
+      if (query) this.gl.beginQuery(this.timerExt!.TIME_ELAPSED_EXT, query);
+    }
+    this.composer.render(dt);
+    if (query) {
+      this.gl.endQuery(this.timerExt!.TIME_ELAPSED_EXT);
+      this.pendingQueries.push(query);
+    }
+    this.pollGpuTimers();
+    this.stats.drawCalls = this.renderer.info.render.calls;
+    this.stats.triangles = this.renderer.info.render.triangles;
+    this.trackFrame(frameMs);
+  }
+
+  // -------------------------------------------------------------------------
+  private pollGpuTimers(): void {
+    const gl = this.gl;
+    while (this.pendingQueries.length > 0) {
+      const q = this.pendingQueries[0];
+      if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break;
+      const disjoint = gl.getParameter(this.timerExt!.GPU_DISJOINT_EXT);
+      const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number;
+      gl.deleteQuery(q);
+      this.pendingQueries.shift();
+      if (!disjoint) {
+        this.gpuSamples.push(ns / 1e6);
+        if (this.gpuSamples.length >= 20) {
+          this.stats.gpuMs = this.gpuSamples.reduce((a, b) => a + b, 0) / this.gpuSamples.length;
+          this.gpuSamples.length = 0;
+        }
+      }
+    }
+  }
+
+  private trackFrame(ms: number): void {
+    // Ignore hitches from tab switches, shader compiles, settings changes
+    if (!(ms > 0) || ms > 250) return;
+
+    this.statFrames++;
+    this.statTime += ms;
+    this.statWorst = Math.max(this.statWorst, ms);
+    if (this.statTime >= 500) {
+      this.stats.fps = (this.statFrames * 1000) / this.statTime;
+      this.stats.frameMs = this.statTime / this.statFrames;
+      this.statFrames = 0;
+      this.statTime = 0;
+      this.statWorst = 0;
+    }
+
+    this.frameEma += (ms - this.frameEma) * 0.06;
+    this.sinceChange += ms / 1000;
+    this.raiseBlockedFor = Math.max(0, this.raiseBlockedFor - ms / 1000);
+    if (!this.settings.adaptiveResolution) return;
+
+    if (this.frameEma > SLOW_FRAME_MS && this.sinceChange > 0.9) {
+      if (this.scale > MIN_SCALE + 1e-3) {
+        // A drop shortly after raising means the higher step doesn't fit: stop probing for a while
+        if (this.lastChangeWasRaise && this.sinceChange < 3.5) this.raiseBlockedFor = 25;
+        this.lastChangeWasRaise = false;
+        this.setScale(this.scale * 0.85);
+      } else {
+        this.slowAtMinFor += this.sinceChange;
+        this.sinceChange = 0;
+        // ~18 fps or worse even at the lowest resolution for several seconds
+        if (this.frameEma > 1000 / 22 && this.slowAtMinFor > 5) {
+          this.slowAtMinFor = 0;
+          this.onStruggling?.();
+        }
+      }
+    } else if (this.frameEma < FAST_FRAME_MS && this.sinceChange > 2.5 && this.scale < 1 && this.raiseBlockedFor <= 0) {
+      this.lastChangeWasRaise = true;
+      this.setScale(Math.min(1, this.scale * 1.1));
+    }
+  }
+
+  private setScale(s: number): void {
+    const clamped = THREE.MathUtils.clamp(s, MIN_SCALE, 1);
+    this.sinceChange = 0;
+    if (Math.abs(clamped - this.scale) < 1e-3) return;
+    this.scale = clamped;
+    this.frameEma = (SLOW_FRAME_MS + FAST_FRAME_MS) * 0.5; // fresh measurement window
+    this.resize();
+  }
+
+  private setMsaa(samples: number): void {
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt.samples !== samples) {
+        rt.samples = samples;
+        rt.dispose(); // GL storage is recreated with the new sample count on next use
+      }
+    }
+  }
+
+  private setAo(mode: QualitySettings['ambientOcclusion']): void {
+    if (mode === 'off') {
+      if (this.gtaoPass) this.gtaoPass.enabled = false;
+      return;
+    }
+    this.aoScale = mode === 'half' ? 0.5 : 1;
+    if (!this.gtaoPass) this.gtaoPass = this.createGtao();
+    this.gtaoPass.enabled = true;
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.gtaoPass.setSize(size.x, size.y);
+  }
+
+  private createGtao(): GTAOPass {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const pass = new GTAOPass(this.scene, this.camera, size.x, size.y);
+    pass.blendIntensity = 0.85;
+    pass.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 16 });
+    pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+
+    // Half-resolution AO: the normal/depth pre-pass, AO and denoise run at aoScale and the blend
+    // pass upsamples bilinearly into the full-resolution frame.
+    const baseSetSize = pass.setSize.bind(pass);
+    pass.setSize = (w: number, h: number) =>
+      baseSetSize(Math.max(1, Math.round(w * this.aoScale)), Math.max(1, Math.round(h * this.aoScale)));
+
+    // Animated alpha-tested geometry (wind-blown grass, fur shells, leaf cards) would not match
+    // GTAO's static normal pre-pass, so those meshes opt out via userData.noAO. The list is
+    // collected lazily (after the whole scene is built) and cached.
+    let noAOObjects: THREE.Object3D[] | null = null;
+    const internals = pass as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
+    const baseOverride = internals._overrideVisibility.bind(pass);
+    internals._overrideVisibility = () => {
+      baseOverride();
+      if (!noAOObjects) {
+        noAOObjects = [];
+        this.scene.traverse((o) => {
+          if (o.userData.noAO) noAOObjects!.push(o);
+        });
+      }
+      for (const o of noAOObjects) {
+        if (o.visible) {
+          o.visible = false;
+          internals._visibilityCache.push(o);
+        }
+      }
+    };
+
+    // Keep pass order: Render -> GTAO -> Bloom -> Output
+    this.composer.insertPass(pass, 1);
+    return pass;
+  }
+
+  private setBloom(on: boolean): void {
+    if (!on) {
+      if (this.bloomPass) this.bloomPass.enabled = false;
+      return;
+    }
+    if (!this.bloomPass) {
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.bloomPass = new UnrealBloomPass(new THREE.Vector2(size.x, size.y), this.bloomStrength, 0.5, 0.92);
+      const outputIndex = this.composer.passes.length - 1;
+      this.composer.insertPass(this.bloomPass, outputIndex);
+    }
+    this.bloomPass.enabled = true;
+    this.bloomPass.strength = this.bloomStrength;
+  }
+
+  private setShadows(mode: ShadowMode): void {
+    const enabled = mode !== 'off';
+    const castChanged = this.sun.castShadow !== enabled;
+    this.renderer.shadowMap.enabled = enabled;
+    this.sun.castShadow = enabled;
+    if (enabled) {
+      const size = SHADOW_MAP_SIZE[mode];
+      if (this.sun.shadow.mapSize.x !== size) {
+        this.sun.shadow.mapSize.set(size, size);
+        this.sun.shadow.map?.dispose();
+        this.sun.shadow.map = null;
+      }
+      this.sun.shadow.radius = Math.max(1, (SHADOW_RADIUS_AT_4K * size) / 4096);
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+    if (castChanged) {
+      // Shadow sampling is compiled into every lit program
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material;
+        if (!m) return;
+        for (const mat of Array.isArray(m) ? m : [m]) mat.needsUpdate = true;
+      });
+    }
+  }
+}
