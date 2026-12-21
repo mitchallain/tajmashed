@@ -1,19 +1,20 @@
 # Session Handoff — Taj Ma-Shed (Three.js 3D Showcase)
 
 ## Start Here (Next Session)
-**Active work: Interactive Yard Ball Fetch & Biomechanical Canine Gaits** on branch `feat/ball-fetch-canine-gaits` (7 commits on top of `master`; `master` untouched).
-- Plan: `docs/superpowers/plans/2026-12-21-ball-fetch-canine-gaits.md` · Spec: `docs/superpowers/specs/2026-12-21-ball-fetch-canine-gaits-design.md` (both **untracked**; commit them with the branch if wanted).
-- Execution ledger (git-ignored): `.superpowers/sdd/2026-12-21-ball-fetch-canine-gaits/progress.md` — Tasks 1–7 marked complete, plus every `Ruling:` that deviates from the plan (read these first).
-- Status: all 7 plan tasks implemented and committed. `nix develop --command node --test tests/*.test.ts` → 18/18 pass; `nix develop --command npm run build` → clean. CDP run in the full scene: drag → leap → chase → zoomies → drop → return → sit completes in ~9 s, 412–414 draw calls.
+**Active work: Interactive Yard Ball Fetch & Biomechanical Canine Gaits** on branch `feat/ball-fetch-canine-gaits` (11 commits on top of `master`; `master` untouched).
+- Plan: `docs/superpowers/plans/2026-12-21-ball-fetch-canine-gaits.md` · Spec: `docs/superpowers/specs/2026-12-21-ball-fetch-canine-gaits-design.md` (both **untracked** unless committed with the branch).
+- Execution ledger (git-ignored): `.superpowers/sdd/2026-12-21-ball-fetch-canine-gaits/progress.md` — every `Ruling:`, the final-review findings (`final-review.md`) and the deferred minors.
+- Status: plan Tasks 1–7 done, Task 7 step 5 visual checks done, final whole-branch review done and its Important findings fixed. `nix develop --command node --test tests/*.test.ts` → 24/24; `nix develop --command npm run build` → clean. CDP (RTX/ANGLE, quality=high): full fetch ~9–12 s, 412 draws idle / ≤ 422 while dragging, console clean.
+- Final-review fixes: quick tap now hops the ball in place (it used to fly ~5 m toward the camera); a ball resting on the steps (even the pup's seat) is fetched by hopping onto the treads (doors open: from the doorway gap, between the open leaves); an unreachable ball makes the pup give up after 12 s instead of circling forever. Step-5 fix: carried ball re-seated ahead of the muzzle (`BALL_SOCKET` now in `dogSkeleton.ts`, unit-tested); favicon 404 gone.
 
-### Remaining (in order)
-1. Finish Task 7 step 5 visual checks in the full scene (`?debug&hud=hidden`, `window.__tj.fetch.{startDrag,moveDrag,release,dropBallAt,setDebugPose,getState,getDrawCalls}`): carried-ball fit in the mouth (`BALL_SOCKET` in `src/scene/dog.ts`), guide over brick vs lawn, shadows at night, pointer-cancel / window-blur mid-drag, doors-open fetch to `ASIDE_POS`. One unexplained 404 in the console (probably favicon).
-2. Final whole-branch review (superpowers executing-plans “Final Review”: `review-package` + fresh reviewer on the most capable model, with the plan's Review Focus list + ledger rulings), then fix Critical/Important findings by TDD.
-3. Finish the branch (merge/PR) and ask the user to try it on the 2016 MacBook Pro.
+### Remaining
+1. Merge / PR decision for the branch (user's call).
+2. Try it on the 2016 MacBook Pro (preset auto-detect, FPS, load time; CPU budget for rig + AI < 0.4 ms/frame unmeasured).
+3. Deferred minors (see ledger): pickup "lurch" along the view ray / drag sensitivity from the low front camera (product call), one-frame paw snap when the dog stops mid-swing, ball pushed ~0.4 m when doors open over it, dead `bounceBall` / `bounceInPlace` API.
 
 ### Tooling left in place (git-ignored / local only)
 - `doglab.html` (excluded via `.git/info/exclude`): 2×2 dog-only lab. `?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=` or `&phases=a,b,c,d` for a side-view phase strip. Serve with `nix develop --command npx vite --port 5180`.
-- `.superpowers/scratch/`: `cdp.mjs` + `steps_fetch.mjs` (headless Chrome CDP driver: `STEPS=$PWD/steps_fetch.mjs node cdp.mjs "<url>" <outdir>`), `gaitcheck*.ts` (foot-slip / grounded stats per speed), `behfuzz.ts` (250-seed fetch fuzz with random grabs, door toggles, `dt` spikes), `dbgpose.ts`.
+- `.superpowers/scratch/`: `steps_checks.mjs` (`CHECK=guide|mouth|night|doors|cancel`; `cancel` drives a real mouse drag + blur/pointercancel), `steps_fixes.mjs` (tap + stoop fetch), `behfuzz_steps.ts` (step-focused fuzz; its 'ball inside shed' fails are a raw-drag-position harness artifact); `window.__tj.controls` aims the camera. Also `cdp.mjs` + `steps_fetch.mjs` (headless Chrome CDP driver: `STEPS=$PWD/steps_fetch.mjs node cdp.mjs "<url>" <outdir>`), `gaitcheck*.ts` (foot-slip / grounded stats per speed), `behfuzz.ts` (250-seed fetch fuzz with random grabs, door toggles, `dt` spikes), `dbgpose.ts`.
 - Headless GPU screenshots: `--use-gl=angle --use-angle=gl-egl` (fast). In the lab the first scissor viewport sometimes drops instanced fur shells (a lab artifact; a warm-up render was added).
 
 ### Architecture added
