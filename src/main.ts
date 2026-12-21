@@ -684,7 +684,7 @@ async function boot(): Promise<void> {
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
     };
-    Object.assign(window, { __tj: { renderer, scene, camera, quality, dog, environment, fetch, getSettings: () => settings } });
+    Object.assign(window, { __tj: { renderer, scene, camera, controls, quality, dog, environment, fetch, getSettings: () => settings } });
   }
   await loader.finish();
 }

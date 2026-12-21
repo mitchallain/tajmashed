@@ -4,11 +4,14 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './noise';
 import {
   BODY_BONE_COUNT,
+  BALL_SOCKET,
   BONE,
+  EYE_CENTER,
   HEAD_BONE_COUNT,
   JAW_HINGE,
   MOUTH_SLIT_Y,
   MOUTH_SLIT_Z0,
+  NOSE_CENTER,
   TAIL_REST,
   applyPoseToSkeleton,
   computeBodySkinWeights,
@@ -1175,12 +1178,8 @@ function createHarnessTexture(): THREE.Texture {
 // ---------------------------------------------------------------------------
 
 // Head-local landmarks (origin at the top of the neck = HEAD_ANCHOR bone)
-const EYE_CENTER: Vec3 = [0.0235, 0.0475, 0.042];
 const EYE_RADIUS = 0.0081;
-const NOSE_CENTER: Vec3 = [0, 0.031, 0.0975];
 const EAR_ROOT: Vec3 = [0.041, 0.071, -0.006];
-/** Ball socket between the jaws (head-local). */
-const BALL_SOCKET: Vec3 = [0, -0.012, 0.124];
 
 const TAIL_RADII = [0.019, 0.021, 0.02, 0.017, 0.012];
 

@@ -159,6 +159,11 @@ export interface DogSkeletonRuntime {
 
 /** Jaw hinge in the head-local frame (origin at the top of the neck, +Z nose). */
 export const JAW_HINGE: V3 = [0, 0.012, 0.018];
+/** Head-local landmarks shared by the head SDF (dog.ts) and the carry-fit tests. */
+export const EYE_CENTER: V3 = [0.0235, 0.0475, 0.042];
+export const NOSE_CENTER: V3 = [0, 0.031, 0.0975];
+/** Centre of the carried ball (head-local; the ball is far larger than the gape, so the jaws grip its rear). */
+export const BALL_SOCKET: V3 = [0, -0.026, 0.132];
 
 export function restLocalOffset(id: number, out = new THREE.Vector3()): THREE.Vector3 {
   const b = BODY_BONES[id];

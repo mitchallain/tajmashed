@@ -14,7 +14,13 @@ import {
   applyPoseToSkeleton,
   solveLeg,
   LEG_CHAINS,
+  BALL_SOCKET,
+  EYE_CENTER,
+  NOSE_CENTER,
+  MOUTH_SLIT_Y,
 } from '../src/scene/dogSkeleton.ts';
+import { BALL_RADIUS } from '../src/scene/ball.ts';
+import { JAW_CARRY } from '../src/scene/dogBehavior.ts';
 
 describe('dog quadruped skeleton and analytic skinning', () => {
   it('produces identity skinning matrices in bind pose for all 25 body bones', () => {
@@ -75,5 +81,23 @@ describe('dog quadruped skeleton and analytic skinning', () => {
       solveLeg(skel, c, { paw: pawPos, distalDir, toeDir, forward: new THREE.Vector3(0, 0, 1), lateral: new THREE.Vector3(1, 0, 0) });
     }
     for (const q of skel.localQuat) assert.ok(1 - Math.abs(q.w) < 1e-6);
+  });
+
+  it('holds the carried ball between the open jaws without burying the muzzle in it', () => {
+    const skel = createDogSkeleton();
+    skel.updateHeadMatrices(JAW_CARRY);
+    const socket = new THREE.Vector3(...BALL_SOCKET);
+    // Nose leather rests on the ball surface rather than sinking into it
+    const noseDist = socket.distanceTo(new THREE.Vector3(...NOSE_CENTER));
+    assert.ok(noseDist > BALL_RADIUS - 0.012 && noseDist < BALL_RADIUS + 0.004, `nose ${noseDist.toFixed(4)} from ball centre`);
+    // The ball sits below the eyes, not over the face
+    assert.ok(socket.y + BALL_RADIUS < EYE_CENTER[1], `ball top ${(socket.y + BALL_RADIUS).toFixed(4)} vs eyes ${EYE_CENTER[1]}`);
+    // Both jaws grip the ball's rear: incisors just inside its surface (lower jaw tip carried by the jaw bone)
+    const lowerTip = new THREE.Vector3(0, 0.008, 0.088).applyMatrix4(skel.headBoneMatrices[1]);
+    const lowerDepth = BALL_RADIUS - socket.distanceTo(lowerTip);
+    const upperDepth = BALL_RADIUS - socket.distanceTo(new THREE.Vector3(0, MOUTH_SLIT_Y, 0.09));
+    for (const [name, depth] of [['lower', lowerDepth], ['upper', upperDepth]] as const) {
+      assert.ok(depth > 0.002 && depth < 0.015, `${name} jaw grip depth ${depth.toFixed(4)}`);
+    }
   });
 });

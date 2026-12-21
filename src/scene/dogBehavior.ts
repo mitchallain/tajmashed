@@ -62,7 +62,7 @@ const MOUTH_UP = 0.26;
 const CATCH_DIST = 0.28;
 const REST_YAW_STEP = -0.82;
 const REST_YAW_ASIDE = -1.27;
-const JAW_CARRY = 0.6;
+export const JAW_CARRY = 0.6;
 
 type Personality = 'tippyTaps' | 'playBow' | 'bouncyShift' | 'stepDownHop';
 type Maneuver = 'arcSprint' | 'juke' | 'proudTrot' | 'joyHop' | 'playBowTease';
