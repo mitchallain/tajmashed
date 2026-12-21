@@ -151,8 +151,7 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
   `getDrawCalls()`.
 - Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460
   budget); full fetch cycle 9–12 s; clean console.
-- Local-only tooling (git-ignored): `doglab.html` dog-only lab, `.superpowers/scratch/` CDP driver
-  and fuzzers (see `HANDOFF.md`).
+- Local-only tooling (git-ignored): `doglab.html` dog-only lab (see `HANDOFF.md`).
 
 ## Known limitations / follow-ups
 

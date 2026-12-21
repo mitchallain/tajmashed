@@ -12,8 +12,7 @@
 
 ### Tooling left in place (git-ignored / local only)
 - `doglab.html` (excluded via `.git/info/exclude`): 2×2 dog-only lab. `?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=` or `&phases=a,b,c,d` for a side-view phase strip. Serve with `nix develop --command npx vite --port 5180`.
-- `.superpowers/scratch/`: `steps_checks.mjs` (`CHECK=guide|mouth|night|doors|cancel`; `cancel` drives a real mouse drag + blur/pointercancel), `steps_fixes.mjs` (tap + stoop fetch), `behfuzz_steps.ts` (step-focused fuzz; its 'ball inside shed' fails are a raw-drag-position harness artifact); `window.__tj.controls` aims the camera. Also `cdp.mjs` + `steps_fetch.mjs` (headless Chrome CDP driver: `STEPS=$PWD/steps_fetch.mjs node cdp.mjs "<url>" <outdir>`), `gaitcheck*.ts` (foot-slip / grounded stats per speed), `behfuzz.ts` (250-seed fetch fuzz with random grabs, door toggles, `dt` spikes), `dbgpose.ts`.
-- Headless GPU screenshots: `--use-gl=angle --use-angle=gl-egl` (fast). In the lab the first scissor viewport sometimes drops instanced fur shells (a lab artifact; a warm-up render was added).
+- Headless GPU screenshots: `--use-gl=angle --use-angle=gl-egl` (fast); with `?debug`, `window.__tj.controls` + `window.__tj.fetch` let a CDP script aim the camera and drive the fetch. In the lab the first scissor viewport sometimes drops instanced fur shells (a lab artifact; a warm-up render was added).
 
 ### Architecture added
 `src/scene/yard.ts` (surfaces, collisions, visibility router), `ball.ts` (drag/physics/guide), `dogSkeleton.ts` (25+2 bones, skin weights, IK, poses), `dogGait.ts` (gaits, foot locking, jumps, springs), `dogBehavior.ts` (fetch AI); `dog.ts` is now one GPU-skinned standing mesh (tail folded in, coat baked through the sit-pose skinning, `vFurRest` unskinned, skinned `customDepthMaterial`); `main.ts` handles pointer capture, the OrbitControls handoff, and the `__tj.fetch` debug API.
