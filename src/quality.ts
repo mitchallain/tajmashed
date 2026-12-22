@@ -13,12 +13,78 @@ const SHADOW_MAP_SIZE: Record<Exclude<ShadowMode, 'off'>, number> = {
 };
 // PCF kernel radius is in shadow texels: keep penumbrae the same width in world units.
 const SHADOW_RADIUS_AT_4K = 2.5;
+// Below this the sun/moon contributes nothing visible (dusk band around t = 0.72): skip its shadow map.
+const SHADOW_MIN_SUN_INTENSITY = 0.01;
 
 // Adaptive resolution: hold the frame time between these bounds (ms).
 const SLOW_FRAME_MS = 1000 / 42;
 const FAST_FRAME_MS = 1000 / 56;
 const MIN_PIXEL_RATIO = 0.6;
 const MIN_SCALE = 0.5;
+
+/**
+ * Joint-bilateral upsample of the half-resolution GTAO result: each full-resolution pixel blends
+ * the 4 nearest half-res AO texels weighted by bilinear distance and by how close their depth is to
+ * the full-resolution scene depth. Plain bilinear upsampling smears the occlusion of one surface
+ * across depth edges (stair-stepped dark seams at wall corners, speckled halos around props).
+ * Where no texel matches (noAO meshes such as fur or grass, absent from GTAO's depth pre-pass) it
+ * falls back to bilinear, i.e. the previous behaviour. Blending state is copied from GTAO's own
+ * blend material (multiplies the AO into the frame).
+ */
+function createBilateralBlendMaterial(base: THREE.ShaderMaterial): THREE.ShaderMaterial {
+  const m = base.clone();
+  m.uniforms = {
+    tDiffuse: { value: null },
+    intensity: { value: 1 },
+    tHalfDepth: { value: null },
+    tFullDepth: { value: null },
+    halfSize: { value: new THREE.Vector2(1, 1) },
+    cameraNear: { value: 0.1 },
+    cameraFar: { value: 100 },
+  };
+  m.fragmentShader = /* glsl */ `
+    #include <packing>
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tHalfDepth;
+    uniform sampler2D tFullDepth;
+    uniform vec2 halfSize;
+    uniform float intensity;
+    uniform float cameraNear;
+    uniform float cameraFar;
+    varying vec2 vUv;
+
+    float linearDepth(float d) {
+      return -perspectiveDepthToViewZ(d, cameraNear, cameraFar);
+    }
+
+    void main() {
+      float zFull = linearDepth(texture2D(tFullDepth, vUv).x);
+      vec2 p = vUv * halfSize - 0.5;
+      vec2 b = floor(p);
+      vec2 f = p - b;
+      ivec2 maxCoord = ivec2(halfSize) - 1;
+
+      vec4 bilinear = vec4(0.0);
+      vec4 sum = vec4(0.0);
+      float wSum = 0.0;
+      for (int i = 0; i < 4; i++) {
+        ivec2 o = ivec2(i & 1, i >> 1);
+        ivec2 c = clamp(ivec2(b) + o, ivec2(0), maxCoord);
+        vec4 ao = texelFetch(tDiffuse, c, 0);
+        float z = linearDepth(texelFetch(tHalfDepth, c, 0).x);
+        float wb = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+        float rel = abs(z - zFull) / max(zFull, 1e-3);
+        float w = wb * exp(-rel * 60.0);
+        bilinear += ao * wb;
+        sum += ao * w;
+        wSum += w;
+      }
+      vec4 texel = wSum > 1e-4 ? sum / wSum : bilinear;
+      gl_FragColor = vec4(mix(vec3(1.0), texel.rgb, intensity), texel.a);
+    }`;
+  m.needsUpdate = true;
+  return m;
+}
 
 export interface FrameStats {
   fps: number;
@@ -56,6 +122,10 @@ export class QualityManager {
   private bloomStrength = 0.08;
   private aoScale = 1;
 
+  // shadow map scheduling
+  private shadowFrame = 0;
+  private shadowStale = true;
+
   // adaptive resolution state
   private scale = 1;
   private frameEma = 16.7;
@@ -84,6 +154,8 @@ export class QualityManager {
     this.onStruggling = opts.onStruggling;
 
     this.renderer.info.autoReset = false;
+    // Shadow map updates are scheduled per frame in scheduleShadowUpdate()
+    this.renderer.shadowMap.autoUpdate = false;
     this.gl = this.renderer.getContext() as WebGL2RenderingContext;
     this.timerExt = this.gl.getExtension('EXT_disjoint_timer_query_webgl2');
 
@@ -145,6 +217,7 @@ export class QualityManager {
       query = this.gl.createQuery();
       if (query) this.gl.beginQuery(this.timerExt!.TIME_ELAPSED_EXT, query);
     }
+    this.scheduleShadowUpdate();
     this.composer.render(dt);
     if (query) {
       this.gl.endQuery(this.timerExt!.TIME_ELAPSED_EXT);
@@ -157,6 +230,22 @@ export class QualityManager {
   }
 
   // -------------------------------------------------------------------------
+  /**
+   * Request a sun shadow-map update for this frame: every frame, or every other frame with
+   * shadowHalfRate, and never while the light is dark. The RenderPass consumes needsUpdate, so the
+   * GTAO normal pre-pass (which renders the scene again) doesn't re-render the shadow map.
+   */
+  private scheduleShadowUpdate(): void {
+    const sm = this.renderer.shadowMap;
+    if (!sm.enabled) return;
+    const lit = this.sun.intensity > SHADOW_MIN_SUN_INTENSITY;
+    this.shadowFrame = (this.shadowFrame + 1) & 1;
+    const due = !this.settings.shadowHalfRate || this.shadowFrame === 0 || this.shadowStale;
+    if (lit && due) sm.needsUpdate = true;
+    // A map skipped while dark (the light may have moved since) is refreshed on the first lit frame
+    this.shadowStale = !lit;
+  }
+
   private pollGpuTimers(): void {
     const gl = this.gl;
     while (this.pendingQueries.length > 0) {
@@ -238,11 +327,17 @@ export class QualityManager {
   private setAo(mode: QualitySettings['ambientOcclusion']): void {
     if (mode === 'off') {
       if (this.gtaoPass) this.gtaoPass.enabled = false;
+      this.setSceneDepthTexture(false);
       return;
     }
     this.aoScale = mode === 'half' ? 0.5 : 1;
+    this.setSceneDepthTexture(this.aoScale < 1);
     if (!this.gtaoPass) this.gtaoPass = this.createGtao();
     this.gtaoPass.enabled = true;
+    // The denoise radius is in AO-target texels: halve it at half resolution to keep the same
+    // on-screen blur (radius 6 there smeared occlusion ~12 px across edges). Checked against a
+    // 64-sample full-res reference. (More GTAO samples were tried too: 24/32 darken the far lawn.)
+    this.gtaoPass.updatePdMaterial({ radius: this.aoScale < 1 ? 3 : 6 });
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.gtaoPass.setSize(size.x, size.y);
   }
@@ -252,7 +347,8 @@ export class QualityManager {
     const pass = new GTAOPass(this.scene, this.camera, size.x, size.y);
     pass.blendIntensity = 0.85;
     pass.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 16 });
-    pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16 });
+    // (the denoise radius depends on the AO resolution: see setAo)
+    pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: 16 });
 
     // Half-resolution AO: the normal/depth pre-pass, AO and denoise run at aoScale and the blend
     // pass upsamples bilinearly into the full-resolution frame.
@@ -282,24 +378,45 @@ export class QualityManager {
       }
     };
 
-    // GTAO's normal/depth pre-pass calls renderer.render(scene), which would re-render every shadow
-    // map a second time this frame. The RenderPass (which runs first) already updated them, and it
-    // also consumes any pending shadowMap.needsUpdate.
+    // Half resolution: depth-aware upsample against the full-resolution scene depth, which the
+    // RenderPass leaves in readBuffer.depthTexture (see setSceneDepthTexture).
+    const plainBlend = pass.blendMaterial;
+    const bilateralBlend = createBilateralBlendMaterial(plainBlend);
     const baseRender = pass.render.bind(pass);
-    pass.render = (...args: Parameters<GTAOPass['render']>) => {
-      const sm = this.renderer.shadowMap;
-      const autoUpdate = sm.autoUpdate;
-      sm.autoUpdate = false;
-      try {
-        baseRender(...args);
-      } finally {
-        sm.autoUpdate = autoUpdate;
+    pass.render = (
+      renderer: THREE.WebGLRenderer,
+      writeBuffer: THREE.WebGLRenderTarget,
+      readBuffer: THREE.WebGLRenderTarget,
+      ...rest: unknown[]
+    ) => {
+      const fullDepth = readBuffer.depthTexture;
+      if (this.aoScale < 1 && fullDepth) {
+        const u = bilateralBlend.uniforms;
+        u.tFullDepth.value = fullDepth;
+        u.tHalfDepth.value = pass.depthTexture;
+        u.halfSize.value.set(pass.pdRenderTarget.width, pass.pdRenderTarget.height);
+        u.cameraNear.value = this.camera.near;
+        u.cameraFar.value = this.camera.far;
+        pass.blendMaterial = bilateralBlend;
+      } else {
+        pass.blendMaterial = plainBlend;
       }
+      (baseRender as (...a: unknown[]) => void)(renderer, writeBuffer, readBuffer, ...rest);
     };
 
     // Keep pass order: Render -> GTAO -> Bloom -> Output
     this.composer.insertPass(pass, 1);
     return pass;
+  }
+
+  /** Attach (or drop) a depth texture on the composer targets so passes can read scene depth. */
+  private setSceneDepthTexture(on: boolean): void {
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (!!rt.depthTexture === on) continue;
+      rt.depthTexture?.dispose();
+      rt.depthTexture = on ? new THREE.DepthTexture(rt.width, rt.height) : null;
+      rt.dispose(); // GL framebuffer is rebuilt with the new depth attachment on next use
+    }
   }
 
   private setBloom(on: boolean): void {

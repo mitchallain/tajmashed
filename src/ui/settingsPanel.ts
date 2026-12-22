@@ -218,6 +218,12 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     () => settings.shadows,
     (v) => commit({ shadows: v as QualitySettings['shadows'] })
   );
+  toggle(
+    'Half-rate shadows',
+    () => settings.shadowHalfRate,
+    (v) => commit({ shadowHalfRate: v }),
+    'Updates sun shadows every other frame'
+  );
   toggle('Bloom', () => settings.bloom, (v) => commit({ bloom: v }), 'Glow around lights at dusk and night');
   slider(
     'Grass density',

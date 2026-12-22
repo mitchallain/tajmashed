@@ -19,6 +19,8 @@ export interface QualitySettings {
   ambientOcclusion: AoMode;
   bloom: boolean;
   shadows: ShadowMode;
+  /** Re-render the sun shadow map every other frame instead of every frame. */
+  shadowHalfRate: boolean;
   /** Fraction of grass blades drawn (0.25 – 1). */
   grassDensity: number;
   /** Maximum number of fur shells on the dog close-up (8 – 28). */
@@ -36,6 +38,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'off',
     bloom: false,
     shadows: 'low',
+    shadowHalfRate: true,
     grassDensity: 0.35,
     furShells: 10,
   },
@@ -47,6 +50,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'off',
     bloom: true,
     shadows: 'medium',
+    shadowHalfRate: true,
     grassDensity: 0.6,
     furShells: 16,
   },
@@ -58,6 +62,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'half',
     bloom: true,
     shadows: 'high',
+    shadowHalfRate: false,
     grassDensity: 1,
     furShells: 24,
   },
@@ -69,6 +74,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'full',
     bloom: true,
     shadows: 'high',
+    shadowHalfRate: false,
     grassDensity: 1,
     furShells: 28,
   },
@@ -99,6 +105,7 @@ export function matchPreset(s: QualitySettings): QualityPresetId | 'custom' {
       p.ambientOcclusion === s.ambientOcclusion &&
       p.bloom === s.bloom &&
       p.shadows === s.shadows &&
+      p.shadowHalfRate === s.shadowHalfRate &&
       Math.abs(p.grassDensity - s.grassDensity) < 1e-3 &&
       p.furShells === s.furShells
     ) {
@@ -118,14 +125,18 @@ function pick<T>(v: unknown, allowed: readonly T[], fallback: T): T {
 
 /** Validate untrusted JSON from storage, falling back to the given preset field-by-field. */
 function sanitize(raw: Partial<QualitySettings>, base: QualitySettings): QualitySettings {
+  const preset = pick(raw.preset, [...PRESET_ORDER, 'custom'] as const, base.preset);
+  // Knobs added after a settings blob was stored default to its own preset, so it still matches
+  const knobBase = preset === 'custom' ? base : settingsFromPreset(preset);
   const s: QualitySettings = {
-    preset: pick(raw.preset, [...PRESET_ORDER, 'custom'] as const, base.preset),
+    preset,
     maxPixelRatio: clamp(raw.maxPixelRatio, 0.5, 3, base.maxPixelRatio),
     adaptiveResolution: typeof raw.adaptiveResolution === 'boolean' ? raw.adaptiveResolution : base.adaptiveResolution,
     antialias: pick(raw.antialias, [0, 2, 4] as const, base.antialias),
     ambientOcclusion: pick(raw.ambientOcclusion, ['off', 'half', 'full'] as const, base.ambientOcclusion),
     bloom: typeof raw.bloom === 'boolean' ? raw.bloom : base.bloom,
     shadows: pick(raw.shadows, ['off', 'low', 'medium', 'high'] as const, base.shadows),
+    shadowHalfRate: typeof raw.shadowHalfRate === 'boolean' ? raw.shadowHalfRate : knobBase.shadowHalfRate,
     grassDensity: clamp(raw.grassDensity, 0.25, 1, base.grassDensity),
     furShells: Math.round(clamp(raw.furShells, 8, 28, base.furShells)),
     showStats: typeof raw.showStats === 'boolean' ? raw.showStats : base.showStats,
