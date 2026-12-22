@@ -47,6 +47,14 @@ function showFatalError(message: string): never {
   throw new Error(message);
 }
 
+/** Toggle-button state: the `.active` style plus `aria-pressed` for assistive tech. */
+function setPressed(btn: HTMLElement, on: boolean): void {
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', String(on));
+}
+
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
 async function boot(): Promise<void> {
   // ===========================================================================
   // 1. RENDERER, SETTINGS, SCENE, CAMERA & CONTROLS
@@ -236,14 +244,22 @@ async function boot(): Promise<void> {
 
   function goToPreset(id: CameraPresetId): void {
     const preset = CAMERA_PRESETS[id];
-    camTween = {
-      startPos: camera.position.clone(),
-      endPos: preset.pos.clone(),
-      startTarget: controls.target.clone(),
-      endTarget: preset.target.clone(),
-      progress: 0,
-      duration: 1.05,
-    };
+    if (reducedMotion.matches) {
+      // Jump straight to the preset instead of flying there
+      camTween = null;
+      camera.position.copy(preset.pos);
+      controls.target.copy(preset.target);
+      controls.update();
+    } else {
+      camTween = {
+        startPos: camera.position.clone(),
+        endPos: preset.pos.clone(),
+        startTarget: controls.target.clone(),
+        endTarget: preset.target.clone(),
+        progress: 0,
+        duration: 1.05,
+      };
+    }
 
     if (id === 'interior' && !shed.doorsOpen) {
       setDoorsState(true);
@@ -253,7 +269,7 @@ async function boot(): Promise<void> {
     }
 
     document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.cam === id);
+      setPressed(btn, btn.dataset.cam === id);
     });
   }
 
@@ -290,8 +306,8 @@ async function boot(): Promise<void> {
     shed.setSoffitLightsIntensity(soffitFactor);
     shed.setInteriorLightIntensity(interiorFactor);
 
-    btnSoffit.classList.toggle('active', soffitFactor > 0.35);
-    btnInteriorLight.classList.toggle('active', interiorFactor > 0.35);
+    setPressed(btnSoffit, soffitFactor > 0.35);
+    setPressed(btnInteriorLight, interiorFactor > 0.35);
   }
 
   function setTimeOfDay(val: number, resetManualLights = false): void {
@@ -311,7 +327,7 @@ async function boot(): Promise<void> {
     document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
       const key = btn.dataset.time as keyof typeof TIME_PRESETS;
       const presetVal = TIME_PRESETS[key];
-      btn.classList.toggle('active', Math.abs(currentTimeVal - presetVal) < 0.14);
+      setPressed(btn, Math.abs(currentTimeVal - presetVal) < 0.14);
     });
   }
 
@@ -386,7 +402,7 @@ async function boot(): Promise<void> {
     controls.target.copy(p.target);
     controls.update();
     document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.cam === initCam);
+      setPressed(btn, btn.dataset.cam === initCam);
     });
     if (initCam === 'interior') {
       setDoorsState(true);
@@ -565,6 +581,9 @@ async function boot(): Promise<void> {
   console.debug(`[tajmashed] shaders compiled in ${(performance.now() - compileStart).toFixed(0)} ms`);
 
   window.addEventListener('resize', () => quality.resize());
+  // Moving the window to a monitor with a different pixel ratio doesn't always fire 'resize'
+  // (and resolution media-query 'change' events aren't reliable either), so compare every frame.
+  let lastDevicePixelRatio = window.devicePixelRatio;
 
   const timer = new THREE.Timer();
   timer.connect(document);
@@ -590,6 +609,11 @@ async function boot(): Promise<void> {
     timer.update(timestamp);
     const dt = Math.min(timer.getDelta(), 0.05);
     const elapsed = timer.getElapsed();
+
+    if (window.devicePixelRatio !== lastDevicePixelRatio) {
+      lastDevicePixelRatio = window.devicePixelRatio;
+      quality.resize();
+    }
 
     if (camTween) {
       camTween.progress = Math.min(1, camTween.progress + dt / camTween.duration);

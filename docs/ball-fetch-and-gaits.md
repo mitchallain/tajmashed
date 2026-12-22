@@ -163,5 +163,5 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 - A ball resting inside a door-swing circle is pushed up to ~0.4 m in one step when the doors open.
 - The pup's existing step-aside hop (doors toggled while sitting) clips the opening right leaf.
 - No ball–dog collision; the dog's hit proxy can occlude a ball lying right beside it.
-- `EnvironmentController.bounceBall` / `ball.bounceInPlace()` are unused.
-- CPU cost of rig + AI (target < 0.4 ms/frame) and the 2016 MacBook Pro experience are unmeasured.
+- The 2016 MacBook Pro experience is unmeasured. Rig + AI CPU cost (`dog.update`, target
+  < 0.4 ms/frame) measured 0.14–0.17 ms/frame on the RTX/ANGLE box at quality=high.

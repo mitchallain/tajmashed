@@ -282,6 +282,21 @@ export class QualityManager {
       }
     };
 
+    // GTAO's normal/depth pre-pass calls renderer.render(scene), which would re-render every shadow
+    // map a second time this frame. The RenderPass (which runs first) already updated them, and it
+    // also consumes any pending shadowMap.needsUpdate.
+    const baseRender = pass.render.bind(pass);
+    pass.render = (...args: Parameters<GTAOPass['render']>) => {
+      const sm = this.renderer.shadowMap;
+      const autoUpdate = sm.autoUpdate;
+      sm.autoUpdate = false;
+      try {
+        baseRender(...args);
+      } finally {
+        sm.autoUpdate = autoUpdate;
+      }
+    };
+
     // Keep pass order: Render -> GTAO -> Bloom -> Output
     this.composer.insertPass(pass, 1);
     return pass;

@@ -13,7 +13,6 @@ export interface EnvironmentController {
   /** Draggable fetch ball. */
   ball: BallController;
   ballHitTarget: THREE.Object3D;
-  bounceBall: () => void;
   /** Feed the current sun so foliage translucency follows time of day. */
   syncSun: (sun: THREE.DirectionalLight) => void;
   /** Fraction of grass blades drawn (quality setting). */
@@ -564,7 +563,6 @@ export async function createEnvironment(
     group,
     ball,
     ballHitTarget: ball.hitTarget,
-    bounceBall: () => ball.bounceInPlace(),
     setGrassDensity(density: number) {
       lawn.setDensity(density);
     },

@@ -191,7 +191,7 @@
 
       <header class="hud-title" id="hud-title">
         <h1>Taj Ma-Shed</h1>
-        <p class="subtitle">Click doors to open &middot; Click the pup to say hi &middot; Drag to orbit</p>
+        <p class="subtitle">Click doors to open &middot; Click the pup to say hi &middot; Drag the ball to play fetch &middot; Drag to orbit</p>
       </header>
 
       <div class="hud-corner">
@@ -207,19 +207,19 @@
         <div class="control-group">
           <span class="group-label">Camera</span>
           <div class="btn-row">
-            <button class="pill-btn active" data-cam="front">Front</button>
-            <button class="pill-btn" data-cam="quarter">3/4 View</button>
-            <button class="pill-btn" data-cam="interior">Interior</button>
-            <button class="pill-btn" data-cam="pup">Pup</button>
+            <button class="pill-btn active" data-cam="front" aria-pressed="true">Front</button>
+            <button class="pill-btn" data-cam="quarter" aria-pressed="false">3/4 View</button>
+            <button class="pill-btn" data-cam="interior" aria-pressed="false">Interior</button>
+            <button class="pill-btn" data-cam="pup" aria-pressed="false">Pup</button>
           </div>
         </div>
 
         <div class="control-group">
           <span class="group-label">Time of Day</span>
           <div class="btn-row">
-            <button class="pill-btn active" data-time="afternoon">Afternoon</button>
-            <button class="pill-btn" data-time="golden">Golden Hr</button>
-            <button class="pill-btn" data-time="night">Night</button>
+            <button class="pill-btn active" data-time="afternoon" aria-pressed="true">Afternoon</button>
+            <button class="pill-btn" data-time="golden" aria-pressed="false">Golden Hr</button>
+            <button class="pill-btn" data-time="night" aria-pressed="false">Night</button>
           </div>
           <div class="slider-row">
             <input
@@ -238,8 +238,8 @@
           <span class="group-label">Interact</span>
           <div class="btn-row">
             <button class="pill-btn" id="btn-doors">Open Doors</button>
-            <button class="pill-btn" id="btn-soffit">Soffit Lights</button>
-            <button class="pill-btn" id="btn-interior-light">Interior Light</button>
+            <button class="pill-btn" id="btn-soffit" aria-pressed="false">Soffit Lights</button>
+            <button class="pill-btn" id="btn-interior-light" aria-pressed="false">Interior Light</button>
           </div>
         </div>
       </aside>

@@ -1954,6 +1954,24 @@ export function createShed(textures: TextureBundle): ShedController {
   doorHitTargets.length = 0;
   doorHitTargets.push(leftDoorPivot, rightDoorPivot);
 
+  // Interior props only receive sun through the doorway (walls, roof and window glass all cast
+  // shadows), so they only need to be in the shadow pass while the doors are (partly) open.
+  // Interior materials are interior-only clones, so they also identify the merged interior meshes.
+  const interiorMats = new Set<THREE.Material>([...interiorMatCache.values(), interiorBulbMat]);
+  const interiorCasters: THREE.Mesh[] = [];
+  group.traverse((o) => {
+    if (o instanceof THREE.Mesh && o.castShadow && interiorMats.has(o.material as THREE.Material)) {
+      interiorCasters.push(o);
+    }
+  });
+  let interiorCastShadow = true;
+  const setInteriorCastShadow = (cast: boolean): void => {
+    if (cast === interiorCastShadow) return;
+    interiorCastShadow = cast;
+    for (const mesh of interiorCasters) mesh.castShadow = cast;
+  };
+  setInteriorCastShadow(false);
+
   // =========================================================================
   // 10. INTERACTION & ANIMATION CONTROLLER
   // =========================================================================
@@ -2008,6 +2026,7 @@ export function createShed(textures: TextureBundle): ShedController {
         doorOpenProgress * doorOpenProgress * (3 - 2 * doorOpenProgress);
       leftDoorPivot.rotation.y = -eased * maxDoorAngle;
       rightDoorPivot.rotation.y = eased * maxDoorAngle;
+      setInteriorCastShadow(doorsOpen || doorOpenProgress > 0);
     },
   };
 

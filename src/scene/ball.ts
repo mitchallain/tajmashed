@@ -53,7 +53,6 @@ export interface BallController {
   syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion): void;
   dropFromMouth(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   dropAt(x: number, z: number, height?: number): void;
-  bounceInPlace(): void;
   update(dt: number, doorsOpen: boolean): void;
 }
 
@@ -446,10 +445,6 @@ export function createBall(textures: TextureBundle): BallController {
       guideFade = 0;
       guide.visible = false;
       syncMesh();
-    },
-    bounceInPlace() {
-      if (phys.state !== 'free') return;
-      phys.vel.y = Math.max(phys.vel.y, 2.6);
     },
     update(dt: number, doorsOpen: boolean) {
       if (phys.state === 'dragging') {
