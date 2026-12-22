@@ -2,12 +2,14 @@ import * as THREE from 'three';
 import { SHED } from './dimensions';
 import type { TextureBundle } from './textures';
 import { createBall, type BallBlocker, type BallController } from './ball';
-import type { DoorState } from './yard';
+import { FALLEN_BLOOMS, type DoorState } from './yard';
 import { ENV_UNIFORMS, mulberry32 } from './noise';
 import { createLawn, type GroundRect } from './grass';
 import { createFence } from './fence';
 import { createFoliageMaterial, createFoliageTexture, sortInstancesToward } from './foliage';
 import { createBarkMaterial, createHeroPecan, createLeafyTree, createPine, type Terminal } from './trees';
+import { createTrampleField, type TrampleField } from './trample';
+import { createBlowingLeaves, type BlowingLeaves } from './blowingLeaves';
 
 export interface EnvironmentController {
   group: THREE.Group;
@@ -19,6 +21,10 @@ export interface EnvironmentController {
   setGrassDensity: (density: number) => void;
   /** Camera-dependent level of detail (grass chunks); call once per frame. */
   updateLod: (camera: THREE.Camera) => void;
+  /** Where the grass is pressed flat (paws, naps, the rolling ball); render it each frame. */
+  trample: TrampleField;
+  /** A dead leaf blowing across the yard now and then. */
+  leaves: BlowingLeaves;
   /** `doors`: open/closed or the eased door swing; `ballBlockers`: moving bodies the ball bounces off. */
   update: (dt: number, elapsed: number, doors?: DoorState, ballBlockers?: readonly BallBlocker[]) => void;
 }
@@ -131,11 +137,13 @@ export async function createEnvironment(
   // =========================================================================
   // 1. LAWN: shared dormant olive/straw albedo on the ground + ~200k blades
   // =========================================================================
+  const trample = createTrampleField();
   const lawn = createLawn({
     exclusions: EXCLUSIONS,
     inner: { minX: -7, minZ: -2.5, maxX: 7, maxZ: 10 },
     outer: { minX: -13, minZ: -6, maxX: 13, maxZ: 15 },
     groundRadius: 60,
+    trample: trample.uniforms,
   });
   group.add(lawn.group);
 
@@ -297,22 +305,7 @@ export async function createEnvironment(
       spots.push({ pos: t.pos.clone(), dir: t.dir.clone().add(new THREE.Vector3(0, 0.4, 0.4)).normalize(), s: 1.1 + rng() * 0.5 });
     }
     // fallen blooms scattered on the lawn in front of the shed (IMG_3781)
-    const fallen: [number, number][] = [
-      [-0.95, SHED.halfD + 2.6],
-      [-0.2, SHED.halfD + 3.3],
-      [0.55, SHED.halfD + 2.9],
-      [-1.75, SHED.halfD + 1.95],
-      [-2.6, SHED.halfD + 2.3],
-      [1.6, SHED.halfD + 3.6],
-      [-3.4, SHED.halfD + 3.4],
-      [-1.2, SHED.halfD + 4.2],
-      [2.4, SHED.halfD + 2.2],
-      [-4.4, SHED.halfD + 4.6],
-      [-5.6, SHED.halfD + 5.5],
-      [-6.3, SHED.halfD + 4.8],
-      [-4.9, SHED.halfD + 6.2],
-    ];
-    for (const [x, z] of fallen) {
+    for (const { x, z } of FALLEN_BLOOMS) {
       spots.push({
         pos: new THREE.Vector3(x, 0.03, z),
         dir: new THREE.Vector3((rng() - 0.5) * 0.6, 1, (rng() - 0.5) * 0.6).normalize(),
@@ -489,6 +482,7 @@ export async function createEnvironment(
   // =========================================================================
   // 5. LEAF LITTER (pecan / oak leaves on the lawn & bricks)
   // =========================================================================
+  let leaves!: BlowingLeaves;
   {
     const litterTex = createFoliageTexture('deadleaf', 1);
     const litterMat = new THREE.MeshStandardMaterial({
@@ -557,6 +551,10 @@ export async function createEnvironment(
     mesh.userData.noAO = true;
     mesh.name = 'LeafLitter';
     group.add(mesh);
+
+    // The odd leaf still coming down off the live oak (same look as the litter)
+    leaves = createBlowingLeaves(createLitterGeometry(), litterMat);
+    group.add(leaves.mesh);
   }
 
   // =========================================================================
@@ -587,9 +585,19 @@ export async function createEnvironment(
       const day = THREE.MathUtils.clamp(sun.intensity / 3.0, 0.08, 1);
       backdropMat.color.copy(backdropBase).multiplyScalar(day);
     },
+    trample,
+    leaves,
     update(dt: number, elapsed: number, doors: DoorState = false, ballBlockers?: readonly BallBlocker[]) {
       ENV_UNIFORMS.uTime.value = elapsed;
       ball.update(dt, doors, ballBlockers);
+      leaves.update(dt, elapsed, doors);
+      // A ball rolling through the lawn leaves a faint track
+      if (ball.state === 'free' && dt > 0) {
+        const p = ball.position;
+        const v = ball.velocity;
+        const sp = Math.hypot(v.x, v.z);
+        if (sp > 0.25 && p.y < 0.1) trample.stamp(p.x, p.z, 0.035, 0.035, 0, Math.min(6, sp * 3), v.x / sp, v.z / sp, dt);
+      }
     },
   };
 }

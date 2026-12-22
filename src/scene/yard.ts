@@ -419,6 +419,59 @@ export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOp
   return { x: nodes[step].x, z: nodes[step].z };
 }
 
+/** Fallen camellia blooms on the lawn in front of the shed (IMG_3781; drawn in environment.ts). */
+export const FALLEN_BLOOMS: readonly XZ[] = [
+  { x: -0.95, z: SHED.halfD + 2.6 },
+  { x: -0.2, z: SHED.halfD + 3.3 },
+  { x: 0.55, z: SHED.halfD + 2.9 },
+  { x: -1.75, z: SHED.halfD + 1.95 },
+  { x: -2.6, z: SHED.halfD + 2.3 },
+  { x: 1.6, z: SHED.halfD + 3.6 },
+  { x: -3.4, z: SHED.halfD + 3.4 },
+  { x: -1.2, z: SHED.halfD + 4.2 },
+  { x: 2.4, z: SHED.halfD + 2.2 },
+  { x: -4.4, z: SHED.halfD + 4.6 },
+  { x: -5.6, z: SHED.halfD + 5.5 },
+  { x: -6.3, z: SHED.halfD + 4.8 },
+  { x: -4.9, z: SHED.halfD + 6.2 },
+];
+
+/**
+ * Things worth a sniff when the pup potters about on its own: the liriope bed, the corners and
+ * the base of the shed, the ends of the brick apron and the fallen blooms. `x, z` is the spot the
+ * nose goes to; the pup stands back from it (see sniffStance).
+ */
+export const SNIFF_SPOTS: readonly XZ[] = [
+  { x: -2.75, z: 2.5 },
+  { x: -3.45, z: 2.45 },
+  { x: -2.25, z: 2.12 },
+  { x: -SHED.halfW - 0.04, z: SHED.halfD - 0.25 },
+  { x: SHED.halfW + 0.04, z: SHED.halfD - 0.3 },
+  { x: SHED.halfW + 0.04, z: 0.4 },
+  { x: SHED.brickMaxX + 0.04, z: SHED.halfD + 0.3 },
+  { x: SHED.window.centerX, z: SHED.halfD + SHED.brickDepth + 0.04 },
+  ...FALLEN_BLOOMS.filter((b) => b.x > -5),
+];
+
+/**
+ * Where to stand to sniff `spot`: `reach` metres back from it, on the side facing `from`, pushed
+ * clear of obstacles (the nose can then reach the spot over the edge of a bed or wall).
+ */
+export function sniffStance(spot: XZ, from: XZ, reach: number, radius: number, doors: DoorState): XZ {
+  let dx = from.x - spot.x;
+  let dz = from.z - spot.z;
+  const l = Math.hypot(dx, dz);
+  if (l < 1e-3) {
+    dx = 0;
+    dz = 1;
+  } else {
+    dx /= l;
+    dz /= l;
+  }
+  const r = resolveYardCollision(spot.x + dx * reach, spot.z + dz * reach, radius, doors, false);
+  return { x: r.x, z: r.z };
+}
+
 /** Random clear point in the visible front yard at least `minDistFromSteps` from the steps. */
 export function sampleVisibleYardPoint(rng: () => number, minDistFromSteps: number, doorsOpen: boolean): XZ {
   const front = getStepFrontApproach();

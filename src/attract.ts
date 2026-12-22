@@ -72,7 +72,8 @@ export function createAttractMode(host: AttractHost, idleSeconds: number, fadeEl
   const tryThrow = (): void => {
     const b = host.ball;
     if (throwPhase !== 'none' || b.state !== 'free' || b.velocity.lengthSq() > 0.01) return;
-    if (host.dog.behaviorState !== 'IDLE_STOOP' && host.dog.behaviorState !== 'BEGGING') return;
+    const st = host.dog.behaviorState;
+    if (st !== 'IDLE_STOOP' && st !== 'BEGGING' && st !== 'WANDERING') return;
     const s = getYardSurface(b.position.x, b.position.z).surface;
     if (s === 'stepHigh' || s === 'stepLow') return;
     if (!b.beginDrag(b.position.x, b.position.z, performance.now() / 1000)) return;

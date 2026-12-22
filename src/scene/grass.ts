@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ENV_UNIFORMS, GLSL_NOISE, fbm2, mulberry32 } from './noise';
+import { TRAMPLE_GLSL, type TrampleField } from './trample';
 
 /** Axis-aligned ground rectangle (world XZ) where no grass may grow. */
 export interface GroundRect {
@@ -16,6 +17,8 @@ export interface LawnOptions {
   /** Sparse outer area. */
   outer: GroundRect;
   groundRadius: number;
+  /** Where the grass is pressed flat (interactive grass). */
+  trample: TrampleField['uniforms'];
 }
 
 const EXCLUSION_GLSL = (count: number) => /* glsl */ `
@@ -116,7 +119,7 @@ interface GrassUniforms {
   uGrassLodStart: { value: number };
 }
 
-function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms): THREE.MeshStandardMaterial {
+function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms, trample: TrampleField['uniforms']): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.82,
@@ -130,6 +133,8 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms)
     shader.uniforms.uExcl = { value: excl };
     shader.uniforms.uGrassDensity = lodUniforms.uGrassDensity;
     shader.uniforms.uGrassLodStart = lodUniforms.uGrassLodStart;
+    shader.uniforms.uTrample = trample.uTrample;
+    shader.uniforms.uTrampleXform = trample.uTrampleXform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -145,6 +150,7 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms)
         varying vec3 vGrassCol;
         varying float vGrassT;
         ${GLSL_NOISE}
+        ${TRAMPLE_GLSL}
         ${EXCLUSION_GLSL(excl.length)}`
       )
       .replace(
@@ -174,12 +180,17 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms)
         vec2 fdir = vec2(cos(aAngle.x), sin(aAngle.x));
         vec2 pdir = vec2(-fdir.y, fdir.x);
 
-        // Wind: slow travelling gusts + per-blade flutter
+        // Trampled (the pup's paws and naps, the rolling ball): pressed over the way it was pushed
+        vec3 tr = tjTrample(rootW);
+        float tFlat = tr.x;
+
+        // Wind: slow travelling gusts + per-blade flutter (a flattened blade barely stirs)
         vec2 windW = normalize(vec2(1.0, 0.35));
         float gust = tjNoise(rootW * 0.22 - windW * uTime * 0.9);
         float flutter = sin(uTime * 3.1 + aRoot.z * 6.283 + dot(rootW, vec2(2.3, 1.1)));
-        float windAmt = uWind * (0.12 + gust * gust * 0.75 + flutter * 0.06);
-        vec2 windL = (transpose(mat3(gInst)) * vec3(windW.x, 0.0, windW.y)).xz;
+        float windAmt = uWind * (0.12 + gust * gust * 0.75 + flutter * 0.06) * (1.0 - 0.75 * tFlat);
+        mat3 gInstT = transpose(mat3(gInst));
+        vec2 windL = (gInstT * vec3(windW.x, 0.0, windW.y)).xz;
         vec2 bend = fdir * aAngle.y * 0.7 + windL * windAmt;
         float bt = gT * gT;
 
@@ -187,6 +198,21 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms)
         gPos.xz += pdir * gSide * gW;
         gPos.xz += bend * gH * bt;
         gPos.y = gH * gT * (1.0 - 0.3 * min(dot(bend, bend), 1.0) * bt);
+        // Pressed blades lying away from the viewer show their sheen (paler), toward it their
+        // shaded side (darker): how a trail through a lawn reads, like mowing stripes
+        float tShade = 1.0;
+        if (tFlat > 0.003) {
+          // Lie the blade down along the push (splayed presses push each blade out its own way,
+          // with a little per-blade scatter so a trail doesn't comb the lawn into stripes)
+          vec2 trL = (gInstT * vec3(tr.y, 0.0, tr.z)).xz;
+          vec2 trD = dot(trL, trL) > 0.04 ? normalize(trL + fdir * 0.35) : fdir;
+          gPos.xz += trD * gH * gT * 0.85 * tFlat;
+          gPos.y *= 1.0 - 0.78 * tFlat;
+          vec2 trW = (mat3(gInst) * vec3(trD.x, 0.0, trD.y)).xz;
+          vec2 toBlade = rootW - cameraPosition.xz;
+          float away = dot(trW, toBlade) * inversesqrt(max(dot(toBlade, toBlade), 1e-4));
+          tShade = 1.0 + tFlat * (0.2 + 0.3 * away);
+        }
 
         vec3 objectNormal = normalize(mix(vec3(fdir.x, 0.0, fdir.y) + vec3(bend.x, 0.0, bend.y) * 0.3, vec3(0.0, 1.0, 0.0), 0.62));
         #ifdef USE_TANGENT
@@ -199,7 +225,7 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms)
         vec3 greenBlade = vec3(0.16, 0.21, 0.07);
         float pick = aRoot.z;
         vec3 jitter = pick < 0.18 ? strawBlade : (pick > 0.86 ? greenBlade : lawn);
-        vGrassCol = mix(lawn, jitter, 0.55) * (0.8 + aRoot.w * 0.4);
+        vGrassCol = mix(lawn, jitter, 0.55) * (0.8 + aRoot.w * 0.4) * tShade;
         vGrassT = gT;
         `
       )
@@ -343,7 +369,7 @@ export function createLawn(opts: LawnOptions): LawnController {
 
   // ---------- Instanced grass patches ----------
   const lodUniforms: GrassUniforms = { uGrassDensity: { value: 1 }, uGrassLodStart: { value: LOD_START } };
-  const grassMat = makeGrassMaterial(opts.exclusions, lodUniforms);
+  const grassMat = makeGrassMaterial(opts.exclusions, lodUniforms, opts.trample);
   const PATCH = 1.0;
   const denseGeo = buildPatchGeometry(DENSE_BLADES, PATCH, 77, 1.05);
   const sparseGeo = buildPatchGeometry(SPARSE_BLADES, PATCH, 91, 1.5);

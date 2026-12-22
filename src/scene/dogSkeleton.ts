@@ -615,6 +615,36 @@ export function createSitPose(): DogPose {
   });
 }
 
+/**
+ * Lying down (sphinx): belly on the ground, elbows down with the forearms flat and the paws
+ * forward, hind legs folded beside the flanks with the hocks on the ground, head up, tail
+ * resting along the ground and curled a little to one side.
+ */
+export function createLiePose(): DogPose {
+  return buildPose({
+    rootOffset: [0, -0.104, 0.004],
+    spine: [
+      [BONE.PELVIS, [0.02, 0, 0]],
+      [BONE.LUMBAR, [0.0, 0, 0]],
+      [BONE.THORAX, [-0.03, 0, 0]],
+      [BONE.NECK, [-0.18, 0, 0]],
+      [BONE.HEAD_ANCHOR, [0.1, 0, 0]],
+      [BONE.TAIL0, [0.1, -0.25, 0]],
+      [BONE.TAIL1, [-0.08, -0.32, 0]],
+      [BONE.TAIL2, [-0.04, -0.36, 0]],
+      [BONE.TAIL3, [0, -0.32, 0]],
+    ],
+    paws: [
+      // LH: folded beside the flank, hock on the ground behind, foot flat and forward
+      { paw: [0.078, 0.012, -0.068], distal: [0.1, 0.1, -1], toe: [0, -0.05, 1] },
+      // LF: elbow on the ground, forearm flat, paw stretched forward
+      { paw: [0.05, 0.012, 0.178], distal: [0, 0.16, -1], toe: [0, -0.1, 1] },
+      { paw: [-0.078, 0.012, -0.068], distal: [-0.1, 0.1, -1], toe: [0, -0.05, 1] },
+      { paw: [-0.05, 0.012, 0.178], distal: [0, 0.16, -1], toe: [0, -0.1, 1] },
+    ],
+  });
+}
+
 /** Play bow: chest and elbows down, forearms flat, rump high, head up, tail raised. */
 export function createPlayBowPose(): DogPose {
   return buildPose({

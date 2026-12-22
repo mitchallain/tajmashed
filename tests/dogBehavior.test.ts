@@ -1,8 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createDogBehavior, type BallSnapshot } from '../src/scene/dogBehavior.ts';
-import { ASIDE_POS, STEP_POS, getYardSurface, inDoorSweep } from '../src/scene/yard.ts';
+import { createDogBehavior, type BallSnapshot, type LeafSnapshot } from '../src/scene/dogBehavior.ts';
+import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep } from '../src/scene/yard.ts';
 import type { JumpSpec } from '../src/scene/dogGait.ts';
 import { SHED } from '../src/scene/dimensions.ts';
 
@@ -374,7 +374,13 @@ describe('stochastic fetch AI state machine', () => {
     cam: THREE.Vector3,
     seconds: number,
     t0: number,
-    hooks: { onCatch?: () => void; onDrop?: (p: THREE.Vector3) => void; until?: () => boolean } = {}
+    hooks: {
+      onCatch?: () => void;
+      onDrop?: (p: THREE.Vector3) => void;
+      until?: () => boolean;
+      onPounce?: (id: number) => void;
+      onFrame?: (cmd: ReturnType<typeof beh.update>) => void;
+    } = {}
   ): { t: number; states: string[]; sitWeight: number } {
     let jumpRemain = 0;
     const jumpTarget = new THREE.Vector3();
@@ -393,6 +399,9 @@ describe('stochastic fetch AI state machine', () => {
         jumpRemain = spec.duration;
         jumpTarget.copy(spec.to);
       },
+      onPounceLeaf(id: number) {
+        hooks.onPounce?.(id);
+      },
     };
     let pose = 0;
     let t = t0;
@@ -404,7 +413,8 @@ describe('stochastic fetch AI state machine', () => {
       if (ball.state === 'carried') ball.pos.set(beh.position.x, 0.3, beh.position.z);
       t += 1 / 60;
       const cmd = beh.update(1 / 60, t, ball, jumpRemain > 0, cam, cb, pose);
-      pose = Math.max(cmd.sitWeight, cmd.playBowWeight);
+      pose = Math.max(cmd.sitWeight, cmd.playBowWeight, cmd.lieWeight ?? 0);
+      hooks.onFrame?.(cmd);
       if (states[states.length - 1] !== beh.state) states.push(beh.state);
       if (hooks.until?.()) break;
     }
@@ -461,6 +471,163 @@ describe('stochastic fetch AI state machine', () => {
     beh.onBallReleased(ball.pos);
     const r = run(beh, ball, cam, 30, 10, { until: () => beh.state === 'DROP_BALL' });
     assert.ok(r.states.includes('ZOOMIES'), `regular round: ${r.states.join(' > ')}`);
+  });
+
+  // ---------------------------------------------------------------- Idle activities
+  const insideShed = (p: THREE.Vector3): boolean => Math.abs(p.x) < SHED.halfW && Math.abs(p.z) < SHED.halfD;
+
+  it('idle activities are opt-in: left alone, the pup finds things to do and always comes home', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(2, 0.068, 6), vel: new THREE.Vector3() };
+    // Without idleAfter: sits on the step the whole time (as before)
+    const still = createDogBehavior(makeRng(21));
+    assert.deepEqual(run(still, ball, cam, 60, 0).states, ['IDLE_STOOP']);
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const beh = createDogBehavior(makeRng(seed), { idleAfter: [2, 4], napSpot: () => ({ x: 1.6, z: 5.2 }) });
+      const seen = new Set<string>();
+      let bad = '';
+      const r = run(beh, ball, cam, 240, 0, {
+        onFrame: () => {
+          if (beh.activity) seen.add(beh.activity.split(':')[0]);
+          const p = beh.position;
+          if (![p.x, p.y, p.z, beh.yaw].every(Number.isFinite)) bad = 'NaN';
+          else if (insideShed(p)) bad = `inside the shed at ${p.x.toFixed(2)},${p.z.toFixed(2)}`;
+          else if (p.x < YARD_BOUNDS.minX || p.x > YARD_BOUNDS.maxX || p.z < YARD_BOUNDS.minZ || p.z > YARD_BOUNDS.maxZ) bad = 'out of the yard';
+        },
+      });
+      assert.equal(bad, '', `seed ${seed}: ${bad}`);
+      assert.ok(seen.size >= 1, `seed ${seed}: did nothing (${r.states.join(' > ')})`);
+      // Every outing ends back at rest on the step (the last may still be going on)
+      const outings = r.states.filter((st, i) => i > 0 && r.states[i - 1] === 'IDLE_STOOP').length;
+      const homecomings = r.states.filter((st, i) => st === 'IDLE_STOOP' && i > 0).length;
+      assert.ok(outings >= 2 && homecomings >= outings - 1, `seed ${seed}: ${r.states.join(' > ')}`);
+      // and turning them off brings it home
+      beh.setIdleActivities(false);
+      run(beh, ball, cam, 40, r.t, { until: () => beh.state === 'IDLE_STOOP' });
+      assert.equal(beh.state, 'IDLE_STOOP', `seed ${seed}`);
+      assert.ok(Math.hypot(beh.position.x - STEP_POS.x, beh.position.z - STEP_POS.z) < 0.15);
+    }
+  });
+
+  it('naps: walks to the spot, turns round, lies down, dozes off, can be stroked, wakes and stretches', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const nap = { x: 1.6, z: 5.2 };
+    const beh = createDogBehavior(makeRng(3), { idleAfter: [1000, 1000], napSpot: () => nap });
+    run(beh, ball, cam, 1, 0);
+    assert.ok(beh.startActivity('nap'));
+    const phases: string[] = [];
+    let maxSleep = 0;
+    let r = run(beh, ball, cam, 30, 1, {
+      onFrame: (cmd) => {
+        if (phases[phases.length - 1] !== beh.activity) phases.push(beh.activity);
+        maxSleep = Math.max(maxSleep, cmd.sleepWeight ?? 0);
+      },
+      until: () => beh.activity === 'nap:sleep',
+    });
+    assert.deepEqual(phases, ['nap:go', 'nap:circle', 'nap:down', 'nap:sleep']);
+    assert.ok(Math.hypot(beh.position.x - nap.x, beh.position.z - nap.z) < 0.3, 'naps at the spot');
+    assert.ok(beh.canPet, 'a napping pup can be stroked');
+    // Stroked while asleep: half wakes (drowsy), keeps lying
+    let cmd = beh.update(1 / 60, r.t, ball, false, cam, { onCatchBall() {}, onDropBall() {}, onStartJump() {} }, 1);
+    for (let i = 0; i < 60; i++) {
+      beh.setPetting({ hand: beh.position.clone().setY(0.15), onHead: false, rub: 0.2 });
+      cmd = beh.update(1 / 60, r.t + i / 60, ball, false, cam, { onCatchBall() {}, onDropBall() {}, onStartJump() {} }, 1);
+    }
+    assert.equal(cmd.lieWeight, 1);
+    assert.ok((cmd.sleepWeight ?? 0) < 0.5 && (cmd.sleepWeight ?? 0) > 0, `drowsy ${cmd.sleepWeight}`);
+    beh.setPetting(null);
+    // Woken by a click: up, a stretch (play bow), then home
+    beh.triggerHappy();
+    let bowed = false;
+    r = run(beh, ball, cam, 40, r.t + 1, {
+      onFrame: (c) => (bowed ||= c.playBowWeight > 0.5),
+      until: () => beh.state === 'IDLE_STOOP',
+    });
+    assert.ok(bowed, 'stretches after waking');
+    assert.equal(beh.state, 'IDLE_STOOP');
+  });
+
+  it('a grab wakes a napping pup straight into a round of fetch', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(5), { idleAfter: [1000, 1000], napSpot: () => ({ x: 1.6, z: 5.2 }) });
+    beh.startActivity('nap');
+    const r = run(beh, ball, cam, 40, 0, { until: () => beh.activity === 'nap:sleep' });
+    ball.state = 'dragging';
+    beh.onBallDragStart(ball.pos);
+    assert.equal(beh.state, 'ANTICIPATING');
+    const cmd = beh.update(1 / 60, r.t, ball, false, cam, { onCatchBall() {}, onDropBall() {}, onStartJump() {} }, 1);
+    assert.equal(cmd.lieWeight, 0);
+    assert.equal(cmd.sleepWeight, 0);
+  });
+
+  it('strolls about sniffing things, then goes home', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(2, 0.068, 6), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(9), { idleAfter: [1000, 1000] });
+    beh.startActivity('wander');
+    let maxSniff = 0;
+    let sniffBursts = 0;
+    let wasSniffing = false;
+    let maxSpeed = 0;
+    const r = run(beh, ball, cam, 90, 0, {
+      onFrame: (cmd) => {
+        maxSniff = Math.max(maxSniff, cmd.sniffWeight ?? 0);
+        if (cmd.sniffing && !wasSniffing) sniffBursts++;
+        wasSniffing = cmd.sniffing === true;
+        if (beh.state === 'WANDERING') maxSpeed = Math.max(maxSpeed, cmd.speed);
+      },
+      until: () => beh.state === 'IDLE_STOOP',
+    });
+    assert.ok(r.states.includes('WANDERING'), r.states.join(' > '));
+    assert.equal(beh.state, 'IDLE_STOOP', r.states.join(' > '));
+    assert.ok(maxSniff === 1, 'nose to the ground');
+    assert.ok(sniffBursts >= 2, `sniff bursts ${sniffBursts}`);
+    assert.ok(maxSpeed < 0.9, `an amble, not a run (${maxSpeed.toFixed(2)} m/s)`);
+  });
+
+  it('chases a leaf blowing past, pounces on it, then goes home', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(12), { idleAfter: [1000, 1000] });
+    const leaf: LeafSnapshot = { id: 7, pos: new THREE.Vector3(-1.5, 2.5, 4.2), vel: new THREE.Vector3(0.9, -0.6, 0.3), airborne: true };
+    let pinned = 0;
+    let pounces = 0;
+    const r = run(beh, ball, cam, 30, 0, {
+      onFrame: () => {
+        // A falling leaf drifting on the wind, then skittering to a stop
+        if (pinned > 0) {
+          pinned -= 1 / 60;
+          leaf.vel.set(0, 0, 0);
+        } else if (leaf.airborne) {
+          leaf.pos.addScaledVector(leaf.vel, 1 / 60);
+          if (leaf.pos.y <= 0.01) {
+            leaf.airborne = false;
+            leaf.pos.y = 0.01;
+            leaf.vel.set(0.4, 0, 0.1);
+          }
+        } else {
+          leaf.pos.addScaledVector(leaf.vel, 1 / 60);
+          leaf.vel.multiplyScalar(Math.exp(-1 / 60));
+        }
+        beh.setLeaf(leaf);
+      },
+      onPounce: (id) => {
+        assert.equal(id, 7);
+        pinned = 2.5;
+        pounces++;
+      },
+      until: () => beh.state === 'IDLE_STOOP' && pounces > 0,
+    });
+    // (the chase is a coin toss per leaf: this seed chases)
+    assert.ok(r.states.includes('LEAF_CHASE'), r.states.join(' > '));
+    assert.ok(pounces >= 1, 'pounced on it');
+    assert.equal(beh.state, 'IDLE_STOOP', r.states.join(' > '));
+    // Decided once per leaf: the same leaf blowing about again isn't chased again
+    leaf.vel.set(0.8, 0, 0);
+    const r2 = run(beh, ball, cam, 5, r.t, { onFrame: () => beh.setLeaf(leaf) });
+    assert.deepEqual(r2.states, ['IDLE_STOOP']);
   });
 
   it('responds to petting at rest: relaxes, and brisk body rubbing sets off the scratch reflex', () => {

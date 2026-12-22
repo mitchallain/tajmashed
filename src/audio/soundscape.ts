@@ -40,6 +40,10 @@ export interface Soundscape {
   ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface): void;
   footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number): void;
   land(pos: THREE.Vector3, surface: SurfaceKind): void;
+  /** A burst of quick sniffs at the pup's nose. */
+  sniff(pos: THREE.Vector3): void;
+  /** The contented sigh of a pup lying down. */
+  sigh(pos: THREE.Vector3): void;
 }
 
 type Species = 'cardinal' | 'wren' | 'chickadee' | 'titmouse';
@@ -671,6 +675,25 @@ export function createSoundscape(): Soundscape {
         noiseBurst(d, t, 'bandpass', 2400, 0.8, 0.04, 0.004, 0.05);
       }
       tagJingle(pos, 0.8);
+    },
+    sniff(pos: THREE.Vector3) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // Three or four short, airy inhalations
+      const d = at(pos, EVENT_REF);
+      let t = ctx.currentTime + 0.01;
+      const n = 3 + Math.floor(Math.random() * 2);
+      for (let i = 0; i < n; i++) {
+        noiseBurst(d, t, 'bandpass', rand(2300, 3100), 1.1, 0.03, 0.012, 0.05);
+        t += rand(0.085, 0.11);
+      }
+    },
+    sigh(pos: THREE.Vector3) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // A long, soft breath out through the nose
+      const d = at(pos, EVENT_REF);
+      const t = ctx.currentTime + 0.05;
+      noiseBurst(d, t, 'bandpass', 900, 0.9, 0.045, 0.09, 0.75);
+      noiseBurst(d, t + 0.03, 'bandpass', 1700, 1.4, 0.02, 0.08, 0.5);
     },
   };
   return api;

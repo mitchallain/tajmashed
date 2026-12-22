@@ -9,7 +9,7 @@ import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
 import { createFireflies } from './scene/fireflies';
-import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, type XZ } from './scene/yard';
+import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
 import { createSoundscape } from './audio/soundscape';
 import { createAttractMode } from './attract';
 import { createLoader, nextPaint } from './ui/loader';
@@ -913,7 +913,11 @@ async function boot(): Promise<void> {
   const fetchCallbacks = {
     onCatchBall: () => ball.attachToMouth(),
     onDropBall: (p: THREE.Vector3, fwd: { x: number; z: number }) => ball.dropFromMouth(p, fwd),
+    onPounceLeaf: (id: number) => environment.leaves.pin(id, 2.5),
   };
+  const stampGrass = (x: number, z: number, rx: number, rz: number, yaw: number, strength: number, dx: number, dz: number): void =>
+    environment.trample.stamp(x, z, rx, rz, yaw, strength, dx, dz, grassDt);
+  let grassDt = 0;
   const mouthPos = new THREE.Vector3();
   const mouthQuat = new THREE.Quaternion();
   const ballBlockers = [dog.ballBlocker];
@@ -922,6 +926,8 @@ async function boot(): Promise<void> {
   ball.onImpact = (speed, surface, pos) => sound.ballImpact(pos, speed, surface);
   dog.onFootfall = (pos, hind, speed) => sound.footfall(pos, getYardSurface(pos.x, pos.z).surface, hind, speed);
   dog.onLand = (pos) => sound.land(pos, getYardSurface(pos.x, pos.z).surface);
+  dog.onSniff = (nose) => sound.sniff(nose);
+  dog.onLieDown = (head) => sound.sigh(head);
 
   /** World point under the pointer for photo-mode focus: shed, pup, ball, else the ground. */
   const pickRoots: THREE.Object3D[] = [shed.group, dog.hitTarget, ball.hitTarget];
@@ -973,6 +979,68 @@ async function boot(): Promise<void> {
     return null;
   };
   dog.setOfferSpotProvider(pickOfferSpot);
+
+  // Nap spots: a patch of lawn in the sun, preferably in view and not too far off. The shade test
+  // is a rough model of what casts it (the shed, the tree crowns as spheres): good enough to pick
+  // a sunny patch, and cheap (it runs once per nap).
+  const SHADE_CROWNS: [number, number, number, number][] = [
+    [-7.4, 7.2, -3.8, 4.2], // live oak
+    [-6.6, 5.3, 1.6, 1.6], // its long low limb
+    [-6.4, 5.6, 2.6, 1.3],
+    [-6.8, 3.4, 12.0, 2.4], // camellia
+    [-4.6, 4.4, 11.4, 1.3],
+    [-3.4, 5.4, 11.0, 1.0],
+    [7.8, 6.8, -3.6, 3.8], // right-hand tree
+  ];
+  const sunDir = new THREE.Vector3();
+  const napRay = new THREE.Ray();
+  const napBox = new THREE.Box3(
+    new THREE.Vector3(-SHED.halfW - SHED.sideOverhang, 0, -SHED.halfD - SHED.backOverhang),
+    new THREE.Vector3(SHED.halfW + SHED.sideOverhang, SHED.gablePeakY, SHED.halfD + SHED.frontOverhang)
+  );
+  const napSphere = new THREE.Sphere();
+  const inSun = (x: number, z: number): boolean => {
+    napRay.origin.set(x, 0.2, z);
+    napRay.direction.copy(sunDir);
+    if (napRay.intersectsBox(napBox)) return false;
+    for (const [cx, cy, cz, r] of SHADE_CROWNS) {
+      napSphere.center.set(cx, cy, cz);
+      napSphere.radius = r;
+      if (napRay.intersectsSphere(napSphere)) return false;
+    }
+    return true;
+  };
+  const pickNapSpot = (dogPos: THREE.Vector3): XZ | null => {
+    const sun = lighting.sunLight;
+    if (sun.intensity < 0.6) return null;
+    sunDir.copy(sun.position).sub(sun.target.position).normalize();
+    if (sunDir.y < 0.08) return null;
+    const cp = camera.position;
+    const viewOk = !(cp.z < SHED.halfD + 0.8 || cp.y > 7 || photo.active);
+    let best: XZ | null = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < 48; i++) {
+      const p = sampleVisibleYardPoint(Math.random, 1.4, doorsWanted);
+      if (!inSun(p.x, p.z)) continue;
+      let score = Math.hypot(p.x - dogPos.x, p.z - dogPos.z) + Math.random() * 2;
+      if (viewOk) {
+        offerProbe.set(p.x, 0.15, p.z).project(camera);
+        const visible = offerProbe.z < 1 && offerProbe.y > -0.7 && offerProbe.y < 0.45 && Math.abs(offerProbe.x) < 0.75;
+        if (!visible) score += 20;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = p;
+      }
+    }
+    return best;
+  };
+  dog.setNapSpotProvider(pickNapSpot);
+  // Idle activities (?idle=on|off; off with ?debug so automation stays deterministic)
+  const idleParam = urlParams.get('idle');
+  const idleOn = idleParam === 'on' || (idleParam !== 'off' && !urlParams.has('debug'));
+  dog.setIdleActivities(idleOn);
+  environment.leaves.enabled = idleOn;
 
   // ===========================================================================
   // 6. SHADER WARM-UP, RESIZE & ANIMATION LOOP
@@ -1109,6 +1177,7 @@ async function boot(): Promise<void> {
     shed.update(dt);
     ballSnapshot.state = ball.state;
     dog.setDoorSwing(shed.doorSwing);
+    dog.setLeaf(environment.leaves.current());
     dog.update(dt, elapsed, ballSnapshot, camera.position, fetchCallbacks);
     if (dog.carryingBall) {
       dog.getMouthBallTransform(mouthPos, mouthQuat);
@@ -1116,6 +1185,10 @@ async function boot(): Promise<void> {
     }
     environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
+    // Interactive grass: the pup's paws (and naps) press the lawn down
+    grassDt = dt;
+    dog.forEachGroundContact(stampGrass);
+    environment.trample.update(renderer, dt);
     // While the day cycle runs the sky IBL re-bakes less often (it changes slowly)
     lighting.update(timer.getElapsed(), cycling ? 0.35 : 0.12);
     fireflies.update(elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.62, 0.86));
@@ -1170,6 +1243,7 @@ async function boot(): Promise<void> {
     const fetchApi = {
       getState: () => ({
         behavior: dog.behaviorState,
+        activity: dog.activity,
         carrying: dog.carryingBall,
         ball: ball.state,
         ballPos: ball.position.toArray(),
@@ -1199,6 +1273,13 @@ async function boot(): Promise<void> {
       },
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
+      /** Start an idle activity now ('wander' | 'nap' | 'zoomies'), or drop a leaf to chase. */
+      startActivity: (kind: 'wander' | 'nap' | 'zoomies') => dog.startActivity(kind),
+      dropLeaf: (x?: number, y?: number, z?: number) => environment.leaves.spawn(x === undefined ? undefined : new THREE.Vector3(x, y ?? 3, z ?? 4)),
+      setIdle: (on: boolean) => {
+        dog.setIdleActivities(on);
+        environment.leaves.enabled = on;
+      },
     };
     Object.assign(window, {
       __tj: {
@@ -1216,8 +1297,11 @@ async function boot(): Promise<void> {
         photo,
         sound,
         fireflies,
+        leaves: environment.leaves,
+        trample: environment.trample,
         setCycling,
         pickOfferSpot,
+        pickNapSpot,
         setTimeOfDay: (t: number) => setTimeOfDay(t, true),
       },
     });

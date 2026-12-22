@@ -14,9 +14,16 @@
 //      ▲                                                                    │
 //      └──────────── RETURNING ←─(gives up)── BEGGING (sits facing you) ←───┘
 //
-// While sitting at rest (IDLE_STOOP / BEGGING) it can be stroked (setPetting): the ears relax, the
-// eyes squint, and brisk rubbing of the body sets off a scratch-reflex kick. All randomness flows through an
-// injectable RNG so rounds are reproducible in tests yet never canned in the browser.
+// With idle activities on (opt-in via `idleAfter`), the pup also finds things to do by itself after
+// a while at rest: a stroll sniffing the liriope, the shed's corners and the fallen blooms
+// (WANDERING), a nap in a sunny spot (NAPPING: circle, lie down, doze off, wake, stretch),
+// zoomies without the ball, or fetching the ball as above. A leaf blowing across the yard
+// (setLeaf) may be chased and pounced on (LEAF_CHASE). Each ends by ambling home (RETURNING).
+//
+// While sitting at rest (IDLE_STOOP / BEGGING, or lying down for a nap) it can be stroked
+// (setPetting): the ears relax, the eyes squint, and brisk rubbing of the body sets off a
+// scratch-reflex kick. All randomness flows through an injectable RNG so rounds are reproducible
+// in tests yet never canned in the browser.
 //
 // The controller owns the dog's root (world position on the walkable surface + yaw) and emits
 // a GaitCommand per frame. While a ballistic jump is in flight the gait engine moves the root;
@@ -29,13 +36,16 @@ import type { GaitCommand, JumpSpec } from './dogGait.ts';
 import { SHED } from './dimensions.ts';
 import {
   ASIDE_POS,
+  SNIFF_SPOTS,
   STEP_POS,
   VISIBLE_YARD_BOUNDS,
+  YARD_BOUNDS,
   getStepFrontApproach,
   getYardSurface,
   nextWaypointAroundShed,
   resolveYardCollision,
   sampleVisibleYardPoint,
+  sniffStance,
   type XZ,
 } from './yard.ts';
 
@@ -47,7 +57,20 @@ export type DogBehaviorState =
   | 'ZOOMIES'
   | 'DROP_BALL'
   | 'RETURNING'
-  | 'BEGGING';
+  | 'BEGGING'
+  | 'WANDERING'
+  | 'NAPPING'
+  | 'LEAF_CHASE';
+
+/** A leaf blowing about the yard (see setLeaf). */
+export interface LeafSnapshot {
+  /** Changes for every new leaf. */
+  id: number;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  /** Still falling (not yet on the ground). */
+  airborne: boolean;
+}
 
 /** A stroke of the pointer over the pup (see setPetting). */
 export interface PetInput {
@@ -64,6 +87,13 @@ export interface DogBehaviorOptions {
   selfFetchAfter?: number;
   /** Where to bring the ball (in view of the camera), or null if there's nowhere sensible. */
   offerSpot?: (dogPos: THREE.Vector3) => XZ | null;
+  /**
+   * Idle activities: seconds at rest, [min, max], before the pup finds something to do by itself
+   * (default: never; fetching the ball by itself then also waits for `selfFetchAfter`).
+   */
+  idleAfter?: readonly [number, number];
+  /** A sunny spot to nap in (in view of the camera), or null to nap by the steps. */
+  napSpot?: (dogPos: THREE.Vector3) => XZ | null;
 }
 
 export interface BallSnapshot {
@@ -76,6 +106,8 @@ export interface BehaviorCallbacks {
   onCatchBall(): void;
   onDropBall(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   onStartJump(spec: JumpSpec): void;
+  /** Landed on the leaf (pins it to the ground for a moment). */
+  onPounceLeaf?(id: number): void;
 }
 
 export interface DogBehaviorController {
@@ -97,6 +129,14 @@ export interface DogBehaviorController {
   setPetting(pet: PetInput | null): void;
   /** Something to watch for a couple of seconds (the pointer moving near the pup); null clears it. */
   setAttention(point: THREE.Vector3 | null): void;
+  /** Turn the idle activities on / off (only if `idleAfter` was given). */
+  setIdleActivities(on: boolean): void;
+  /** The leaf blowing about the yard right now, or null. Call every frame. */
+  setLeaf(leaf: LeafSnapshot | null): void;
+  /** What the pup is up to by itself, e.g. 'wander:sniff', 'nap:sleep', 'leaf:chase' ('' if nothing). */
+  readonly activity: string;
+  /** Debug / tests: start an idle activity now (only from rest). Returns false if it can't. */
+  startActivity(kind: 'wander' | 'nap' | 'zoomies'): boolean;
   triggerHappy(): void;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
@@ -253,6 +293,58 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let begPoseLeft = 0;
   let begPose: 'tap' | 'bow' = 'tap';
 
+  // Idle activities (see the header)
+  const idleRange = opts.idleAfter ?? null;
+  let idleOn = idleRange !== null;
+  const rollIdle = (): number => (idleRange ? idleRange[0] + rng() * Math.max(0, idleRange[1] - idleRange[0]) : Infinity);
+  /** Time at rest since the last activity (or interaction). */
+  let boredFor = 0;
+  let nextIdleAt = rollIdle();
+  /** 0..1: builds up with running, makes a nap more likely. */
+  let tired = 0;
+  /** Hop-off-the-steps timer (see hopOff). */
+  let hopWait = 0;
+  /** Zoomies for the fun of it (no ball): they end by going home instead of dropping the ball. */
+  let freeZoomies = false;
+  // Nose to the ground
+  let sniffWant = 0;
+  let sniffOn = false;
+  let sniffT = 0;
+  // Wandering: a few stops, each with something to do there
+  type StopAct = 'sniff' | 'look' | 'sit';
+  interface Stop {
+    x: number;
+    z: number;
+    lookX: number;
+    lookZ: number;
+    act: StopAct;
+    dur: number;
+  }
+  const stops: Stop[] = [];
+  let stopIdx = 0;
+  let dwelling = false;
+  let dwellLeft = 0;
+  let legTime = 0;
+  let wanderSpeed = 0.6;
+  // Napping
+  type NapPhase = 'go' | 'circle' | 'down' | 'sleep' | 'wake' | 'stretch';
+  let napPhase: NapPhase = 'go';
+  let napT = 0;
+  let napDur = 0;
+  const napAt = { x: 0, z: 0 };
+  let circleLeft = 0;
+  let circleDir = 1;
+  // Leaf chase
+  let leaf: LeafSnapshot | null = null;
+  let leafDecided = -1;
+  let leafTarget = -1;
+  let leafPhase: 'notice' | 'chase' | 'inspect' = 'notice';
+  let leafT = 0;
+  let leafPhaseT = 0;
+  let noticeDur = 0.5;
+  let pounces = 0;
+  let inspectDur = 2;
+
   const cmd: GaitCommand = {
     speed: 0,
     yawRate: 0,
@@ -267,6 +359,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     kickWeight: 0,
     kickSide: 1,
     headTilt: 0,
+    lieWeight: 0,
+    sleepWeight: 0,
+    sniffWeight: 0,
+    sniffing: false,
   };
   const look = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -470,7 +566,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     return true;
   };
 
-  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING') && jumpLeft <= 0 && !carrying;
+  const lyingDown = (): boolean => state === 'NAPPING' && (napPhase === 'down' || napPhase === 'sleep');
+  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING' || lyingDown()) && jumpLeft <= 0 && !carrying;
 
   const settle = (): void => {
     enter('IDLE_STOOP');
@@ -479,6 +576,172 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     if (!relocating) pantTimer = 4 + rng() * 4;
     relocating = false;
     glanceTimer = 1 + rng() * 2;
+    if (idleRange) {
+      boredFor = 0;
+      nextIdleAt = rollIdle();
+    }
+  };
+
+  /** The things the pup does by itself (they keep the "left alone" clock running). */
+  const onItsOwn = (): boolean =>
+    state === 'WANDERING' || state === 'NAPPING' || state === 'LEAF_CHASE' || (state === 'ZOOMIES' && freeZoomies);
+
+  const resetSniff = (): void => {
+    sniffWant = 0;
+    sniffOn = false;
+    sniffT = 0;
+  };
+
+  /** Sniff in bursts (quick little nose bobs) with pauses between them. */
+  const sniffBursts = (dt: number): void => {
+    sniffT -= dt;
+    if (sniffT <= 0) {
+      sniffOn = !sniffOn;
+      sniffT = sniffOn ? 0.45 + rng() * 0.5 : 0.3 + rng() * 0.9;
+    }
+  };
+
+  /**
+   * Up on the steps at the start of an outing: turn toward the clear ground in front of them
+   * (biased toward where it's heading) and hop down. Returns true while that is still going on.
+   */
+  const hopOff = (dt: number, cb: BehaviorCallbacks, toward: XZ): boolean => {
+    if (!onStep(position)) {
+      hopWait = 0;
+      return false;
+    }
+    if (jumpLeft > 0) return true;
+    brake(dt);
+    hopWait += dt;
+    const front = stepApproach();
+    const bdx = toward.x - front.x;
+    const bdz = toward.z - front.z;
+    const bl = Math.hypot(bdx, bdz) || 1;
+    const to = groundSpot(front.x + (bdx / bl) * 0.35, front.z + Math.max(0.05, (bdz / bl) * 0.35), spot);
+    const err = turnToward(Math.atan2(to.x - position.x, to.z - position.z), 6, dt);
+    if (mobility > 0.9 && (err < 0.5 || hopWait > 0.9)) {
+      hopWait = 0;
+      startJump(cb, to, Math.max(position.y, to.y) + 0.18, 0.42, () => {
+        speed = Math.min(speed, 1);
+      });
+    }
+    return true;
+  };
+
+  const canSelfFetch = (ball: BallSnapshot): boolean => {
+    const bs = getYardSurface(ball.pos.x, ball.pos.z).surface;
+    const ballOnSteps = bs === 'stepHigh' || bs === 'stepLow';
+    const still = ball.state === 'free' && ball.vel.lengthSq() < 0.01;
+    return still && !ballOnSteps && planOffer() && Math.hypot(ball.pos.x - offerSpot.x, ball.pos.z - offerSpot.z) > 1.2;
+  };
+
+  const startSelfFetch = (): void => {
+    ignoredFor = 0;
+    selfFetch = true;
+    chaseTime = 0;
+    perchTime = 0;
+    eagerness = 0.42;
+    excitement = 0.8;
+    enter(onStep(position) ? 'LEAP_OFF_STOOP' : 'CHASING');
+  };
+
+  const startWander = (): void => {
+    stops.length = 0;
+    const pool = SNIFF_SPOTS.slice();
+    let from: XZ = onStep(position) ? stepApproach() : { x: position.x, z: position.z };
+    const n = 3 + Math.floor(rng() * 3);
+    for (let k = 0; k < n; k++) {
+      if (rng() < 0.22 || pool.length === 0) {
+        // Stop somewhere on the lawn to look about (or sit a while)
+        const p = sampleVisibleYardPoint(rng, 1.2, doorsOpen);
+        stops.push({ x: p.x, z: p.z, lookX: p.x, lookZ: p.z, act: rng() < 0.45 ? 'sit' : 'look', dur: 2.5 + rng() * 3.5 });
+        from = p;
+        continue;
+      }
+      // The nearest of a few random candidates: a meander, not a beeline across the yard
+      let best = -1;
+      let bestD = Infinity;
+      for (let c = 0; c < 3; c++) {
+        const i = Math.floor(rng() * pool.length) % pool.length;
+        const d = Math.hypot(pool[i].x - from.x, pool[i].z - from.z);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      }
+      const s = pool.splice(best, 1)[0];
+      const st = sniffStance(s, from, 0.22, DOG_RADIUS, doorsOpen);
+      stops.push({ x: st.x, z: st.z, lookX: s.x, lookZ: s.z, act: 'sniff', dur: 2 + rng() * 3.5 });
+      from = st;
+    }
+    stopIdx = 0;
+    dwelling = false;
+    legTime = 0;
+    wanderSpeed = 0.5 + rng() * 0.3;
+    sitting = false;
+    resetSniff();
+    enter('WANDERING');
+  };
+
+  const startNap = (): void => {
+    const s = opts.napSpot?.(position) ?? null;
+    // Nowhere sunny in view: the warm bricks at the right end of the apron
+    const p = s && Number.isFinite(s.x) && Number.isFinite(s.z) ? s : { x: SHED.brickMaxX - 0.55, z: SHED.halfD + SHED.brickDepth * 0.5 };
+    const r = resolveYardCollision(p.x, p.z, DOG_RADIUS + 0.1, doorsOpen, false);
+    napAt.x = r.x;
+    napAt.z = r.z;
+    napPhase = 'go';
+    napT = 0;
+    resetSniff();
+    enter('NAPPING');
+  };
+
+  const startFreeZoomies = (): void => {
+    freeZoomies = true;
+    startZoomies();
+    zoomieLeft = 4 + rng() * 4;
+  };
+
+  /** Pick something to do after a while at rest. Returns false if nothing suits right now. */
+  const startIdleActivity = (ball: BallSnapshot): boolean => {
+    const choices: Array<[() => void, number]> = [];
+    if (ignoredFor > selfFetchAfter && canSelfFetch(ball)) choices.push([startSelfFetch, 3]);
+    choices.push([startWander, 3]);
+    choices.push([startNap, 1.2 + tired * 4]);
+    if (tired < 0.5) choices.push([startFreeZoomies, 1]);
+    let total = 0;
+    for (const [, w] of choices) total += w;
+    let r = rng() * total;
+    for (const [start, w] of choices) {
+      r -= w;
+      if (r <= 0) {
+        start();
+        return true;
+      }
+    }
+    return false;
+  };
+
+  /** An outing is over: amble home (or now and then, after a stroll, a nap). */
+  const finishOuting = (): void => {
+    resetSniff();
+    if (state === 'WANDERING' && idleOn && rng() < 0.2) {
+      startNap();
+      return;
+    }
+    beginReturn(true);
+  };
+
+  const startLeafChase = (l: LeafSnapshot): void => {
+    leafTarget = l.id;
+    leafPhase = 'notice';
+    leafT = 0;
+    leafPhaseT = 0;
+    noticeDur = 0.35 + rng() * 0.5;
+    pounces = 0;
+    resetSniff();
+    freeZoomies = false;
+    enter('LEAF_CHASE');
   };
 
   const controller: DogBehaviorController = {
@@ -491,6 +754,42 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     get carryingBall() {
       return carrying;
+    },
+    get activity() {
+      switch (state) {
+        case 'WANDERING':
+          return 'wander:' + (stops[stopIdx]?.act ?? '') + (dwelling ? '' : '-go');
+        case 'NAPPING':
+          return 'nap:' + napPhase;
+        case 'LEAF_CHASE':
+          return 'leaf:' + leafPhase;
+        case 'ZOOMIES':
+          return freeZoomies ? 'zoomies' : '';
+        default:
+          return '';
+      }
+    },
+    setIdleActivities(on: boolean) {
+      const want = on && idleRange !== null;
+      if (want === idleOn) return;
+      idleOn = want;
+      boredFor = 0;
+      nextIdleAt = want ? rollIdle() : Infinity;
+      if (!want && onItsOwn() && jumpLeft <= 0) {
+        freeZoomies = false;
+        finishOuting();
+      }
+    },
+    startActivity(kind: 'wander' | 'nap' | 'zoomies') {
+      if (state !== 'IDLE_STOOP' || jumpLeft > 0 || carrying) return false;
+      boredFor = 0;
+      if (kind === 'wander') startWander();
+      else if (kind === 'nap') startNap();
+      else startFreeZoomies();
+      return true;
+    },
+    setLeaf(l: LeafSnapshot | null) {
+      leaf = l && Number.isFinite(l.pos.x) && Number.isFinite(l.pos.y) && Number.isFinite(l.pos.z) ? l : null;
     },
     setDoorsOpen(open: boolean) {
       if (open === doorsOpen) return;
@@ -518,6 +817,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         petOnHead = pet.onHead;
         petRub = clamp(pet.rub, 0, 1);
         ignoredFor = 0;
+        boredFor = 0;
         happyTimer = 0;
         return;
       }
@@ -535,12 +835,38 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         attention.copy(point);
         attentionLeft = 2.2;
         ignoredFor = 0;
+        boredFor = 0;
       } else {
         attentionLeft = 0;
       }
     },
     triggerHappy() {
       ignoredFor = 0;
+      boredFor = 0;
+      if (state === 'NAPPING') {
+        // Woken up (or interrupted on the way): up for a stretch, then home
+        if (napPhase === 'down' || napPhase === 'sleep') {
+          napPhase = 'wake';
+          napT = 0.6;
+          excitement = 0.8;
+        } else if (napPhase === 'go' || napPhase === 'circle') {
+          finishOuting();
+          happyTimer = 2;
+          happyKind = 'wiggle';
+        }
+        return;
+      }
+      if (state === 'WANDERING') {
+        // Look round at you, wiggle, and carry on
+        happyTimer = 1.8;
+        happyKind = 'wiggle';
+        excitement = Math.max(excitement, 0.9);
+        return;
+      }
+      if (state === 'LEAF_CHASE') {
+        burstTimer = 1.0;
+        return;
+      }
       if (state === 'BEGGING') {
         begPose = 'tap';
         begPoseLeft = 1.6;
@@ -568,9 +894,12 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     onBallDragStart(ballPos: THREE.Vector3) {
       ignoredFor = 0;
+      boredFor = 0;
       if (carrying) return;
       selfFetch = false;
       offering = false;
+      freeZoomies = false;
+      resetSniff();
       pendingRelease = false;
       posing = false;
       enter('ANTICIPATING');
@@ -580,9 +909,12 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     onBallReleased(ballPos: THREE.Vector3) {
       ignoredFor = 0;
+      boredFor = 0;
       if (carrying) return;
       selfFetch = false;
       offering = false;
+      freeZoomies = false;
+      resetSniff();
       void ballPos;
       excitement = 1;
       if (jumpLeft > 0) {
@@ -645,6 +977,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       cmd.sitWeight = 0;
       cmd.playBowWeight = 0;
       cmd.tippyTapWeight = 0;
+      cmd.lieWeight = 0;
+      cmd.sleepWeight = 0;
+      cmd.sniffWeight = 0;
+      cmd.sniffing = false;
       cmd.headLookWorld = null;
       cmd.jawOpenRad = carrying ? JAW_CARRY : 0;
       cmd.pantAmount = carrying ? 0 : Math.min(1, pantTimer / 3);
@@ -670,6 +1006,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           cmd.yawRate = yawRate;
           cmd.excitement = excitement;
           if (state === 'ANTICIPATING' && ball.state === 'dragging') cmd.headLookWorld = look.copy(ball.pos);
+          if (state === 'LEAF_CHASE' && leaf && leaf.id === leafTarget) cmd.headLookWorld = look.copy(leaf.pos);
           // Not turning this frame (crouch, or waiting on the engine's touchdown): the next turn
           // spins up from rest under YAW_ACCEL, as on the ground
           if (!turnedThisFrame) turnVel = 0;
@@ -684,6 +1021,25 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       // Ground keeping when walking about (never sink into or float above the surface)
       if (!onStep(position)) position.y = getYardSurface(position.x, position.z).y;
 
+      if (idleRange) {
+        // Running about tires the pup out (a nap gets likelier); it slowly wears off
+        tired = clamp(tired + (speed > 2.5 ? 0.045 : -0.004) * dt, 0, 1);
+        if (idleOn && onItsOwn()) ignoredFor += dt;
+      }
+      // A leaf blowing past: watch it, and maybe chase it (decided once per leaf, when there's a
+      // chance to: at rest, strolling about, or lying awake)
+      if (idleOn && leaf && leaf.id !== leafDecided && !carrying && jumpLeft <= 0 && !petting) {
+        const free =
+          state === 'IDLE_STOOP' || state === 'WANDERING' || (state === 'NAPPING' && (napPhase === 'go' || napPhase === 'circle' || napPhase === 'down'));
+        const inYard =
+          leaf.pos.x > YARD_BOUNDS.minX + 0.3 && leaf.pos.x < YARD_BOUNDS.maxX - 0.3 && leaf.pos.z > YARD_BOUNDS.minZ + 0.3 && leaf.pos.z < YARD_BOUNDS.maxZ - 0.3;
+        if (free && inYard && Math.hypot(leaf.pos.x - position.x, leaf.pos.z - position.z) < 8) {
+          leafDecided = leaf.id;
+          const p = state === 'NAPPING' ? 0.35 : state === 'WANDERING' ? 0.8 : 0.65;
+          if (rng() < p) startLeafChase(leaf);
+        }
+      }
+
       switch (state) {
         case 'IDLE_STOOP': {
           brake(dt);
@@ -693,20 +1049,21 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           const restErr = turnToward(restYaw(), 2.8, dt);
           if (sitting ? restErr > 0.35 : restErr < 0.04) sitting = !sitting;
           cmd.sitWeight = sitting ? 1 : 0;
-          // Left alone for a long while: go and get the ball, and bring it over
-          if (!petting && happyTimer <= 0 && jumpLeft <= 0) ignoredFor += dt;
-          if (ignoredFor > selfFetchAfter) {
-            const bs = getYardSurface(ball.pos.x, ball.pos.z).surface;
-            const ballOnSteps = bs === 'stepHigh' || bs === 'stepLow';
-            const still = ball.state === 'free' && ball.vel.lengthSq() < 0.01;
-            if (still && !ballOnSteps && planOffer() && Math.hypot(ball.pos.x - offerSpot.x, ball.pos.z - offerSpot.z) > 1.2) {
-              ignoredFor = 0;
-              selfFetch = true;
-              chaseTime = 0;
-              perchTime = 0;
-              eagerness = 0.42;
-              excitement = 0.8;
-              enter(onStep(position) ? 'LEAP_OFF_STOOP' : 'CHASING');
+          // Left alone for a long while: go and get the ball, and bring it over (or, with the
+          // idle activities on, find something else to do now and then)
+          if (!petting && happyTimer <= 0 && jumpLeft <= 0) {
+            ignoredFor += dt;
+            if (attentionLeft <= 0) boredFor += dt;
+          }
+          if (idleOn) {
+            if (boredFor > nextIdleAt && jumpLeft <= 0) {
+              boredFor = 0;
+              nextIdleAt = rollIdle();
+              if (startIdleActivity(ball)) break;
+            }
+          } else if (ignoredFor > selfFetchAfter) {
+            if (canSelfFetch(ball)) {
+              startSelfFetch();
               break;
             }
             // Nothing to fetch (or nowhere to bring it): look again in a while
@@ -957,6 +1314,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
         case 'ZOOMIES': {
           excitement = 1;
+          if (freeZoomies && hopOff(dt, cb, maneuverTarget)) break;
           zoomieLeft -= dt;
           maneuverLeft -= dt;
           switch (maneuver) {
@@ -991,6 +1349,14 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               }
               break;
             }
+          }
+          if (zoomieLeft <= 0 && maneuver !== 'joyHop' && freeZoomies) {
+            // Zoomies for the fun of it: puffed out, trot home
+            freeZoomies = false;
+            tired = Math.min(1, tired + 0.35);
+            pantTimer = 6 + rng() * 4;
+            beginReturn(false);
+            break;
           }
           if (zoomieLeft <= 0 && maneuver !== 'joyHop') {
             enter('DROP_BALL');
@@ -1104,13 +1470,250 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           }
           break;
         }
+
+        case 'WANDERING': {
+          // Pottering about: walk from stop to stop, sniffing, looking about or sitting a while
+          excitement = lerp(excitement, happyTimer > 0 ? 1 : 0.45, 1 - Math.exp(-2 * dt));
+          const st = stops[stopIdx];
+          if (!st) {
+            finishOuting();
+            break;
+          }
+          if (hopOff(dt, cb, st)) break;
+          if (happyTimer > 0) {
+            // Clicked: turn round to you and wiggle, then carry on
+            brake(dt);
+            const err = turnToward(Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z), 4, dt);
+            if (err < 0.3 && speed < 0.1) cmd.tippyTapWeight = 1;
+            cmd.headLookWorld = look.copy(cameraPos);
+            cmd.pantAmount = Math.max(cmd.pantAmount, 0.6);
+            resetSniff();
+            break;
+          }
+          legTime += dt;
+          if (!dwelling) {
+            const d = steerTo(st, wanderSpeed, dt, 0.0);
+            // The nose goes down over the last stretch to something worth a sniff
+            sniffWant = st.act === 'sniff' ? 0.75 * smoothstep(0.8, 0.25, d) : 0;
+            cmd.headLookWorld = look.set(st.lookX, position.y + 0.2, st.lookZ);
+            if (d < 0.12 || legTime > 14) {
+              dwelling = true;
+              dwellLeft = st.dur;
+              legTime = 0;
+              glanceTimer = 0.5;
+            }
+          } else {
+            brake(dt);
+            dwellLeft -= dt;
+            const faceYaw = Math.atan2(st.lookX - position.x, st.lookZ - position.z);
+            if (st.act === 'sniff') {
+              // Nose down, working the spot: bursts of sniffs, the head sweeping a little
+              if (Math.hypot(st.lookX - position.x, st.lookZ - position.z) > 0.08) turnToward(faceYaw, 2.5, dt);
+              sniffWant = 1;
+              sniffBursts(dt);
+              const sweep = Math.sin(elapsed * 0.9 + stopIdx) * 0.35;
+              look.set(position.x + Math.sin(yaw + sweep) * 0.6, position.y + 0.2, position.z + Math.cos(yaw + sweep) * 0.6);
+              cmd.headLookWorld = look;
+            } else {
+              resetSniff();
+              if (st.act === 'sit') {
+                // Sit a while facing the yard (toward the camera), watching things
+                const cy = Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z);
+                const err = turnToward(cy, 2.5, dt);
+                if (sitting ? err > 0.5 : err < 0.08) sitting = !sitting;
+                cmd.sitWeight = sitting ? 1 : 0;
+              }
+              glanceTimer -= dt;
+              if (glanceTimer <= 0) {
+                glanceTimer = 1.2 + rng() * 2;
+                const r = rng();
+                glanceAtCamera = r < 0.35;
+                if (!glanceAtCamera) {
+                  if (r < 0.55 && ball.state === 'free') glanceTarget.copy(ball.pos);
+                  else glanceTarget.set(position.x + (rng() - 0.5) * 6, 0.3 + rng() * 1.5, position.z + (rng() - 0.5) * 6);
+                }
+              }
+              cmd.headLookWorld = glanceAtCamera ? look.copy(cameraPos) : look.copy(glanceTarget);
+              if (attentionLeft > 0) cmd.headLookWorld = look.copy(attention);
+            }
+            if (dwellLeft <= 0 && (st.act !== 'sniff' || !sniffOn)) {
+              stopIdx++;
+              dwelling = false;
+              legTime = 0;
+              sitting = false;
+              resetSniff();
+              if (stopIdx >= stops.length) finishOuting();
+            }
+          }
+          cmd.sniffWeight = sniffWant;
+          cmd.sniffing = sniffOn && sniffWant > 0.5;
+          break;
+        }
+
+        case 'NAPPING': {
+          if (hopOff(dt, cb, napAt)) break;
+          napT += dt;
+          switch (napPhase) {
+            case 'go': {
+              excitement = lerp(excitement, 0.35, 1 - Math.exp(-2 * dt));
+              const d = steerTo(napAt, 0.6, dt, 0.0);
+              if (d < 0.1 || napT > 16) {
+                napPhase = 'circle';
+                napT = 0;
+                // Turn round once or twice on the spot before lying down
+                circleLeft = Math.PI * 2 * (0.9 + rng() * 0.9);
+                circleDir = rng() < 0.5 ? -1 : 1;
+              }
+              break;
+            }
+            case 'circle': {
+              brake(dt);
+              const before = yaw;
+              turnToward(yaw + circleDir * 1.2, 2.6, dt);
+              circleLeft -= Math.abs(wrapAngle(yaw - before));
+              cmd.sniffWeight = 0.45;
+              cmd.headLookWorld = look.set(position.x + Math.sin(yaw + circleDir * 0.8) * 0.5, position.y + 0.15, position.z + Math.cos(yaw + circleDir * 0.8) * 0.5);
+              if (circleLeft <= 0 || napT > 6) {
+                napPhase = 'down';
+                napT = 0;
+                napDur = 2.5 + rng() * 3.5;
+                glanceTimer = 1;
+              }
+              break;
+            }
+            case 'down':
+            case 'sleep': {
+              brake(dt);
+              cmd.lieWeight = 1;
+              cmd.pantAmount = 0;
+              const asleep = napPhase === 'sleep';
+              excitement = lerp(excitement, petting ? 0.5 : asleep ? 0.05 : 0.3, 1 - Math.exp(-1.5 * dt));
+              if (asleep) {
+                // Stroking a sleeping pup half-wakes it: drowsy eyes, and it sleeps on afterwards
+                cmd.sleepWeight = petting ? 0.35 : 1;
+                if (petting) napT = Math.min(napT, napDur - 8);
+                if (napT > napDur) {
+                  napPhase = 'wake';
+                  napT = 0;
+                  tired = 0;
+                }
+              } else {
+                glanceTimer -= dt;
+                if (glanceTimer <= 0) {
+                  glanceTimer = 1.5 + rng() * 2.5;
+                  glanceAtCamera = rng() < 0.4;
+                  glanceTarget.set(position.x + (rng() - 0.5) * 5, 0.2 + rng() * 0.6, position.z + (rng() - 0.3) * 5);
+                }
+                cmd.headLookWorld = petting || glanceAtCamera ? look.copy(cameraPos) : look.copy(glanceTarget);
+                if (attentionLeft > 0 && !petting) cmd.headLookWorld = look.copy(attention);
+                if (napT > napDur && !petting && attentionLeft <= 0) {
+                  napPhase = 'sleep';
+                  napT = 0;
+                  napDur = 22 + rng() * 30;
+                }
+              }
+              if (petting) cmd.pantAmount = 0.4 * petW;
+              break;
+            }
+            case 'wake': {
+              // Head up, a look round...
+              brake(dt);
+              cmd.lieWeight = 1;
+              excitement = lerp(excitement, 0.5, 1 - Math.exp(-2 * dt));
+              cmd.headLookWorld = look.copy(cameraPos);
+              if (napT > 1.6) {
+                napPhase = 'stretch';
+                napT = 0;
+              }
+              break;
+            }
+            case 'stretch': {
+              // ...then up, and a long stretch (the play bow), and off home
+              brake(dt);
+              cmd.playBowWeight = napT < 1.7 ? 1 : 0;
+              cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.7, position.z + fwdZ() * 2);
+              if (napT > 2.1) finishOuting();
+              break;
+            }
+          }
+          break;
+        }
+
+        case 'LEAF_CHASE': {
+          leafT += dt;
+          leafPhaseT += dt;
+          const l = leaf && leaf.id === leafTarget ? leaf : null;
+          const outOfYard =
+            !l || l.pos.x < YARD_BOUNDS.minX + 0.2 || l.pos.x > YARD_BOUNDS.maxX - 0.2 || l.pos.z < YARD_BOUNDS.minZ + 0.2 || l.pos.z > YARD_BOUNDS.maxZ - 0.2;
+          if (!l || outOfYard || leafT > 14) {
+            finishOuting();
+            break;
+          }
+          cmd.headLookWorld = look.copy(l.pos);
+          if (leafPhase === 'notice') {
+            // Ears up, head round to it...
+            excitement = lerp(excitement, 0.9, 1 - Math.exp(-4 * dt));
+            brake(dt);
+            if (!onStep(position)) turnToward(Math.atan2(l.pos.x - position.x, l.pos.z - position.z), 4, dt);
+            if (leafPhaseT > noticeDur) {
+              leafPhase = 'chase';
+              leafPhaseT = 0;
+            }
+            break;
+          }
+          if (leafPhase === 'chase') {
+            excitement = 1;
+            if (hopOff(dt, cb, l.pos)) break;
+            const d = Math.hypot(l.pos.x - position.x, l.pos.z - position.z);
+            const lead = clamp(d / 3, 0, 0.6);
+            aim.x = l.pos.x + l.vel.x * lead;
+            aim.z = l.pos.z + l.vel.z * lead;
+            steerTo(aim, clamp(d * 1.3, 1.3, 3.4), dt, 0.2);
+            mouthPos(tmp);
+            const mouthD = Math.hypot(l.pos.x - tmp.x, l.pos.z - tmp.z);
+            const groundY = getYardSurface(l.pos.x, l.pos.z).y;
+            if (mouthD < 0.5 && l.pos.y < groundY + 0.3 && jumpLeft <= 0) {
+              // Pounce: both front paws come down on it
+              const id = l.id;
+              const to = groundSpot(l.pos.x - fwdX() * 0.13, l.pos.z - fwdZ() * 0.13, new THREE.Vector3());
+              startJump(cb, to, Math.max(position.y, to.y) + 0.2, 0.4, () => {
+                cb.onPounceLeaf?.(id);
+                leafPhase = 'inspect';
+                leafPhaseT = 0;
+                inspectDur = 1.4 + rng() * 1.4;
+                pounces++;
+                speed = 0;
+              });
+            }
+            break;
+          }
+          // Inspect the catch: nose down on it; chase again if the wind takes it (a couple of times)
+          brake(dt);
+          excitement = lerp(excitement, 0.75, 1 - Math.exp(-2 * dt));
+          sniffWant = 1;
+          sniffBursts(dt);
+          cmd.sniffWeight = sniffWant;
+          cmd.sniffing = sniffOn;
+          cmd.headLookWorld = look.set(l.pos.x, position.y + 0.2, l.pos.z);
+          const away = Math.hypot(l.pos.x - position.x, l.pos.z - position.z);
+          if (leafPhaseT > inspectDur) {
+            if (away > 0.7 && l.vel.lengthSq() > 0.09 && pounces < 3) {
+              leafPhase = 'chase';
+              leafPhaseT = 0;
+              resetSniff();
+            } else {
+              finishOuting();
+            }
+          }
+          break;
+        }
       }
 
       if (!turnedThisFrame) turnVel = 0;
       if (burstTimer > 0) excitement = 1;
       cmd.speed = speed;
       cmd.yawRate = yawRate;
-      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' ? cmd.sitWeight : 0;
+      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' || state === 'WANDERING' ? cmd.sitWeight : 0;
       cmd.excitement = excitement;
       return cmd;
     },

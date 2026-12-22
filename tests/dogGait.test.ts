@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createDogSkeleton, BONE } from '../src/scene/dogSkeleton.ts';
+import { createDogSkeleton, BONE, NOSE_CENTER } from '../src/scene/dogSkeleton.ts';
 import {
   computeGaitParameters,
   solveTwoBoneIK,
@@ -212,6 +212,31 @@ describe('canine gait biomechanics and analytical IK', () => {
     }
     assert.equal(gait.isJumping, false);
     assert.ok(landingSlip < 0.004, `a landed paw moved ${landingSlip.toFixed(3)} m in one frame`);
+  });
+
+  it('lies down with the belly near the ground, sleeps with the chin on the paws, sniffs with the nose down', () => {
+    const settle = (cmd: GaitCommand, seconds = 4): { nose: THREE.Vector3; thoraxY: number; paws: THREE.Vector3[]; pose: number } => {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      const root = new THREE.Vector3(1, 0, 5);
+      gait.resetFeetToWorld(root, 0.4);
+      let d = gait.update(1 / 60, 0, root, 0.4, cmd, skel);
+      for (let i = 1; i < seconds * 60; i++) d = gait.update(1 / 60, i / 60, root, 0.4, cmd, skel);
+      const nose = new THREE.Vector3(...NOSE_CENTER).applyMatrix4(skel.worldMat[BONE.HEAD_ANCHOR]);
+      const th = new THREE.Vector3();
+      skel.getBoneWorldPos(BONE.THORAX, th);
+      return { nose, thoraxY: th.y, paws: d.footWorldPos.map((p) => p.clone()), pose: gait.poseWeight };
+    };
+    const stand = settle(baseCmd());
+    const lie = settle(baseCmd({ lieWeight: 1 }));
+    const sleep = settle(baseCmd({ lieWeight: 1, sleepWeight: 1 }), 8);
+    const sniff = settle(baseCmd({ sniffWeight: 1 }));
+    assert.ok(lie.pose > 0.95, `poseWeight ${lie.pose}`);
+    assert.ok(lie.thoraxY < stand.thoraxY - 0.08, `chest lowered (${lie.thoraxY.toFixed(3)} vs ${stand.thoraxY.toFixed(3)})`);
+    assert.ok(sleep.nose.y < 0.08, `chin down on the paws (nose ${sleep.nose.y.toFixed(3)})`);
+    assert.ok(lie.nose.y > sleep.nose.y + 0.1, 'head up while lying awake');
+    assert.ok(sniff.nose.y < 0.08, `nose to the ground (${sniff.nose.y.toFixed(3)})`);
+    for (const r of [lie, sleep, sniff]) for (const p of r.paws) assert.ok(Number.isFinite(p.x + p.y + p.z) && p.y < 0.03 && p.y > -0.01, `paw on the ground ${p.y}`);
   });
 
   it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed', () => {

@@ -32,13 +32,15 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/ball.ts` | `BallController` (`'free' \| 'dragging' \| 'carried'`), drag-plane projection, flick/tap handling, analytic bounce/roll physics, drop guide meshes |
 | `src/scene/dogSkeleton.ts` | 25 body + 2 head/jaw bones, rest landmarks, analytic skin weights, FK + bone matrices, two-bone leg IK (`solveLeg`), sit / stand / play-bow poses, head landmarks (`EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `JAW_HINGE`) |
 | `src/scene/dogGait.ts` | Gait oscillator (walk/trot/canter/rotary gallop), stance foot locking + swing arcs, jumps, tippy-taps, tail/ear/tag springs, jaw/pant |
-| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself |
+| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself, idle activities (strolls, naps, zoomies, leaf chases) |
+| `src/scene/blowingLeaves.ts` | Dead leaves falling off the live oak now and then and skittering across the lawn in the gusts (the pup may chase them) |
+| `src/scene/trample.ts` | Interactive grass: a top-down field of where the lawn is pressed flat, read by the grass shader |
 | `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
-| `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors frame sync, offer-spot picker, `?debug` harness |
+| `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors ↔ leaf frame sync, offer-spot and nap-spot pickers, grass stamping, `?debug` harness |
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
 explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
-(`nix develop --command npm test`, 50 tests across all suites).
+(`nix develop --command npm test`, 56 tests across all suites).
 
 ## World facts (Y-up, metres)
 
@@ -163,8 +165,24 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   taps it rides on top of the posed / planted paw and is never written back. `dog.ts` squints the
   eyes with `petWeight` (the eyes are flattened in their sockets; the same trick blinks them every
   2–7 s).
+- **Lying, sleeping, sniffing** (optional `GaitCommand` fields):
+  - `lieWeight` blends in a third pose, `createLiePose()` (sphinx: belly down, elbows down with
+    the forearms flat, hind legs folded beside the flanks, tail along the ground), next to the sit
+    and the play bow. It eases in slowly (2.4 s⁻¹) and out quickly (4.5 s⁻¹); `poseWeight` is
+    `max(sit, bow, lie)`, so a lying pup gets up before it moves. Paws shuffle onto the lying spots
+    like onto the sit's.
+  - `sleepWeight` (only while lying): chest tipped 0.12, neck +0.95 and head +0.38 rad so the chin
+    rests on the fore paws, head rolled a little, ears relaxed, no wag, slower and deeper breaths.
+    `dog.ts` closes the eyes with it (they droop shut over ~1 s, open fast).
+  - `sniffWeight` (standing or ambling): the rig's neck is short, so the chest dips 0.28 rad and the
+    base of the neck slides 5.5 cm down / 3.3 cm forward (the cervical spine stretching) before the
+    neck (+1.15) and head (+0.35) pitch the nose to ~5 cm off the ground just ahead of the fore
+    paws. `sniffing` adds quick 5.5 Hz nose bobs.
+  - Measured (`tests/dogGait.test.ts`): lying lowers the chest > 8 cm; asleep and sniffing the nose
+    is < 8 cm off the ground. Debug poses `lie`, `sleep`, `sniff` (also in `doglab.html`).
 - **Footfall events:** `dog.onFootfall(pos, hind, speed)` fires when a paw's `groundedFeet` flag
-  goes false → true (not in debug poses), `dog.onLand(pos)` when a hop ends.
+  goes false → true (not in debug poses), `dog.onLand(pos)` when a hop ends, `dog.onSniff(nose)`
+  when a burst of sniffs starts, `dog.onLieDown(head)` when it lies down (a contented sigh).
 
 ## Fetch behavior (`dogBehavior.ts`)
 
@@ -235,18 +253,83 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   point that shows in the lower middle of the frame (NDC y −0.66 … −0.22, |x| ≤ 0.6), clear of
   obstacles, off the steps, 1.4–10 m from the camera; none from inside / behind the shed, above
   7 m, in photo mode or in attract mode. From the close pup camera there is no such spot.
+- **Idle activities** (opt-in: `createDogBehavior(rng, { idleAfter: [min, max], napSpot })`;
+  `dog.ts` passes `[14, 32]` s; `dog.setIdleActivities(on)`, on by default in the app, off with
+  `?debug` unless `?idle=on`). After `boredFor` (time at rest without interaction: petting, clicks,
+  grabs and attention reset it) passes a random threshold in that range, the pup picks one of:
+  - *Fetching the ball by itself* (weight 3, only once `ignoredFor` > `selfFetchAfter` and the
+    usual conditions hold).
+  - *A stroll* (`WANDERING`, weight 3): 3–5 stops, each the nearest of three random picks from
+    `SNIFF_SPOTS` in `yard.ts` (the liriope bed, the shed's corners and walls, the apron's end, the
+    fallen blooms) or, 22 %, a random lawn spot to look about or sit at. Walks at 0.5–0.8 m/s with
+    the nose going down over the last 0.8 m (`sniffStance`: 0.22 m back from the spot, pushed clear of
+    obstacles), sniffs 2–5.5 s in bursts (0.45–0.95 s on, 0.3–1.2 s off) with the head sweeping,
+    or looks about / sits facing the camera. A click: it turns to you and wiggles, then carries on.
+    20 % of strolls end in a nap.
+  - *A nap* (`NAPPING`, weight 1.2 + 4 × `tired`): to `napSpot()` (main.ts: a sunny patch in view,
+    see below; null → the right end of the brick apron), turns round on the spot 0.9–1.8 times
+    with the nose down, lies down (`lieWeight`) and looks about for 2.5–6 s, sleeps 22–52 s, wakes
+    (1.6 s), stretches (a 1.7 s play bow) and ambles home. Lying awake or asleep it can be stroked
+    (`canPet`): asleep, a stroke half-wakes it (`sleepWeight` 0.35) and it sleeps on afterwards.
+    A click wakes it (wake → stretch → home); a grab sends it straight into a round of fetch.
+    `tired` builds up while running faster than 2.5 m/s (0.045/s) and wears off (0.004/s).
+  - *Zoomies for the fun of it* (weight 1, not when tired): the usual zoomies maneuvers for 4–8 s
+    without the ball, then a puffed-out gallop home (`tired` + 0.35, panting).
+  - *Chasing a leaf* (`LEAF_CHASE`, event-driven): `setLeaf(leaf)` every frame with the leaf
+    blowing about (`blowingLeaves.ts`). A new leaf within 8 m, inside the yard, is decided on once
+    (chased with p = 0.65 at rest, 0.8 strolling, 0.35 lying awake): it watches for 0.35–0.85 s,
+    then runs at it (1.3–3.4 m/s, leading its drift), pounces when the mouth is within 0.5 m and
+    the leaf below 0.3 m (`cb.onPounceLeaf(id)` → `leaves.pin(id, 2.5)`), sniffs it 1.4–2.8 s, and
+    chases again (up to 3 pounces) if the wind takes it, else ambles home. Gives up after 14 s or
+    if the leaf leaves the yard.
+  - Outings from the step start with a calm hop down toward where they're heading (`hopOff`).
+    Each ends with `RETURNING` (an amble; a gallop after zoomies) and `settle()` re-rolls the
+    threshold. Debug: `startActivity('wander' | 'nap' | 'zoomies')`, `activity` (e.g. `nap:sleep`).
+  - **Nap spots** (`pickNapSpot` in `main.ts`): 48 random visible-yard points; in the sun (a ray
+    toward the sun misses the shed's box and the tree crowns modelled as 7 spheres), scored by
+    distance from the pup plus noise, +20 if off screen (NDC |x| < 0.75, y −0.7 … 0.45). None when
+    the sun is weak or low (dusk / night).
 - Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
 
+## Interactive grass and blowing leaves
+
+- **Trample field** (`trample.ts`): a 512² HalfFloat target over x −7.6 … 8.4, z −5 … 11 (3 cm
+  texels). R = how flat, GB = push direction × R. Each frame (only while something stamped in the
+  last ~56 s) a full-screen multiply fades it (`exp(−dt / 7 s)`, batched to ≤ 30 Hz so half-float
+  steps don't stall) and instanced elliptical stamps blend over it (`SrcAlpha / OneMinusSrcAlpha`,
+  alpha = `1 − exp(−strength · dt)`, soft edge). Stamps: grounded paws on the lawn (r 6.5 cm,
+  9/s, pushed along the pup's motion, splayed outward when still), the lying body (0.17 × 0.3 m
+  oval nest, 3/s), the sitting rump (on the lawn), and the free ball rolling on the lawn faster
+  than 0.25 m/s (`environment.update`). Cost: ~0.03 ms GPU, ≤ 0.1 ms CPU per frame while active;
+  no draw calls in the main passes.
+- **Grass shader:** `tjTrample(rootW)` (vertex texture fetch) lays each blade along the push
+  (+0.35 of its own facing, so trails don't comb the lawn into stripes), lowers it to 22 %, damps
+  its wind by 75 %, and shades it like mowing stripes: paler when lying away from the camera,
+  darker toward it (`1 + flat × (0.2 + 0.3 × away)`). With the field at zero the shader output is
+  unchanged. Honest caveat: on this short dormant lawn the trails read in close and mid shots
+  (pup camera, the attract lawn dolly, walking the camera down) but hardly at all from the front
+  camera 7–10 m away.
+- **Blowing leaves** (`blowingLeaves.ts`): 3 instanced slots using the leaf-litter material and
+  atlas (one extra draw only while a leaf is out). Every 20–60 s (waiting for a gust), a leaf lets
+  go at x −7.4 … −5.6, y 4.2 … 6, z 0.2 … 5.7 (under the live oak's limb, off the left of the front
+  frame), falls at 0.55–0.85 m/s with a sideways flutter, drifts with `windAt()` (the grass
+  shader's gust field) and tumbles; on the ground it skitters in gusts stronger than 0.4, slides
+  along obstacles, and after 45 s still sinks out of sight so the slot can be reused.
+  `leaves.current()` is the newest falling / moving leaf; `pin(id, s)` holds it under a paw.
+  Spawning follows the idle activities switch (`leaves.enabled`).
+
 ## Debug & verification
 
 - `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`,
-  `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `setCycling(on)`, `setTimeOfDay(t)`,
+  `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`,
   `pickOfferSpot()`; `dog.lastCommand` shows the gait command, incl. the petting fields)
   and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`, `startDrag(x, z)`, `moveDrag(x, z)`,
-  `release()`, `setDebugPose(pose, speed?, phase?)` (`sit|stand|playBow|walk|trot|canter|gallop|jump`),
-  `getDrawCalls()`.
+  `release()`, `setDebugPose(pose, speed?, phase?)`
+  (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
+  `startActivity(kind)`, `dropLeaf(x?, y?, z?)`, `setIdle(on)`; `getState()` includes `activity`.
+  `pickNapSpot(dogPos)` is on `__tj`.
 - Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460
   budget); full fetch cycle 9–12 s; clean console.
 - Local-only tooling (git-ignored): `doglab.html` dog-only lab (see `HANDOFF.md`).
