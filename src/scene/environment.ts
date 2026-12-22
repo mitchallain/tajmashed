@@ -295,7 +295,11 @@ export async function createEnvironment(
   });
   treesGroup.add(camellia.group);
 
-  // Camellia blooms on the shrub + fallen on the lawn
+  // Camellia blooms on the shrub + fallen on the lawn (the fallen ones sink under the snow)
+  let bloomMesh: THREE.InstancedMesh | null = null;
+  let fallenBloomsFrom = 0;
+  const fallenBloomY: number[] = [];
+  let bloomSink = 0;
   const bloomGeo = createCamelliaBloomGeometry();
   const bloomMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
@@ -310,6 +314,7 @@ export async function createEnvironment(
       spots.push({ pos: t.pos.clone(), dir: t.dir.clone().add(new THREE.Vector3(0, 0.4, 0.4)).normalize(), s: 1.1 + rng() * 0.5 });
     }
     // fallen blooms scattered on the lawn in front of the shed (IMG_3781)
+    fallenBloomsFrom = spots.length;
     for (const { x, z } of FALLEN_BLOOMS) {
       spots.push({
         pos: new THREE.Vector3(x, 0.03, z),
@@ -334,6 +339,8 @@ export async function createEnvironment(
     blooms.receiveShadow = true;
     blooms.name = 'CamelliaBlooms';
     treesGroup.add(blooms);
+    bloomMesh = blooms;
+    for (let i = fallenBloomsFrom; i < spots.length; i++) fallenBloomY.push(blooms.instanceMatrix.array[i * 16 + 13]);
   }
 
   // D. Sunlit broadleaf evergreen mass on the right (IMG_3781 right edge)
@@ -613,6 +620,16 @@ export async function createEnvironment(
       const a = THREE.MathUtils.clamp(amount, 0, 1);
       ENV_UNIFORMS.uSnow.value = a;
       backdropSnow.value = a;
+      // The fallen blooms are buried as the blanket builds (and come back as it melts)
+      const sink = THREE.MathUtils.smoothstep(a, 0.3, 0.85) * 0.12;
+      if (bloomMesh && (Math.abs(sink - bloomSink) > 2e-4 || (sink === 0 && bloomSink !== 0))) {
+        bloomSink = sink;
+        const arr = bloomMesh.instanceMatrix.array;
+        fallenBloomY.forEach((y, k) => {
+          arr[(fallenBloomsFrom + k) * 16 + 13] = y - sink;
+        });
+        bloomMesh.instanceMatrix.needsUpdate = true;
+      }
     },
     update(dt: number, elapsed: number, doors: DoorState = false, ballBlockers?: readonly BallBlocker[]) {
       ENV_UNIFORMS.uTime.value = elapsed;

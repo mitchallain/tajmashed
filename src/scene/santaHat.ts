@@ -44,7 +44,7 @@ export function createSantaHat(): SantaHat {
   const felt = new THREE.MeshStandardMaterial({ color: 0xa30f19, roughness: 0.88 });
   const fur = new THREE.MeshStandardMaterial({ color: 0xf2f0ec, roughness: 1 });
 
-  const lowerGeo = new THREE.CylinderGeometry(0.023, 0.04, LOWER_H, 18, 3, true);
+  const lowerGeo = new THREE.CylinderGeometry(0.019, 0.04, LOWER_H, 18, 3, true);
   lowerGeo.translate(0, LOWER_H / 2, 0);
   // (with a felt cap over the top of the head inside the brim)
   const crown = new THREE.SphereGeometry(0.04, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -62,7 +62,7 @@ export function createSantaHat(): SantaHat {
   const tipPivot = new THREE.Group();
   tipPivot.position.set(0, LOWER_H - 0.004, 0);
   group.add(tipPivot);
-  const tipGeo = new THREE.CylinderGeometry(0.004, 0.0235, TIP_LEN, 14, 4, true);
+  const tipGeo = new THREE.CylinderGeometry(0.004, 0.0195, TIP_LEN, 14, 4, true);
   tipGeo.translate(0, TIP_LEN / 2, 0);
   const tip = new THREE.Mesh(tipGeo, felt);
   tipPivot.add(tip);
@@ -86,8 +86,12 @@ export function createSantaHat(): SantaHat {
   const qW = new THREE.Quaternion();
   const qInv = new THREE.Quaternion();
   const Y = new THREE.Vector3(0, 1, 0);
-  /** Where the tip leans with nothing moving (hat frame): back and over to the side. */
-  const REST_DIR = new THREE.Vector3(-0.55, 0.45, -0.7).normalize();
+  /**
+   * Where the tip leans with nothing moving (hat frame): over to the pup's right and a little
+   * back, so it flops sideways where the front and pup cameras see it (straight back, the hat
+   * read as a fez from the front).
+   */
+  const REST_DIR = new THREE.Vector3(-0.82, 0.38, -0.42).normalize();
   let init = false;
   let shown = 0;
 

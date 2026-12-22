@@ -354,6 +354,7 @@ async function boot(): Promise<void> {
   const btnCycle = document.getElementById('btn-cycle') as HTMLButtonElement;
   const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
   const btnXmas = document.getElementById('btn-xmas') as HTMLButtonElement;
+  const btnFireflies = document.getElementById('btn-fireflies') as HTMLButtonElement;
   const appEl = document.getElementById('app') as HTMLDivElement;
   const hudPanelEl = document.getElementById('hud-panel') as HTMLElement;
   const qualityPanelEl = document.getElementById('quality-panel') as HTMLElement;
@@ -428,6 +429,35 @@ async function boot(): Promise<void> {
     }
   }
   btnXmas.addEventListener('click', () => setChristmas(!xmas.on));
+
+  // --- Fireflies (F): after dusk, off by default; the choice is remembered ---
+  const FIREFLIES_KEY = 'tajmashed.fireflies.v1';
+  let firefliesOn = false;
+  /** Eases toward firefliesOn so switching them on at night fades them in. */
+  let firefliesFade = 0;
+  function setFireflies(on: boolean, instant = false, save = true): void {
+    firefliesOn = on;
+    if (instant) firefliesFade = on ? 1 : 0;
+    setPressed(btnFireflies, on);
+    if (!save) return;
+    try {
+      localStorage.setItem(FIREFLIES_KEY, on ? 'on' : 'off');
+    } catch {
+      // not persisted
+    }
+  }
+  btnFireflies.addEventListener('click', () => setFireflies(!firefliesOn));
+  {
+    // ?fireflies=on|off for this visit, else the remembered choice
+    const param = urlParams.get('fireflies');
+    let stored = false;
+    try {
+      stored = localStorage.getItem(FIREFLIES_KEY) === 'on';
+    } catch {
+      // storage unavailable: off
+    }
+    setFireflies(param === 'on' || (param !== 'off' && stored), true, false);
+  }
 
   // --- Photo mode (P): depth of field, pause, high-resolution save ---
   /** Photo mode's pause: the simulation (pup, ball, wind, fireflies) stops; the camera still moves. */
@@ -573,6 +603,8 @@ async function boot(): Promise<void> {
       setSound(!soundWanted);
     } else if (key === 'c') {
       setChristmas(!xmas.on);
+    } else if (key === 'f') {
+      setFireflies(!firefliesOn);
     } else if (key === 'p') {
       photo.toggle(true);
     }
@@ -1254,7 +1286,12 @@ async function boot(): Promise<void> {
     environment.trample.update(renderer, dt);
     // While the day cycle runs the sky IBL re-bakes less often (it changes slowly)
     lighting.update(timer.getElapsed(), cycling ? 0.35 : 0.12);
-    fireflies.update(elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.62, 0.86) * (1 - xmas.state.weather));
+    // (wall-clock rate, so the fade also runs while photo mode is paused)
+    firefliesFade = THREE.MathUtils.clamp(firefliesFade + (firefliesOn ? 1 : -1) * wallDt / 1.2, 0, 1);
+    fireflies.update(
+      elapsed,
+      THREE.MathUtils.smoothstep(currentTimeVal, 0.62, 0.86) * (1 - xmas.state.weather) * THREE.MathUtils.smoothstep(firefliesFade, 0, 1),
+    );
 
     if (sound.enabled) {
       sound.setSnow(xmas.cover);
@@ -1367,6 +1404,8 @@ async function boot(): Promise<void> {
         snowState,
         /** Christmas mode on / off (`instant` skips the transitions; not remembered). */
         setChristmas: (on: boolean, instant = false) => setChristmas(on, instant, false),
+        /** Fireflies on / off (`instant` skips the fade; not remembered). */
+        setFireflies: (on: boolean, instant = false) => setFireflies(on, instant, false),
         leaves: environment.leaves,
         trample: environment.trample,
         setCycling,

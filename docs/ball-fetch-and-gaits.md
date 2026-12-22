@@ -348,7 +348,7 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
 
 - `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`,
   `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `xmas`, `snowState`,
-  `setChristmas(on, instant?)`, `leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`,
+  `setChristmas(on, instant?)`, `setFireflies(on, instant?)`, `leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`,
   `pickOfferSpot()`, `pickNapSpot(dogPos)`; `dog.lastCommand` shows the gait command, incl. the
   petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
   `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`

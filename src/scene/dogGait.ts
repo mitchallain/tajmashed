@@ -31,6 +31,7 @@ import {
   type LegSolveSpec,
 } from './dogSkeleton.ts';
 import { getYardSurface } from './yard.ts';
+import { clamp, clamp01, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 
 export { solveTwoBoneIK } from './dogSkeleton.ts';
 
@@ -120,23 +121,6 @@ function mirrorLead(o: Quad<number>): Quad<number> {
 const CANTER_LEFT = mirrorLead(CANTER_RIGHT);
 const GALLOP_LEFT = mirrorLead(GALLOP_RIGHT);
 
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function clamp01(v: number): number {
-  return clamp(v, 0, 1);
-}
-
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-}
-
 function fin(v: number, fallback = 0): number {
   return Number.isFinite(v) ? v : fallback;
 }
@@ -147,10 +131,6 @@ function finite3(v: THREE.Vector3): boolean {
 
 function frac(v: number): number {
   return v - Math.floor(v);
-}
-
-function wrapAngle(a: number): number {
-  return a - Math.PI * 2 * Math.floor((a + Math.PI) / (Math.PI * 2));
 }
 
 interface Regime {

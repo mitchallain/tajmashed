@@ -7,6 +7,7 @@
 // at identity, so bind matrices are pure translations.
 
 import * as THREE from 'three';
+import { smoothstep } from './mathUtil.ts';
 
 export const BODY_BONE_COUNT = 25;
 export const HEAD_BONE_COUNT = 2;
@@ -379,11 +380,6 @@ export function solveLeg(skel: DogSkeletonRuntime, chainIndex: number, spec: Leg
 // ---------------------------------------------------------------------------
 // Analytic skin weights
 // ---------------------------------------------------------------------------
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
-  return t * t * (3 - 2 * t);
-}
-
 function capsuleDist(x: number, y: number, z: number, a: V3, b: V3): number {
   const abx = b[0] - a[0];
   const aby = b[1] - a[1];

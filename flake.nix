@@ -13,9 +13,9 @@
     {
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
+          # (the repo uses npm, which ships with node)
           packages = with pkgs; [
             nodejs_24
-            pnpm
           ];
 
           shellHook = ''

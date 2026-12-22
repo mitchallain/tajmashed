@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { BallController } from './scene/ball';
 import type { DogController } from './scene/dog';
-import { getYardSurface } from './scene/yard';
+import { getYardSurface, resolveYardCollision } from './scene/yard';
 
 // Attract mode: after a while with no input the HUD fades out, letterbox bars slide in and the
 // camera runs a loop of slow cinematic shots (push-in, orbit, a portrait of the pup, a low dolly
@@ -131,6 +131,32 @@ export function createAttractMode(host: AttractHost, idleSeconds: number, fadeEl
     return smoothDog;
   };
 
+  // --- Pup portrait: an arc around the pup, turned so the camera stays out of the shed, the
+  // fences and the snowman (picked when the shot starts; the camera is also pushed clear each
+  // frame as the pup moves) ---
+  const PORTRAIT_R = 1.45;
+  const PORTRAIT_SWING = 0.55;
+  /** Centre of the arc (radians about +y from +z: 0 = between the pup and the front camera). */
+  let portraitYaw = 0;
+  const cameraBlocked = (x: number, z: number): boolean => resolveYardCollision(x, z, 0.3, host.doorsOpen()).hit;
+  const arcClear = (cx: number, cz: number, yaw: number): boolean => {
+    for (let k = 0; k <= 6; k++) {
+      const a = yaw + PORTRAIT_SWING - (2 * PORTRAIT_SWING * k) / 6;
+      if (cameraBlocked(cx + Math.sin(a) * PORTRAIT_R, cz + Math.cos(a) * PORTRAIT_R)) return false;
+    }
+    return true;
+  };
+  const pickPortraitYaw = (): void => {
+    const d = host.dog.group.position;
+    portraitYaw = 0;
+    for (const yaw of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2.1, -2.1, 2.7, -2.7, Math.PI]) {
+      if (arcClear(d.x, d.z, yaw)) {
+        portraitYaw = yaw;
+        return;
+      }
+    }
+  };
+
   const shots: Shot[] = [
     {
       name: 'push-in',
@@ -144,11 +170,15 @@ export function createAttractMode(host: AttractHost, idleSeconds: number, fadeEl
     {
       name: 'pup',
       duration: 10,
+      begin: pickPortraitYaw,
       frame(u, pos, target, dt) {
         const d = trackDog(dt);
         host.dog.getHeadPosition(head);
-        const a = 0.55 - 1.1 * ease(u);
-        pos.set(d.x + Math.sin(a) * 1.45, d.y + 0.42, d.z + Math.cos(a) * 1.45);
+        const a = portraitYaw + PORTRAIT_SWING - 2 * PORTRAIT_SWING * ease(u);
+        pos.set(d.x + Math.sin(a) * PORTRAIT_R, d.y + 0.42, d.z + Math.cos(a) * PORTRAIT_R);
+        const c = resolveYardCollision(pos.x, pos.z, 0.3, host.doorsOpen());
+        pos.x = c.x;
+        pos.z = c.z;
         target.set(d.x, Math.max(d.y + 0.2, head.y - 0.05), d.z);
       },
     },

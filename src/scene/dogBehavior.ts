@@ -38,6 +38,7 @@ import * as THREE from 'three';
 import type { BallState } from './ball.ts';
 import type { GaitCommand, JumpSpec } from './dogGait.ts';
 import { SHED } from './dimensions.ts';
+import { clamp, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 import {
   ASIDE_POS,
   STEP_POS,
@@ -201,23 +202,6 @@ const CLIMB_MID = { x: SHED.steps.centerX + 0.3, y: SHED.steps.midY, z: SHED.hal
 
 type Personality = 'tippyTaps' | 'playBow' | 'bouncyShift' | 'stepDownHop';
 type Maneuver = 'arcSprint' | 'juke' | 'proudTrot' | 'joyHop' | 'playBowTease';
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function wrapAngle(a: number): number {
-  return a - Math.PI * 2 * Math.floor((a + Math.PI) / (Math.PI * 2));
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = clamp((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
 
 function onStep(p: THREE.Vector3): boolean {
   const s = getYardSurface(p.x, p.z).surface;

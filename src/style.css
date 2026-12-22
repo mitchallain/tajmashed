@@ -104,6 +104,7 @@ body,
 /* Only the Show/Hide toggle stays visible while the HUD is hidden */
 .hud-hidden #btn-quality,
 .hud-hidden #btn-xmas,
+.hud-hidden #btn-fireflies,
 .hud-hidden #btn-sound,
 .hud-hidden #btn-photo {
   display: none;
@@ -345,6 +346,14 @@ body,
   gap: 2px;
   font-size: 0.78rem;
   color: rgba(255, 255, 255, 0.92);
+}
+
+label.qp-label {
+  cursor: pointer;
+}
+
+.qp-row-disabled label.qp-label {
+  cursor: default;
 }
 
 .qp-hint {
@@ -761,12 +770,40 @@ body,
 }
 
 /* Narrow screens (all small-viewport overrides live here, after the rules they override) */
+/* The hints stack under the title before the corner buttons reach them */
+@media (max-width: 1060px) {
+  .hud-title .subtitle .hint {
+    display: block;
+    line-height: 1.5;
+  }
+  .hud-title .subtitle .sep {
+    display: none;
+  }
+}
 @media (max-width: 900px) {
   .hud-panel {
     flex-wrap: wrap;
     gap: 10px;
     padding: 9px 12px;
     bottom: 10px;
+  }
+  /* The main HUD stacks its groups as compact rows (label left, controls right), short enough
+     to leave the pup on the step visible from the front camera */
+  #hud-panel {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+  }
+  #hud-panel .control-group {
+    display: grid;
+    grid-template-columns: 5.4rem auto auto;
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 6px;
+  }
+  #hud-panel .slider-row {
+    grid-column: 3;
+    padding-top: 0;
   }
   .hud-title h1 {
     font-size: 1.1rem;
@@ -795,5 +832,9 @@ body,
   }
   .hud-toggle-btn {
     padding: 6px 10px;
+  }
+  /* the day-cycle slider moves under the time buttons */
+  #hud-panel .slider-row {
+    grid-column: 2;
   }
 }

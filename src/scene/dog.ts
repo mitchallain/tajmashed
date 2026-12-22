@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { edgeTable, triTable } from 'three/addons/objects/MarchingCubes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from './noise';
+import { clamp01, smoothstep } from './mathUtil';
 import {
   BODY_BONE_COUNT,
   BALL_SOCKET,
@@ -179,15 +180,6 @@ const IDLE_AFTER: readonly [number, number] = [14, 32];
 // ---------------------------------------------------------------------------
 // Math / noise helpers
 // ---------------------------------------------------------------------------
-function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
-}
-
-function smoothstep(e0: number, e1: number, x: number): number {
-  const t = clamp01((x - e0) / (e1 - e0));
-  return t * t * (3 - 2 * t);
-}
-
 function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }

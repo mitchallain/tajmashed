@@ -5,13 +5,36 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, after session 9):** `master` at `9e3fe48` (Christmas mode + GTAO twig-speck
-fix), not pushed, review pending. The user picked Christmas mode from `TODO.md`'s Feature Ideas
+**State (2026-12-22, after session 10):** `master` at `ce7f693` plus **uncommitted session 10
+polish** in the working tree (see "Session 10" below; ask before committing). Session 9's
+`9e3fe48` (Christmas mode + GTAO twig-speck fix) is not pushed, review pending.
+
+**Session 10 (polish, uncommitted):** the user asked to polish the previous sessions' work and to
+have the fireflies **off by default**.
+- Fireflies: off by default, with a `✦ Fireflies` button (top right) and the `F` key; the choice
+  is stored in `localStorage` (`tajmashed.fireflies.v1`); `?fireflies=on|off` for one visit;
+  they fade in / out over 1.2 s; `__tj.setFireflies(on, instant?)`.
+- Santa hat: the floppy tip now leans to the pup's right (it went straight back, so from the front
+  the hat read as a fez); the cone tapers more.
+- Christmas mode: the fallen camellias sink under the snow as it builds (they sat on top of
+  the blanket) and come back as it melts.
+- Attract mode: the pup portrait turns its arc so the camera stays out of the shed, the fences and
+  the snowman, and pushes the camera clear each frame (a pup behind the shed used to put the
+  camera inside it).
+- HUD on narrow screens: at ≤ 900 px the bottom panel is compact rows (label left, controls
+  right), so the pup on the step stays visible from the front camera; at ≤ 1060 px the hint line
+  stacks under the title instead of running under the corner buttons.
+- Cleanup (behaviour-neutral, §2 item 3): shared `src/scene/mathUtil.ts`; Quality panel labels
+  are `<label>`s (click the text to flip a switch) with hints as `aria-describedby`; `pnpm`
+  dropped from `flake.nix`. The user picked Christmas mode from `TODO.md`'s Feature Ideas
 (toggle only, a full blanket of snow, all the decorations with multicolour bulbs, overcast soft
 light, every pup addition; "yes love it" for the outfit, so a Santa hat was built and a plaid scarf
 kept as an option). Rain and golden-hour light shafts come later.
 
-**Resume with:** user review in a browser of Christmas mode (`C` or the `❄ Christmas` button, top
+**Resume with:** ask whether to commit session 10's polish (suggested message: `polish:
+fireflies off by default, Santa hat, buried blooms, attract portrait, narrow HUD, cleanup`), then
+user review in a browser of the fireflies toggle (`F` at `?time=night`), the narrow HUD (resize
+below 900 px) and Christmas mode (`C` or the `❄ Christmas` button, top
 right, day and night, sounds via `M`, pup snow play & shake-off) plus the pending session 6–8
 reviews below.
 
@@ -23,6 +46,15 @@ request. Session 8 built two of its items (more dog behaviours, interactive gras
 tick them. The user said fireflies and snow don't occur where they live, but to keep the
 fireflies (already built) and keep snow in the list for a possible **Christmas mode**. Don't
 commit `TODO.md`, tick its boxes or rewrite it without asking.
+
+**Checks on the session 10 working tree (all passing):** `npm test` 59/59; `npm run build`
+clean (main chunk 997 KB / 287 KB gzip); `tsc --noUnusedLocals --noUnusedParameters` clean; node
+sims bit-identical to `ce7f693` (`fetchslide.ts`, `idleR.ts` and `snowR.ts` seeds 1–3 × 300 s;
+`snowR.ts` is `snow.ts` with `ROOT`); dog mesh hashes identical to `doghash_postcleanup.json`;
+16/16 scripted fetches with Christmas mode off and on, clean console; frozen-wind screenshots
+against `ce7f693` (fireflies hidden on both) differ only on the pup's animation, the snowflakes
+and the hat; the Quality panel's label click flips its switch; the portrait arc checked with the
+pup behind the shed (camera beside it, not inside).
 
 **Checks (all passing on `9e3fe48`):**
 - `nix develop --command npm test`: 59/59 (`node --test tests/*.test.ts`; 3 new snow tests).
@@ -60,7 +92,8 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
      the scratch-reflex kick; a quick click is still the happy wiggle.
    - Bringing the ball: leave the page alone ~40 s with the ball on the lawn (`?cam=quarter` or
      `front`): the pup fetches it, drops it facing you and sits begging.
-   - Day cycle: the ▶ button left of the time slider (or `?cycle=1`); fireflies after dusk.
+   - Day cycle: the ▶ button left of the time slider (or `?cycle=1`); fireflies after dusk (off
+     by default since session 10: `F` or the `✦ Fireflies` button).
    - Attract mode: 45 s idle (or `?attract=5`); any input ends it and flies the camera back.
    - Photo mode: `P` or the `Photo` button; DOF on the pup or tap to focus, Pause, Save photo.
 1. **User review in the browser (pending)** of both the 2026-12-21 fixes and session 6's
@@ -98,22 +131,21 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
    (`sun.shadow.camera.layers.enable(1)`) with a dilated alpha map would cut the ~0.6 ms more, but
    it changes the dappling. Probably not needed.
 3. **Cleanup items skipped on 2026-12-21** (all behaviour-neutral):
-   - A shared `mathUtil.ts` for the four copies of `clamp` / `lerp` / `smoothstep` / `wrapAngle`
-     (`dog.ts`, `dogGait.ts`, `dogBehavior.ts`, `dogSkeleton.ts`). Don't use
-     `THREE.MathUtils.smoothstep`: its argument order differs.
+   - Done in session 10: `src/scene/mathUtil.ts` (`clamp`, `clamp01`, `lerp`, `smoothstep`,
+     `wrapAngle`) replaces the copies in the dog modules; the Quality panel's labels / hints;
+     `pnpm` out of `flake.nix`. Don't use `THREE.MathUtils.smoothstep` for the GLSL-order one:
+     its argument order differs.
    - Move duplicated measurements into `SHED` in `dimensions.ts`:
      - door-leaf / lite sizes, copied in `interiorLightMask.ts`;
      - step nosing and offsets, copied in `shed.ts`, `yard.ts` and `dogBehavior.ts`;
      - liriope clump positions, copied in `environment.ts` and `yard.ts`.
    - Type-check `tests/`: needs `@types/node` and `"tests"` in the `tsconfig` include.
-   - Quality panel: link hint text with `aria-describedby`, and make row labels clickable
-     (`<label>`).
-   - `flake.nix` installs `pnpm`, but the repo uses npm.
    - `dog.ts`: `MC_NARROW_BAND`'s dense reference branch is dead; `polygonizePlain` bakes fur
      attributes it throws away.
    - The front sheetrock transform could be `scale.z = -1`, but that isn't bit-identical (1e-16
      terms).
-4. Not checked by eye: the merged `@media (max-width: 900px)` CSS on a narrow screen.
+4. Narrow screens were checked in headless Chrome at 1040 / 920 / 760 / 560 / 500 px in session 10
+   (not on a real phone or tablet).
 5. **Visual-fidelity leftovers from session 6** (all optional):
    - The gable transom reads bright warm tan in `IMG_3781` (~0.3 of trim luminance) but dark in
      the render (~0.01). Cause unknown (reflection of the sunlit lawn? light inside?); not chased.
@@ -139,8 +171,9 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
    - Not built from the proposal: a visible moon (the night light comes from behind the front
      camera, so a disc there would rarely be seen), and barking (a synthesised bark risks
      sounding fake).
-   - Attract-mode shots are fixed paths (`src/attract.ts`): the pup portrait follows the pup and
-     could clip into a fence or the shed if it's beside one when the shot starts.
+   - Attract-mode shots are fixed paths (`src/attract.ts`). The pup portrait now picks a clear arc
+     and is pushed out of obstacles (session 10), but a pup running round a corner mid-shot can
+     still be hidden behind the shed for a moment.
    - Petting is mouse/touch only (no keyboard equivalent). The eye squint is subtle at normal
      camera distances.
    - The fireflies' point size is capped at 64 px and they fade out within ~2 m of the lens.
@@ -164,6 +197,8 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
      expect longer on the 2016 MacBook.
    - Bricks along the drip line are only partly snowy (the ragged edge of `tjSnowOpen`).
    - Not built: a plaid scarf for the pup, a lit tree, snow on the pup's coat, breath vapour.
+   - The front step and the brick rows under the front overhang stay bare (`ROOF_COVER`); the
+     snow on the outer brick rows is a shader tint, so the paver joints still show.
    - A `__tj.snowState` debug export was added for testing (fine to keep).
 9. **Session 8 follow-ups** (none blocking):
    - Trample trails barely read from the front camera (short dormant lawn, 3 cm texels, 7–10 m
@@ -353,6 +388,18 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
   and landings in snow, a snap, a shake (coat flaps + tag), the ball's "pumf".
 - Fireflies × (1 − weather); blowing leaves off in Christmas mode.
 
+**Session 10 (polish)**
+- **Fireflies switch (`main.ts`):** `setFireflies(on, instant, save)`; `firefliesFade` eases on
+  wall time (so it also fades while photo mode is paused) and multiplies the dusk ramp × (1 −
+  Christmas weather) passed to `fireflies.update`. Off = `points.visible = false`, no draw.
+- **Buried blooms (`environment.ts`):** `setSnowCover` lowers the fallen-bloom instances (indices
+  from `fallenBloomsFrom`) by `smoothstep(cover, 0.3, 0.85) × 12 cm`, rewriting only their
+  matrices' y when the sink changes.
+- **Narrow HUD (`style.css`):** `#hud-panel` only (the photo bar keeps its layout): each
+  `.control-group` is a 3-column grid at ≤ 900 px (the day slider beside the time buttons, below
+  them at ≤ 560 px). The subtitle's hints are `.hint` spans with `.sep` dots; ≤ 1060 px stacks
+  them.
+
 **Settings (`src/settings.ts`)**
 - Presets Low / Medium / High / Ultra plus per-knob overrides, stored in `localStorage` under
   `tajmashed.quality.v1` as `{ settings, userChosen }`.
@@ -520,6 +567,12 @@ notes):
 - Step files: `pet.json`, `petclose2.json` (kick close-up), `photo*.json`, `attract.json`,
   `selffetch.json`, `sound2.json`, `interact.json` (real-mouse ball drag + dog tap), `pause.json`.
 
+**Session 10 tooling: `/tmp/tjp/`** (local only): `survey*.json`, `hat.json` (head close-ups
+from four sides, Christmas on), `top.json` (top-down on the apron), `ff.json` (fireflies key and
+storage), `att.json` (attract portrait with the pup behind the shed), `qp.json` (Quality panel
+label click), `simab.sh` (node sims against `/tmp/tj-base`). Again: `pkill -f "vite --port 5181"`
+killed its own shell; use `ss -ltnp` to find the PID instead.
+
 **Session 9 tooling: `/tmp/tjx/`** (local only): step files `s1`–`s8.json` for
 `/tmp/tjnew/run.mjs` (Christmas on/off, night, quarter, pup, snow play, shake, toggle timing),
 `follow.js` (as `PRE`: `__follow(dx, dy, dz)` keeps the camera on the pup), `gpu_x.js` (gpu.js that
@@ -551,10 +604,11 @@ for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths
 **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`,
 `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`, `cycle=1` (day
 cycle on), `attract=off|<idle seconds>`, `idle=on|off` (idle activities and blowing leaves; off
-with `debug` unless `on`), `xmas=on|off` (Christmas mode for one visit, not saved).
+with `debug` unless `on`), `xmas=on|off` (Christmas mode for one visit, not saved),
+`fireflies=on|off` (for one visit, not saved; off by default).
 
 **Keys:** `H` toggles the HUD; `Q` toggles the Quality panel; `M` sound; `P` photo mode (`P` / `Esc`
-leave it); `C` toggles Christmas mode.
+leave it); `C` toggles Christmas mode; `F` toggles the fireflies.
 
 ## 6. Repository map
 
@@ -591,6 +645,8 @@ leave it); `C` toggles Christmas mode.
 - `src/scene/dogSkeleton.ts`: rig, IK and poses.
 - `src/scene/dogGait.ts`: gaits, foot locking, jumps, springs.
 - `src/scene/dogBehavior.ts`: fetch state machine and idle activities.
+- `src/scene/mathUtil.ts`: `clamp` / `clamp01` / `lerp` / `smoothstep` / `wrapAngle` for the dog
+  modules.
 - `src/scene/dog.ts`: mesh, fur, skinning, wiring.
 - `src/scene/dogFur.worker.ts`: the fur bake worker.
 - `tests/*.test.ts`: ball, dogBehavior, dogGait, dogSkeleton, settings and yard. Pure modules import
@@ -621,6 +677,11 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-22, session 10 (polish, uncommitted):** fireflies off by default (button, `F`,
+  remembered), Santa hat tip flops sideways, fallen blooms buried by the snow, attract portrait
+  kept out of obstacles, compact HUD on narrow screens, `mathUtil.ts`, Quality panel labels,
+  `pnpm` out of the flake. See §1 for the checks.
 
 - **2026-12-22, session 9 (`9e3fe48`, Christmas mode + GTAO twig fix, pending review):** see §1,
   §2 item 10 and §3 "Session 9". Snow falling from an overcast sky, a blanket on the yard and roof

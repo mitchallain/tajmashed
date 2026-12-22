@@ -89,11 +89,26 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
   const list = el('div', 'qp-list');
   panel.append(list);
 
-  const row = (labelText: string, hint?: string) => {
+  let nextId = 0;
+  /**
+   * A labelled row. With `control` the label is a <label> for it (clicking the text works the
+   * control) and the hint becomes its accessible description.
+   */
+  const row = (labelText: string, hint?: string, control?: HTMLElement) => {
     const r = el('div', 'qp-row');
-    const lab = el('div', 'qp-label');
+    const lab = el(control ? 'label' : 'div', 'qp-label');
     lab.append(el('span', undefined, labelText));
-    if (hint) lab.append(el('small', 'qp-hint', hint));
+    const id = `qp-${nextId++}`;
+    if (control) {
+      control.id = id;
+      (lab as HTMLLabelElement).htmlFor = id;
+    }
+    if (hint) {
+      const h = el('small', 'qp-hint', hint);
+      h.id = `${id}-hint`;
+      lab.append(h);
+      control?.setAttribute('aria-describedby', h.id);
+    }
     r.append(lab);
     list.append(r);
     return r;
@@ -110,6 +125,8 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     const group = el('div', 'qp-seg');
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', labelText);
+    const hintEl = r.querySelector('.qp-hint');
+    if (hintEl) group.setAttribute('aria-describedby', hintEl.id);
     for (const c of choices) {
       const b = el('button', 'qp-seg-btn', c.label);
       b.type = 'button';
@@ -132,8 +149,8 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     /** Greys the switch out when it has no effect (the stored value is kept). */
     enabled?: () => boolean
   ) {
-    const r = row(labelText, hint);
     const input = el('input', 'qp-switch');
+    const r = row(labelText, hint, input);
     input.type = 'checkbox';
     input.setAttribute('role', 'switch');
     input.setAttribute('aria-label', labelText);
@@ -157,9 +174,9 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     format: (v: number) => string,
     hint?: string
   ) {
-    const r = row(labelText, hint);
-    const wrap = el('div', 'qp-slider');
     const input = el('input');
+    const r = row(labelText, hint, input);
+    const wrap = el('div', 'qp-slider');
     input.type = 'range';
     input.min = String(min);
     input.max = String(max);
