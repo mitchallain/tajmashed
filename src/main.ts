@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SHED } from './scene/dimensions';
 import { createTextures } from './scene/textures';
 import { createShed } from './scene/shed';
-import { createDog } from './scene/dog';
+import { createDog, startDogFurBake } from './scene/dog';
 import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
@@ -47,6 +47,40 @@ function showFatalError(message: string): never {
   throw new Error(message);
 }
 
+/**
+ * Compile every material in the scene with the shader variants the composer actually uses: the
+ * scene is drawn into an HDR render target, so three picks programs without tone mapping / sRGB
+ * output (OutputPass applies those). Compiling against the canvas would build unused variants.
+ */
+function compileForComposer(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): Promise<unknown> {
+  const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  const previous = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  // compileAsync builds the programs synchronously; the promise only waits for the driver
+  const ready = renderer.compileAsync(scene, camera);
+  renderer.setRenderTarget(previous);
+  return ready.finally(() => target.dispose());
+}
+
+/** Compile what's in the scene so far and upload its material textures (overlaps the fur bake). */
+async function warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): Promise<void> {
+  const ready = compileForComposer(renderer, scene, camera);
+  const seen = new Set<THREE.Texture>();
+  scene.traverse((obj) => {
+    const material = (obj as THREE.Mesh).material;
+    if (!material) return;
+    for (const m of Array.isArray(material) ? material : [material]) {
+      for (const v of Object.values(m)) {
+        if (v instanceof THREE.Texture && !seen.has(v)) {
+          seen.add(v);
+          renderer.initTexture(v);
+        }
+      }
+    }
+  });
+  await ready;
+}
+
 /** Toggle-button state: the `.active` style plus `aria-pressed` for assistive tech. */
 function setPressed(btn: HTMLElement, on: boolean): void {
   btn.classList.toggle('active', on);
@@ -56,6 +90,10 @@ function setPressed(btn: HTMLElement, on: boolean): void {
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 async function boot(): Promise<void> {
+  // The dog's marching-cubes fur bake is the biggest CPU stage: it runs in a worker while the
+  // renderer, shed and yard are built here, and createDog() picks it up below
+  const dogFur = startDogFurBake();
+
   // ===========================================================================
   // 1. RENDERER, SETTINGS, SCENE, CAMERA & CONTROLS
   // ===========================================================================
@@ -116,23 +154,20 @@ async function boot(): Promise<void> {
   await loader.step(0.18, 'Framing the shed');
   const shed = createShed(textures);
 
-  // The dog's marching-cubes fur bake is the biggest CPU stage; it reports sub-steps
-  const dogSteps = ['Brushing the tail', 'Combing the beard', 'Fluffing the ears'];
-  await loader.step(0.27, 'Grooming the pup');
-  const dog = await createDog(async (label) => {
-    const i = label ? dogSteps.indexOf(label) : -1;
-    await loader.step(0.27 + (0.25 * (i + 1)) / (dogSteps.length + 1), label ?? 'Grooming the pup');
-  });
-
   const yardSteps = ['Growing the pecan', 'Leafing out the oaks', 'Planting the tree line', 'Raking the leaves'];
-  await loader.step(0.53, 'Mowing the lawn');
+  await loader.step(0.27, 'Mowing the lawn');
   const environment = await createEnvironment(textures, async (label) => {
     const i = label ? yardSteps.indexOf(label) : -1;
-    await loader.step(0.53 + (0.19 * (i + 1)) / (yardSteps.length + 1), label ?? 'Planting the yard');
+    await loader.step(0.27 + (0.33 * (i + 1)) / (yardSteps.length + 1), label ?? 'Planting the yard');
   });
 
   scene.add(environment.group);
   scene.add(shed.group);
+
+  // While the fur worker finishes: compile the shed/yard shaders and upload their textures
+  await loader.step(0.62, 'Grooming the pup');
+  const [fur] = await Promise.all([dogFur, warmUp(renderer, scene, camera)]);
+  const dog = await createDog(fur);
   scene.add(dog.group);
 
   // ===========================================================================
@@ -577,7 +612,7 @@ async function boot(): Promise<void> {
   // background and the loader keeps animating instead of the first frame freezing the page.
   await loader.step(0.78, 'Switching on the lights');
   const compileStart = performance.now();
-  await renderer.compileAsync(scene, camera);
+  await compileForComposer(renderer, scene, camera);
   console.debug(`[tajmashed] shaders compiled in ${(performance.now() - compileStart).toFixed(0)} ms`);
 
   window.addEventListener('resize', () => quality.resize());

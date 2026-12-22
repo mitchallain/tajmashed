@@ -51,9 +51,6 @@ export interface DogController {
   update: (dt: number, elapsed: number, ball?: BallSnapshot, cameraPos?: THREE.Vector3, cb?: DogFetchCallbacks) => void;
 }
 
-/** Awaited between build stages so the loading screen can paint. */
-export type YieldFn = (label?: string) => Promise<void>;
-const noYield: YieldFn = () => Promise.resolve();
 
 // Scruffy corgi/terrier mix modeled after IMG_2428.jpeg, IMG_3534.jpeg and IMG_3781.heic:
 // - Long, low body with short sturdy legs, sitting with the back sloping down to the rump.
@@ -296,12 +293,36 @@ const MC_LIPSCHITZ = 1.6;
 // sign-only block across the surface
 const MC_EDGE_MARGIN = 2;
 
+/** Baked fur mesh as plain typed arrays (transferable from the bake worker). */
+export interface FurMeshData {
+  position: Float32Array;
+  normal: Float32Array;
+  color: Float32Array;
+  furLength: Float32Array;
+  furComb: Float32Array;
+  furGrizzle: Float32Array;
+  index: Uint16Array | Uint32Array;
+}
+
+function furMeshGeometry(d: FurMeshData): THREE.BufferGeometry {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(d.color, 3));
+  geometry.setAttribute('furLength', new THREE.BufferAttribute(d.furLength, 1));
+  geometry.setAttribute('furComb', new THREE.BufferAttribute(d.furComb, 3));
+  geometry.setAttribute('furGrizzle', new THREE.BufferAttribute(d.furGrizzle, 1));
+  geometry.setIndex(new THREE.BufferAttribute(d.index, 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 /**
  * Polygonize an SDF and bake fur attributes per vertex. `strides` selects levels of detail
  * extracted from the same field: 1 = full resolution, 2 = every other lattice node (1/4 of the
  * triangles, used for distant fur shells).
  */
-function polygonizeFurLods(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake, strides: number[]): THREE.BufferGeometry[] {
+function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake, strides: number[]): FurMeshData[] {
   const nx = Math.ceil((max[0] - min[0]) / cell) + 1;
   const ny = Math.ceil((max[1] - min[1]) / cell) + 1;
   const nz = Math.ceil((max[2] - min[2]) / cell) + 1;
@@ -363,7 +384,7 @@ function polygonizeFurLods(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: F
     }
   }
 
-  const extract = (stride: number): THREE.BufferGeometry => {
+  const extract = (stride: number): FurMeshData => {
     const c = cell * stride;
     const cnx = Math.floor((nx - 1) / stride) + 1;
     const cny = Math.floor((ny - 1) / stride) + 1;
@@ -466,22 +487,22 @@ function polygonizeFurLods(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: F
       furGrizzle[v] = sample.grizzle;
     }
 
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    geometry.setAttribute('furLength', new THREE.BufferAttribute(furLength, 1));
-    geometry.setAttribute('furComb', new THREE.BufferAttribute(furComb, 3));
-    geometry.setAttribute('furGrizzle', new THREE.BufferAttribute(furGrizzle, 1));
-    geometry.setIndex(indices);
-    geometry.computeBoundingSphere();
-    return geometry;
+    return {
+      position: new Float32Array(positions),
+      normal: new Float32Array(normals),
+      color: colors,
+      furLength,
+      furComb,
+      furGrizzle,
+      // Same index width three.js picks for a plain index array
+      index: vertexCount > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
+    };
   };
   return strides.map(extract);
 }
 
 function polygonizeFur(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake): THREE.BufferGeometry {
-  return polygonizeFurLods(sdf, min, max, cell, bake, [1])[0];
+  return furMeshGeometry(polygonizeFurLodData(sdf, min, max, cell, bake, [1])[0]);
 }
 
 function polygonizePlain(sdf: Sdf, min: Vec3, max: Vec3, cell: number): THREE.BufferGeometry {
@@ -1980,32 +2001,20 @@ function buildTailTuftCards(): TuftCardSpec[] {
 // ---------------------------------------------------------------------------
 // Dog assembly
 // ---------------------------------------------------------------------------
-export async function createDog(yieldTo: YieldFn = noYield): Promise<DogController> {
-  const root = new THREE.Group();
-  root.name = 'CorgiTerrierPup';
+// ---------------------------------------------------------------------------
+// Harness layout + fur bake (DOM-free: also runs in the bake worker, dogFur.worker.ts)
+// ---------------------------------------------------------------------------
+interface HarnessLayout {
+  neckPoints: THREE.Vector3[];
+  girthPoints: THREE.Vector3[];
+  sternumPoints: THREE.Vector3[];
+  neckFront: THREE.Vector3;
+  chestFwd: THREE.Vector3;
+}
 
-  const skeleton = createDogSkeleton();
-  const gait = createDogGaitEngine();
-  const behavior = createDogBehavior();
-  root.position.copy(behavior.position);
-  root.rotation.y = behavior.yaw;
-
-  const bodySkin: SkinBinding = { uniform: { value: skeleton.boneMatrices }, count: BODY_BONE_COUNT, key: 'body25' };
-  const headSkin: SkinBinding = { uniform: { value: skeleton.headBoneMatrices }, count: HEAD_BONE_COUNT, key: 'head2' };
-
-  const furTime = { value: 0 };
-  const furShellCount = { value: FUR_SHELL_COUNT };
-  const furredParts: FurredPart[] = [];
-  const tuftTexture = createFurTuftTexture();
-  const bodyDepth = createSkinnedDepthMaterial(bodySkin);
-  const headDepth = createSkinnedDepthMaterial(headSkin);
-
-  // Model frame of the rig (skinned meshes live here; bone matrices are in this frame)
-  const bodyRig = new THREE.Group();
-  bodyRig.name = 'DogBodyRig';
-  root.add(bodyRig);
-
-  // --- Map the seated harness layout onto the standing rest body ---
+/** Strap paths on the standing rest body, laid out where they sit on the seated pup (IMG_3534). */
+function computeHarnessLayout(): HarnessLayout {
+  // Map the seated harness layout onto the standing rest body
   const sitSkel = createDogSkeleton();
   applyPoseToSkeleton(sitSkel, createSitPose());
   const blendSit = (x: number, y: number, z: number, out: THREE.Matrix4): THREE.Matrix4 => {
@@ -2068,20 +2077,163 @@ export async function createDog(yieldTo: YieldFn = noYield): Promise<DogControll
     sternumSamples.push({ origin: chestCore, direction: [p.x - chestCore[0], p.y - chestCore[1], p.z - chestCore[2]] });
   }
   const sternumPoints = strapPath(bodySdf, sternumSamples, false);
+  return { neckPoints, girthPoints, sternumPoints, neckFront, chestFwd };
+}
+
+export type DogFurPartId = 'body' | 'head' | 'earL' | 'earR';
+/** Per part: [full-resolution, stride-2 coarse] meshes. */
+export type DogFurBake = Record<DogFurPartId, FurMeshData[]>;
+
+interface FurPartSpec {
+  sdf: Sdf;
+  min: Vec3;
+  max: Vec3;
+  cell: number;
+  bake: FurBake;
+}
+
+const DOG_FUR_PARTS: DogFurPartId[] = ['body', 'head', 'earL', 'earR'];
+
+function furPartSpecs(harness: HarnessLayout): Record<DogFurPartId, FurPartSpec> {
+  const ear = (side: number): FurPartSpec => ({
+    sdf: earSdf(side),
+    min: [side > 0 ? -0.015 : -0.048, -0.108, -0.04],
+    max: [side > 0 ? 0.048 : 0.015, 0.02, 0.045],
+    cell: 0.0024,
+    bake: createEarBake(side),
+  });
+  return {
+    body: {
+      sdf: bodySdf,
+      min: [-0.125, -0.004, -0.44],
+      max: [0.125, 0.33, 0.155],
+      cell: 0.004,
+      bake: createStandingBodyBake([...harness.neckPoints, ...harness.girthPoints, ...harness.sternumPoints]),
+    },
+    head: { sdf: headSdf, min: [-0.075, -0.035, -0.06], max: [0.075, 0.1, 0.12], cell: 0.0025, bake: createHeadBake() },
+    earL: ear(1),
+    earR: ear(-1),
+  };
+}
+
+const NO_HARNESS: HarnessLayout = { neckPoints: [], girthPoints: [], sternumPoints: [], neckFront: new THREE.Vector3(), chestFwd: new THREE.Vector3() };
+
+/** Marching cubes + fur attribute bake for the given furred parts (the slow part of building the dog). */
+export function bakeDogFur(parts: readonly DogFurPartId[] = DOG_FUR_PARTS): Partial<DogFurBake> {
+  // Only the body bake needs the harness layout (to tint fur under the straps)
+  const specs = furPartSpecs(parts.includes('body') ? computeHarnessLayout() : NO_HARNESS);
+  const out: Partial<DogFurBake> = {};
+  for (const id of parts) {
+    const p = specs[id];
+    out[id] = polygonizeFurLodData(p.sdf, p.min, p.max, p.cell, p.bake, [1, 2]);
+  }
+  return out;
+}
+
+/** Buffers to transfer (not copy) when posting a bake from the worker. */
+export function dogFurTransferables(bake: Partial<DogFurBake>): ArrayBuffer[] {
+  const list: ArrayBuffer[] = [];
+  for (const lods of Object.values(bake)) {
+    for (const d of lods) {
+      for (const a of [d.position, d.normal, d.color, d.furLength, d.furComb, d.furGrizzle, d.index]) list.push(a.buffer as ArrayBuffer);
+    }
+  }
+  return list;
+}
+
+/**
+ * Start the fur bake in module workers (body | head + ears in parallel) so the shed and yard can
+ * be built meanwhile; falls back to baking on the main thread if workers are unavailable or fail.
+ */
+export function startDogFurBake(): Promise<DogFurBake> {
+  const groups: DogFurPartId[][] =
+    typeof navigator !== 'undefined' && (navigator.hardwareConcurrency ?? 2) >= 4 ? [['body'], ['head', 'earL', 'earR']] : [DOG_FUR_PARTS];
+  return Promise.all(groups.map(bakeInWorker)).then((results) => Object.assign({}, ...results) as DogFurBake);
+}
+
+function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
+  const onMainThread = (): Promise<Partial<DogFurBake>> => new Promise((resolve) => setTimeout(() => resolve(bakeDogFur(parts)), 0));
+  if (typeof Worker === 'undefined') return onMainThread();
+  return new Promise((resolve) => {
+    let worker: Worker | undefined;
+    let settled = false;
+    const fallback = (reason: unknown): void => {
+      if (settled) return;
+      settled = true;
+      worker?.terminate();
+      console.warn(`Dog fur bake worker failed (${parts.join(', ')}); baking on the main thread.`, reason);
+      void onMainThread().then(resolve);
+    };
+    try {
+      worker = new Worker(new URL('./dogFur.worker.ts', import.meta.url), { type: 'module' });
+    } catch (err) {
+      fallback(err);
+      return;
+    }
+    worker.onmessage = (e: MessageEvent<Partial<DogFurBake> | { error: string }>) => {
+      if ('error' in e.data) {
+        fallback(e.data.error);
+        return;
+      }
+      settled = true;
+      worker?.terminate();
+      resolve(e.data);
+    };
+    worker.onerror = (e) => {
+      e.preventDefault();
+      fallback(e.message);
+    };
+    worker.onmessageerror = (e) => fallback(e);
+    worker.postMessage(parts);
+  });
+}
+
+/**
+ * Build the dog. `fur` is the marching-cubes bake, normally started early with startDogFurBake()
+ * so it runs in a worker while the rest of the scene is built.
+ */
+export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogFur() as DogFurBake): Promise<DogController> {
+  const root = new THREE.Group();
+  root.name = 'CorgiTerrierPup';
+
+  const skeleton = createDogSkeleton();
+  const gait = createDogGaitEngine();
+  const behavior = createDogBehavior();
+  root.position.copy(behavior.position);
+  root.rotation.y = behavior.yaw;
+
+  const bodySkin: SkinBinding = { uniform: { value: skeleton.boneMatrices }, count: BODY_BONE_COUNT, key: 'body25' };
+  const headSkin: SkinBinding = { uniform: { value: skeleton.headBoneMatrices }, count: HEAD_BONE_COUNT, key: 'head2' };
+
+  const furTime = { value: 0 };
+  const furShellCount = { value: FUR_SHELL_COUNT };
+  const furredParts: FurredPart[] = [];
+  const tuftTexture = createFurTuftTexture();
+  const bodyDepth = createSkinnedDepthMaterial(bodySkin);
+  const headDepth = createSkinnedDepthMaterial(headSkin);
+
+  // Model frame of the rig (skinned meshes live here; bone matrices are in this frame)
+  const bodyRig = new THREE.Group();
+  bodyRig.name = 'DogBodyRig';
+  root.add(bodyRig);
+
+  const harnessLayout = computeHarnessLayout();
+  const { neckPoints, girthPoints, sternumPoints, neckFront, chestFwd } = harnessLayout;
+  // Bake closures for the scruff cards (cheap); the meshes themselves come from the fur bake
+  const specs = furPartSpecs(harnessLayout);
+  const furBake = await fur;
 
   // --- BODY (torso, legs and tail in one GPU-skinned mesh) ---
   const bodyWeights: WeightFn = (x, y, z) => computeBodySkinWeights(x, y, z);
-  const bodyBake = createStandingBodyBake([...neckPoints, ...girthPoints, ...sternumPoints]);
-  const bodyLods = polygonizeFurLods(bodySdf, [-0.125, -0.004, -0.44], [0.125, 0.33, 0.155], 0.004, bodyBake, [1, 2]);
+  const bodyBake = specs.body.bake;
+  const bodyLods = furBake.body.map(furMeshGeometry);
   const bodyGeometry = bodyLods[0];
   furredParts.push(
-    createFurredPart('DogBody', bodyLods, 0.004, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin), bodyRig, {
+    createFurredPart('DogBody', bodyLods, specs.body.cell, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin), bodyRig, {
       weightFn: bodyWeights,
       depth: bodyDepth,
     })
   );
-
-  await yieldTo('Brushing the tail');
 
   const bodyTuftMaterial = createTuftCardMaterial(tuftTexture, furTime, bodySkin);
   addTuftMesh(
@@ -2137,8 +2289,6 @@ export async function createDog(yieldTo: YieldFn = noYield): Promise<DogControll
   tag.position.set(0, -0.019, tagRestZ);
   tagPivot.add(tag);
 
-  await yieldTo('Combing the beard');
-
   // --- HEAD (skull + articulated lower jaw) ---
   const headPivot = new THREE.Group();
   headPivot.name = 'DogHeadPivot';
@@ -2148,11 +2298,11 @@ export async function createDog(yieldTo: YieldFn = noYield): Promise<DogControll
   headPivot.add(headModel);
 
   const headWeights: WeightFn = (x, y, z) => computeHeadSkinWeights(x, y, z);
-  const headBake = createHeadBake();
-  const headLods = polygonizeFurLods(headSdf, [-0.075, -0.035, -0.06], [0.075, 0.1, 0.12], 0.0025, headBake, [1, 2]);
+  const headBake = specs.head.bake;
+  const headLods = furBake.head.map(furMeshGeometry);
   const headGeometry = headLods[0];
   furredParts.push(
-    createFurredPart('DogHead', headLods, 0.0025, createFurSkinMaterial(headSkin), createFurShellMaterial(furTime, furShellCount, headSkin), headModel, {
+    createFurredPart('DogHead', headLods, specs.head.cell, createFurSkinMaterial(headSkin), createFurShellMaterial(furTime, furShellCount, headSkin), headModel, {
       weightFn: headWeights,
       depth: headDepth,
     })
@@ -2251,8 +2401,6 @@ export async function createDog(yieldTo: YieldFn = noYield): Promise<DogControll
   ballSocket.position.set(BALL_SOCKET[0], BALL_SOCKET[1], BALL_SOCKET[2]);
   headModel.add(ballSocket);
 
-  await yieldTo('Fluffing the ears');
-
   // --- EARS: long shaggy drop ears turned slightly forward to frame the face ---
   const earSkinMaterial = createFurSkinMaterial();
   const earShellMaterial = createFurShellMaterial(furTime, furShellCount);
@@ -2263,17 +2411,11 @@ export async function createDog(yieldTo: YieldFn = noYield): Promise<DogControll
     earPivot.position.set(side * EAR_ROOT[0], EAR_ROOT[1], EAR_ROOT[2]);
     earPivot.rotation.y = -side * 0.38;
     headModel.add(earPivot);
-    const earBake = createEarBake(side);
-    const earLods = polygonizeFurLods(
-      earSdf(side),
-      [side > 0 ? -0.015 : -0.048, -0.108, -0.04],
-      [side > 0 ? 0.048 : 0.015, 0.02, 0.045],
-      0.0024,
-      earBake,
-      [1, 2]
-    );
+    const earId: DogFurPartId = side > 0 ? 'earL' : 'earR';
+    const earBake = specs[earId].bake;
+    const earLods = furBake[earId].map(furMeshGeometry);
     const earGeometry = earLods[0];
-    furredParts.push(createFurredPart(side > 0 ? 'DogEarLeft' : 'DogEarRight', earLods, 0.0024, earSkinMaterial, earShellMaterial, earPivot));
+    furredParts.push(createFurredPart(side > 0 ? 'DogEarLeft' : 'DogEarRight', earLods, specs[earId].cell, earSkinMaterial, earShellMaterial, earPivot));
     addTuftMesh(
       side > 0 ? 'DogEarLeftTufts' : 'DogEarRightTufts',
       [
