@@ -436,6 +436,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       legs[c].lift.copy(legs[c].plant);
       legs[c].planted = true;
       legs[c].idleSwingT = -1;
+      legs[c].poseStep = 0;
     }
   };
 
@@ -1027,6 +1028,9 @@ export function createDogGaitEngine(): DogGaitEngine {
 
         // Pose blending (sit / play bow) in the model frame
         let poseLift = 0;
+        // A shuffle onto the pose spot only lasts while standing still in the pose; an interrupted
+        // one must not carry its length into the next (its first frame would pop the paw up)
+        if (poseW <= 1e-3 || moving || jumpU >= 0 || leg.idleSwingT >= 0) leg.poseStep = 0;
         if (poseW > 1e-3) {
           const tw = bowW / Math.max(1e-3, sitW + bowW);
           tmp.copy(sit.paw[c]).lerp(bow.paw[c], tw);

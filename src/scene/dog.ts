@@ -2176,9 +2176,18 @@ export function startDogFurBake(): Promise<DogFurBake> {
 }
 
 function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
-  const onMainThread = (): Promise<Partial<DogFurBake>> => new Promise((resolve) => setTimeout(() => resolve(bakeDogFur(parts)), 0));
+  const onMainThread = (): Promise<Partial<DogFurBake>> =>
+    new Promise((resolve, reject) =>
+      setTimeout(() => {
+        try {
+          resolve(bakeDogFur(parts));
+        } catch (err) {
+          reject(err);
+        }
+      }, 0)
+    );
   if (typeof Worker === 'undefined') return onMainThread();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let worker: Worker | undefined;
     let settled = false;
     const fallback = (reason: unknown): void => {
@@ -2186,7 +2195,7 @@ function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
       settled = true;
       worker?.terminate();
       console.warn(`Dog fur bake worker failed (${parts.join(', ')}); baking on the main thread.`, reason);
-      void onMainThread().then(resolve);
+      void onMainThread().then(resolve, reject);
     };
     try {
       worker = new Worker(new URL('./dogFur.worker.ts', import.meta.url), { type: 'module' });
@@ -2536,10 +2545,12 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       let vx = (mx - blockerPrevMid.x) / dt;
       let vz = (mz - blockerPrevMid.z) / dt;
       const sp = Math.hypot(vx, vz);
-      if (!Number.isFinite(sp) || sp > 6) {
-        const k = Number.isFinite(sp) ? 6 / sp : 0;
-        vx *= k;
-        vz *= k;
+      if (!Number.isFinite(sp)) {
+        vx = 0;
+        vz = 0;
+      } else if (sp > 6) {
+        vx *= 6 / sp;
+        vz *= 6 / sp;
       }
       ballBlocker.vx = vx;
       ballBlocker.vz = vz;

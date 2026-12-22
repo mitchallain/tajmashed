@@ -210,8 +210,6 @@ export function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext, en
 export interface LoadedSettings {
   settings: QualitySettings;
   userChosen: boolean;
-  /** True when nothing was stored yet (preset came from GPU detection). */
-  firstVisit: boolean;
 }
 
 export function loadSettings(detectedTier: QualityPresetId): LoadedSettings {
@@ -224,14 +222,13 @@ export function loadSettings(detectedTier: QualityPresetId): LoadedSettings {
         return {
           settings: sanitize(parsed.settings, fallback),
           userChosen: parsed.userChosen === true,
-          firstVisit: false,
         };
       }
     }
   } catch {
     // corrupted JSON or storage disabled: fall through to detection
   }
-  return { settings: fallback, userChosen: false, firstVisit: true };
+  return { settings: fallback, userChosen: false };
 }
 
 export function saveSettings(settings: QualitySettings, userChosen: boolean): void {
@@ -240,14 +237,6 @@ export function saveSettings(settings: QualitySettings, userChosen: boolean): vo
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
   } catch {
     // storage full / disabled (private mode): settings simply won't persist
-  }
-}
-
-export function clearSettings(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // ignore
   }
 }
 

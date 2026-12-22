@@ -508,6 +508,9 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           cmd.yawRate = yawRate;
           cmd.excitement = excitement;
           if (state === 'ANTICIPATING' && ball.state === 'dragging') cmd.headLookWorld = look.copy(ball.pos);
+          // Not turning this frame (crouch, or waiting on the engine's touchdown): the next turn
+          // spins up from rest under YAW_ACCEL, as on the ground
+          if (!turnedThisFrame) turnVel = 0;
           return cmd;
         }
       }
@@ -777,7 +780,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           } else {
             brake(dt);
             dropTimer += dt;
-            cmd.jawOpenRad = 0.45 * (1 - dropTimer / 0.22);
+            cmd.jawOpenRad = Math.max(0, 0.45 * (1 - dropTimer / 0.22));
             cmd.headLookWorld = look.copy(ball.pos);
             excitement = 1;
             if (dropTimer >= 0.22) beginReturn(false);

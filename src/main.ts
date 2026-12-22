@@ -13,7 +13,6 @@ import { createSettingsPanel } from './ui/settingsPanel';
 import { QualityManager } from './quality';
 import {
   PRESET_ORDER,
-  clearSettings,
   detectGpu,
   loadSettings,
   presetFromUrl,
@@ -127,7 +126,6 @@ async function boot(): Promise<void> {
   // ?quality=low|medium|high|ultra overrides for this visit only (never saved)
   const urlPreset = presetFromUrl(urlParams);
   if (urlPreset) settings = settingsFromPreset(urlPreset, settings.showStats);
-  if (stored.firstVisit && !urlPreset) saveSettings(settings, false);
 
   const scene = new THREE.Scene();
   scene.environmentIntensity = 0.9;
@@ -222,7 +220,6 @@ async function boot(): Promise<void> {
     gpuName: gpu.renderer,
     onChange: (next) => applySettings(next, true),
     onReset: () => {
-      clearSettings();
       userChosen = false;
       applySettings(settingsFromPreset(gpu.tier, settings.showStats), false);
       saveSettings(settings, false);
@@ -369,6 +366,11 @@ async function boot(): Promise<void> {
       const presetVal = TIME_PRESETS[key];
       setPressed(btn, Math.abs(currentTimeVal - presetVal) < 0.14);
     });
+    const activePreset = document.querySelector<HTMLButtonElement>('[data-time][aria-pressed="true"]');
+    timeSlider.setAttribute(
+      'aria-valuetext',
+      activePreset?.textContent?.trim() || `${Math.round(currentTimeVal * 100)}% through the day`
+    );
   }
 
   function setDoorsState(open: boolean): void {
@@ -420,11 +422,13 @@ async function boot(): Promise<void> {
   function toggleHud(): void {
     const hidden = appEl.classList.toggle('hud-hidden');
     btnToggleHud.textContent = hidden ? 'Show UI' : 'Hide UI';
+    (document.getElementById('hud-panel') as HTMLElement).inert = hidden;
     if (hidden) panel.toggle(false);
   }
 
   btnToggleHud.addEventListener('click', toggleHud);
   window.addEventListener('keydown', (e) => {
+    if (e.repeat) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

@@ -45,6 +45,7 @@ export function createLoader(): Loader {
     if (pct) pct.textContent = `${Math.round(current * 100)}%`;
     if (text !== undefined && label) label.textContent = text;
     root?.setAttribute('aria-valuenow', String(Math.round(current * 100)));
+    root?.setAttribute('aria-valuetext', `${label?.textContent ?? ''} ${Math.round(current * 100)}%`);
   };
 
   return {
@@ -66,6 +67,8 @@ export function createLoader(): Loader {
     },
     fail(message) {
       root?.classList.add('failed');
+      root?.removeAttribute('role');
+      label?.setAttribute('role', 'alert');
       if (label) label.textContent = message;
       if (pct) pct.textContent = '';
     },

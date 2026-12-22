@@ -180,6 +180,10 @@ export class QualityManager {
     if (!prev || prev.ambientOcclusion !== next.ambientOcclusion) this.setAo(next.ambientOcclusion);
     if (!prev || prev.bloom !== next.bloom) this.setBloom(next.bloom);
     if (!prev || prev.shadows !== next.shadows) this.setShadows(next.shadows);
+    if (!next.showStats) {
+      this.gpuSamples.length = 0;
+      this.stats.gpuMs = null;
+    }
   }
 
   setBloomStrength(strength: number): void {

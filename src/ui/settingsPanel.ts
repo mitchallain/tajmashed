@@ -168,12 +168,16 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     input.setAttribute('aria-label', labelText);
     const out = el('output', 'qp-value');
     input.addEventListener('input', () => {
-      out.textContent = format(Number(input.value));
+      const text = format(Number(input.value));
+      out.textContent = text;
+      input.setAttribute('aria-valuetext', text);
     });
     input.addEventListener('change', () => set(Number(input.value)));
     syncers.push(() => {
       input.value = String(get());
-      out.textContent = format(get());
+      const text = format(get());
+      out.textContent = text;
+      input.setAttribute('aria-valuetext', text);
     });
     wrap.append(input, out);
     r.append(wrap);

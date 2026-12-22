@@ -339,6 +339,8 @@ export function createBall(textures: TextureBundle): BallController {
   group.add(guide);
 
   const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, -1, 0)]);
+  // Written in place each frame (Line.computeLineDistances would allocate a new attribute/GPU buffer)
+  lineGeo.setAttribute('lineDistance', new THREE.Float32BufferAttribute([0, 0], 1));
   const lineMat = new THREE.LineDashedMaterial({
     color: 0xfaf6ee,
     dashSize: 0.055,
@@ -599,7 +601,9 @@ export function createBall(textures: TextureBundle): BallController {
         pos.setXYZ(0, phys.pos.x, Math.max(top, bottom), phys.pos.z);
         pos.setXYZ(1, phys.pos.x, bottom, phys.pos.z);
         pos.needsUpdate = true;
-        line.computeLineDistances();
+        const lineDist = lineGeo.getAttribute('lineDistance') as THREE.BufferAttribute;
+        lineDist.setX(1, Math.max(top, bottom) - bottom);
+        lineDist.needsUpdate = true;
         lineMat.opacity = 0.8 * guideFade;
         const height = Math.max(0, top - surfY);
         shadow.position.set(phys.pos.x, surfY + 0.008, phys.pos.z);

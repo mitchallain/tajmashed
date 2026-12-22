@@ -91,11 +91,19 @@ export function installInteriorLightMask(): void {
   if (installed) return;
   installed = true;
   const pars = THREE.ShaderChunk.lights_pars_begin;
+  // A re-evaluated module (fresh flag) may meet an already patched chunk
+  if (pars.includes('tjInteriorLightVisibility')) return;
   const hook = 'light.visible = ( light.color != vec3( 0.0 ) );';
   const pointStart = pars.indexOf('void getPointLightInfo');
   const hookAt = pars.indexOf(hook, pointStart);
-  if (pointStart < 0 || hookAt < 0) {
-    console.warn('[tajmashed] interior light mask: three.js point-light chunk changed; not installed');
+  const spotStart = pars.indexOf('void getSpotLightInfo', pointStart);
+  if (
+    pointStart < 0 ||
+    hookAt < 0 ||
+    (spotStart >= 0 && hookAt > spotStart) ||
+    !pars.slice(pointStart, hookAt).includes('geometryPosition')
+  ) {
+    console.error('[tajmashed] interior light mask: three.js point-light chunk changed; not installed');
     return;
   }
   THREE.ShaderChunk.lights_pars_begin =

@@ -5,6 +5,7 @@ import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { mergeStaticMeshes } from './merge';
 import { installInteriorLightMask, setInteriorLightDoorOpening } from './interiorLightMask';
+import { DOOR_MAX_ANGLE } from './yard';
 
 export interface ShedController {
   group: THREE.Group;
@@ -1983,7 +1984,6 @@ export function createShed(textures: TextureBundle): ShedController {
   // =========================================================================
   let doorsOpen = false;
   let doorOpenProgress = 0;
-  const maxDoorAngle = Math.PI * 0.62;
 
   const controller: ShedController = {
     group,
@@ -2030,11 +2030,9 @@ export function createShed(textures: TextureBundle): ShedController {
       } else {
         doorOpenProgress = target;
       }
-      // Smooth ease curve
-      const eased =
-        doorOpenProgress * doorOpenProgress * (3 - 2 * doorOpenProgress);
-      leftDoorPivot.rotation.y = -eased * maxDoorAngle;
-      rightDoorPivot.rotation.y = eased * maxDoorAngle;
+      const eased = THREE.MathUtils.smoothstep(doorOpenProgress, 0, 1);
+      leftDoorPivot.rotation.y = -eased * DOOR_MAX_ANGLE;
+      rightDoorPivot.rotation.y = eased * DOOR_MAX_ANGLE;
       setInteriorLightDoorOpening(eased);
       setInteriorCastShadow(doorsOpen || doorOpenProgress > 0);
     },
