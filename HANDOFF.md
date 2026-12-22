@@ -1,259 +1,405 @@
 # Session Handoff — Taj Ma-Shed (Three.js 3D Showcase)
 
-## Start Here (Next Session)
-**State:** `master` at the fifth session's cleanup commits (`a01e02d` fixes + a11y, the `chore: remove dead code…` commit right after it: dead code / docs). The fourth session's fixes are committed as `2ae47c3` (GTAO skinned pre-pass), `0ef46a2` (interior light mask) and `2cdb6c3` (gait + behaviour); each commit typechecks and passes its tests on its own. `TODO.md` is uncommitted: it has the user's own edits (don't commit them or tick boxes without asking). Checks on the working tree: `nix develop --command npm test` → **45/45**, `npm run build` clean, `tsc --noEmit --noUnusedLocals --noUnusedParameters` clean.
+Interactive Three.js (r187, TypeScript, Vite) showcase of the user's backyard shed ("Taj Ma-Shed")
+with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard ball.
+
+## 1. Start Here
+
+**State (2026-12-22, end of session 6):** `master` at the `docs: refresh handoff …` commit right
+after `b4bd6ea` (the visual-fidelity fixes), not pushed. The working tree is clean apart from
+`TODO.md`, which has **the user's own uncommitted edits**. Don't commit or rewrite it, or tick its
+boxes, without asking.
+
+**Checks (all passing on `master`):**
+- `nix develop --command npm test`: 45/45 (`node --test tests/*.test.ts`).
+- `nix develop --command npm run build`: clean (`tsc --noEmit && vite build`; only the usual
+  chunk-size warning).
+- `nix develop --command npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: clean.
 
 **Next steps, in order:**
-1. The user still hasn't checked the fourth session's fixes by eye: `?cam=pup` (click the pup, drag the ball while it sits, throw it and watch it climb back), then `?time=night&cam=quarter`. They should tick the `TODO.md` boxes or say you can.
-2. Then the old backlog below (MacBook test, etc.).
+1. **User review in the browser (pending)** of both the 2026-12-21 fixes and session 6's
+   `b4bd6ea`. Every open item in `TODO.md` except the MacBook test is fixed and committed
+   (`2ae47c3`, `0ef46a2`, `2cdb6c3`; "doors wait for the dog" in `51b6f80`). Suggested check:
+   - `?cam=pup`: click the pup a few times (hop / wiggle / bow), drag the ball around while it
+     sits, then throw it and watch it climb back onto the step in two hops.
+   - `?time=night&cam=quarter`: no interior-light glints on the roof, trims, corner boards or
+     the recessed transom pediment.
+   - `?doors=open`: the threshold is one clean white sill (it used to z-fight).
+   - `?cam=quarter` / `?cam=front`: window and door glass reads dark, like `IMG_3781`.
+   - Open and close the doors from inside: the room dims smoothly as they shut.
 
-### What the fifth session did (2026-12-21)
-- Committed the fourth session's work in three commits (above).
-- `docs/ball-fetch-and-gaits.md` updated: `aoMaterial` pre-pass, turn-in-place stepping, pose gating / mobility, posing / sit hysteresis, jump touchdown locking, the two-hop return climb, `getSettings` in the `?debug` list. `package.json` gained `npm test` (`node --test tests/*.test.ts`).
-- **Before/after check of the light mask** (`7e7d4b1` vs `2cdb6c3`, wind frozen): interior day / golden / night are unchanged (diff = GTAO edge noise only). At night the mask also removes the leak through the left wall onto the gravel and lawn beside the shed and onto the corner trims and rake (intended).
-- **Cleanup pass (`a01e02d` + the `chore` commit after it):** five read-only reviews, then fixes on disjoint file sets. Bugs fixed:
-  - The main-thread fur-bake fallback now rejects on error (it could hang `createDog` forever).
-  - The drag guide no longer calls `computeLineDistances()` every frame (which made a new GPU buffer each frame).
-  - The ball-blocker velocity guard no longer writes NaN.
-  - Settings are no longer saved twice at boot (`clearSettings` / `firstVisit` removed).
-  - Holding H or Q no longer auto-repeat toggles the HUD or panel.
-  - GPU stats reset when the overlay is turned off.
-  - The light-mask hook can't match `getSpotLightInfo`, logs `console.error` if it doesn't patch, and is idempotent on the chunk text.
-  - `shed.ts` uses `DOOR_MAX_ANGLE` from `yard.ts` instead of its own copy.
-  - Behaviour: `turnVel` is zeroed on in-flight frames (no stale turn rate after a hop). Gait: a stale `poseStep` is reset (it could pop a paw ~1.7 cm on an interrupted pose shuffle).
-  - Accessibility: the hidden HUD is `inert`; the loader error is a `role=alert`; sliders have `aria-valuetext`.
-- Dead code and allocation cleanup:
-  - Removed: `TREES` collision circles (outside `YARD_BOUNDS`, never hit), the moss texture kind, `setGrassLodDistance`, `getBoneWorldMatrix`, unused `ShedController` members, `statWorst`, `jump.yaw`, the `crossed` card parameter, `ballHitTarget` (use `environment.ball.hitTarget`).
-  - Hot-path allocations removed in gait, behaviour, `solveLeg` and gait parameters.
-  - Shared helpers: `blendBoneMatrices`, `tailZone` exported from `dogSkeleton.ts`.
-  - Stale comments fixed.
-  - New test: `gait.poseWeight` (45 total).
-- **Verified:** dog mesh hashes (`doghash.js`, fine + coarse LOD) bit-identical before/after; screenshots vs `2cdb6c3` with wind frozen (front, quarter, pup, night, golden, interior, doors open) differ only by GTAO noise and the tail wag; 16 scripted fetches all caught and the pup got home each time (8.7–17.2 s), console clean. Not checked by eye: the merged `@media (max-width: 900px)` CSS on a narrow screen.
-- **Review items deliberately skipped** (could do later): shared `mathUtil.ts` for the four `clamp` / `smoothstep` copies; door-leaf / lite measurements duplicated in `interiorLightMask.ts` and step measurements duplicated in `shed.ts` / `yard.ts` / `dogBehavior.ts` (move into `SHED` in `dimensions.ts`); liriope clump positions duplicated in `environment.ts` / `yard.ts`; type-checking `tests/` (needs `@types/node` + `tsconfig` include); hint text not linked to controls in the Quality panel (`aria-describedby`) and row labels not clickable; `pnpm` in `flake.nix` though the repo uses npm; `MC_NARROW_BAND`'s dense reference branch; `polygonizePlain` computing unused fur attributes; front sheetrock transform (simplifying it isn't bit-identical).
+   The user ticks the `TODO.md` boxes, or says you can.
+2. **Test on the 2016 MacBook Pro** (the user doesn't have it at hand yet). Check preset
+   auto-detect in Chrome and Safari; an Intel Mac in Safari should start on **Low**, because there's
+   no ASTC. Also check FPS with the stats overlay (`Q` → "Show frame rate") and load time, then
+   tune `PRESETS` / `detectGpu` in `src/settings.ts`. Consider committing the profiling harness as
+   `scripts/profile.mjs` first (it lives in `/tmp` today, see §5).
+3. Optional backlog (§2).
 
-### What the fourth session did (2026-12-21, committed as `2ae47c3`, `0ef46a2`, `2cdb6c3`)
-Each issue was reproduced first, in headless Chrome or in a node simulation of `dogBehavior` + `dogGait` (scratch scripts in `/tmp/tjsim/`, see Profiling harness).
-- **"The dog is see-through"**: GTAO's normal/depth pre-pass draws the scene with one override `MeshNormalMaterial`, which can't do our custom GPU skinning, so the skinned dog meshes were `noAO` (left out of the pre-pass). The AO of whatever was behind the dog (the step edge, the door sill) was then multiplied onto the dog's pixels, and you could see the step line through its legs. Fix: `createSkinnedNormalMaterial(skin)` in `dog.ts` (a MeshNormalMaterial with `injectSkinning`, `allowOverride = false`). Body skin, head skin and harness carry it as `userData.aoMaterial` instead of `noAO`. `quality.ts` swaps it in around GTAO's `_overrideVisibility` / `_restoreVisibility`, which bracket only the normal pass. Fur shells and tufts stay `noAO`. Side effects: the dog now gets real AO and leaves contact AO on the step. Two more programs compile on the first frame, the same way GTAO's own normal programs already do.
-- **"Clicking the dog makes it levitate"**: in `dogGait.ts` the tippy-tap paw lift was added to `pawM` *before* the sit/bow pose writeback (`toWorld(pawM, leg.plant)`). Each frame the lift was saved into the planted paw, and the terrain term `bodyY += avg(plant.y) − rootY` then raised the whole body, up to about 20 cm above the step. It happened whenever taps started while the sit was still fading out (the click's 'wiggle', the post-hop wiggle, ANTICIPATING tippy taps). Fix: the taps are applied after the pose blend and never written back.
-- **"The dog slides when you pick up the ball"** (several causes, all fixed):
-  - The gait treated turning on the spot as standing still, so planted paws were dragged by the slip clamp or pinned to the pose. Now `stepSpeed = max(speedS, |yawRateS| × TURN_STEP_RADIUS 0.3)` drives the stride cycle, `moving` and the duty factor. `predictLanding` also leads the yaw by half a stance.
-  - The behaviour turned at full rate instantly. `turnToward` now has an angular acceleration limit (`YAW_ACCEL` 30 rad/s², `turnVel`) and decelerates into the target heading.
-  - The behaviour turned or walked while the body was still folded into a sit/bow. `behavior.update(..., poseWeight)` (new optional 7th arg, fed from the new `gait.poseWeight`) sets `mobility = 1 − smoothstep(0.03, 0.3, poseWeight)`, which scales turning and speed. It is forced to 1 in flight.
-  - ANTICIPATING held a play bow / tippy taps while turning or trotting. It now poses only once stopped and facing the ball (`posing` hysteresis: start at err < 0.12 with `turnVel` < 0.15, keep until err > 0.9 or speed > 0.3). The ZOOMIES bow tease and the idle happy bow are gated on heading the same way.
-  - The idle sit now has hysteresis (`sitting`: sits at err < 0.04, gets up at > 0.35).
-  - Gait details: no slip clamp while standing posed; posed paws glide at most `POSE_GLIDE_SPEED` 0.3 m/s and lift in a small arc (`poseStep`); a paw still finishing a step lands on its posed spot; an over-stretched planted paw steps out instead of being dragged; idle re-centring steps can run on a diagonal pair at once.
-- **"The animation getting back on the step needs work"**: the old single long leap from the lawn landed facing the door with the front paws over the riser. The pup then spun about 2 rad on the spot with its paws skating, and slid into the sit. Now (`RETURNING`, doors closed): steer to `CLIMB_FROM` on the bricks off the steps' right end, make a diagonal hop onto the low step at `CLIMB_MID`, pause 0.14 s, hop up to `STEP_POS` (landing heading ≈ −2.2), step round with the turn-in-place gait to the resting heading −0.82, then sit. Jump fixes in the gait:
-  - Reach and tuck now settle by touchdown (u = 0.84), and the paws stay where they touch down. They used to ride the model frame, skid about 7 cm back, then snap to neutral at the end.
-  - Hind push-off ends at u = 0.25 (was 0.3).
-  - Airborne paws ease out from their lift-off spot (`jumpLiftU`).
-  - Paws that were mid-stride when the jump started stay up (`jumpFromAir`) instead of snapping back to their old plant.
-  - In flight the behaviour turns only after take-off (24 % of the hop).
-  - Measured in the node sim, total planted-paw slide near the steps on a return dropped from 30–40 cm to 2–10 cm.
-- **"Strange specular on the roof at night"**: the interior `PointLight` (no shadows) lit every outside surface that faced it, through the walls: the roof ribs, rake trim, eave returns, soffits, corner trims, and the step and pup through the closed doors. New `src/scene/interiorLightMask.ts`, installed first thing in `createShed`, patches `ShaderChunk.lights_pars_begin` so `getPointLightInfo` multiplies by `tjInteriorLightVisibility()`. That function is a Cyrus–Beck entry test of the shell (wall box + two roof planes + floor). Outside fragments see the light only through front-wall openings: the window, the transom, the door lites (×0.85), and the doorway × door opening. The door opening is a `tjInteriorLight` vec4 uniform added to `ShaderLib.{standard,physical,lambert,phong,toon}` with a **shared Float32Array** (`cloneUniforms` copies typed arrays by reference), set from `shed.update` via `setInteriorLightDoorOpening(eased)`. It assumes the interior light is the only PointLight. With the doors open, the light now spills out of the doorway onto the step and bricks.
-- New tests (44 total): turn on the spot without slip, tippy taps don't ratchet, the hop landing doesn't skid. The old code fails all three (slid 0.63 m, rose 0.52 m, moved 44 mm). Also: the behaviour gets up before turning and doesn't pose while turning, and the return climbs in two hops (low step, then `STEP_POS`) and sits at the resting heading.
+**Working agreements:**
+- Ask before committing or pushing.
+- Reproduce a bug before fixing it (headless Chrome or the node sim, §5).
+- Prove "no visual change" claims: dog mesh hashes plus a frozen-wind screenshot diff against the
+  base commit.
 
-### Backlog
-1. ~~User's new `TODO.md` items~~: all fixed in the fourth session and committed, awaiting the user's review. "Opening the doors should wait until the dog leaves the step" was done in the third session.
-2. **Try it on the 2016 MacBook Pro** (user doesn't have it at hand right now). Check preset auto-detect in Chrome and Safari (an Intel Mac in Safari should start on **Low**: no ASTC), FPS with the stats overlay, and load time; tune `PRESETS` / `detectGpu`. Consider committing the profiling harness as `scripts/profile.mjs` first.
-3. **More load time (optional).** Ready is ~0.79 s (prod, RTX). The main thread still waits ~250 ms at "Grooming the pup" for the body fur worker. Ideas: split the body bake across workers by z-slab, or cache the bake buffers in IndexedDB keyed by a build hash.
-4. **Leaf shadows, further (optional, visual change).** After this session they cost ~0.58 ms at High (was ~1.67). A sparser shadow proxy on layer 1 (`sun.shadow.camera.layers.enable(1)`; three's `WebGLShadowMap` then uses the shadow camera's layers) with a dilated alpha map would cut more, but changes the dappling. Probably not needed.
-5. Not worth doing now: dog router per-frame allocations; bundle splitting; a bark tube LOD (bark is only ~0.3 ms); sorting leaf cards per camera for the main pass (untested).
-6. Remaining known limitations: see `docs/ball-fetch-and-gaits.md` (ball floats ~100–150 px above the cursor while dragging from the front camera; door keep-outs are circles, not leaves; doors only wait for the pup when opening; only the dog's body blocks the ball).
+## 2. Backlog (optional, nothing blocking)
 
-### What the last session did (2026-12-21, third session: `4996070`, `51b6f80`)
-**Leaf shadow / foliage cost (lossless):**
-- **Cards trimmed to their texture's alpha hull** (`alphaHullUV` / `computeAlphaHull` in `foliage.ts`): convex hull of every texel with alpha > 8 (+4 px margin), simplified to ≤ 8 vertices by extending neighbouring edges (only grows, stays inside the unit square), cached per texture. `createCardGeometry(w, h, crossed, outline)` builds each quad as that polygon on the same plane as the old bent quad (that quad only had vertices at x = ±w/2, so its surface is the plane z = −w/10 + 0.06y). Card area kept: live oak 36 %, right tree 46 %, camellia 69 %, background 42 %, pecan fern/moss 51–65 %. Every pass that rasterises cards (shadow map, depth pre-pass, colour) skips the transparent part. +~110k triangles (fans), no draw-call change.
-- **Leaf casters sorted front-to-back toward the light** (`sortInstancesToward` in `foliage.ts`; `environment.syncSun` re-sorts when the sun/moon direction moves > ~6°, ~0.7 ms CPU for all ~10k instances). Matrices, instance colours and every instanced attribute (`aCanopyN`) are permuted together; the pre-pass child shares them. The shadow map is order-independent, but the GPU's coarse depth test then rejects most of the hidden crown.
-- The leaf shadow cost was **pure fill** (solid untextured cards cost the same as alpha-tested ones; cost scales with shadow-map size), which is why trimming and ordering work and a cheaper shader wouldn't.
-- Measured (RTX 3070 Ti, GPU held at max clock, see Profiling): High shadow pass 1.81 → 0.72 ms, whole frame 4.46–5.09 → 3.13–3.29 ms; Medium 2.38 → 2.02; Low 1.73 → 1.63 (front camera). Screenshots vs the previous build with wind frozen (afternoon, golden, night, top-down) differ only by GTAO noise and the dog.
+1. **Load time.** Ready ≈ 0.79 s (prod, RTX). The main thread still waits ~250 ms at "Grooming the
+   pup" for the body fur worker. Ideas: split the body bake across workers by z-slab, or cache the
+   bake buffers in IndexedDB keyed by a build hash.
+2. **Leaf shadows, further** (visual change). A sparser shadow proxy on layer 1
+   (`sun.shadow.camera.layers.enable(1)`) with a dilated alpha map would cut the ~0.6 ms more, but
+   it changes the dappling. Probably not needed.
+3. **Cleanup items skipped on 2026-12-21** (all behaviour-neutral):
+   - A shared `mathUtil.ts` for the four copies of `clamp` / `lerp` / `smoothstep` / `wrapAngle`
+     (`dog.ts`, `dogGait.ts`, `dogBehavior.ts`, `dogSkeleton.ts`). Don't use
+     `THREE.MathUtils.smoothstep`: its argument order differs.
+   - Move duplicated measurements into `SHED` in `dimensions.ts`:
+     - door-leaf / lite sizes, copied in `interiorLightMask.ts`;
+     - step nosing and offsets, copied in `shed.ts`, `yard.ts` and `dogBehavior.ts`;
+     - liriope clump positions, copied in `environment.ts` and `yard.ts`.
+   - Type-check `tests/`: needs `@types/node` and `"tests"` in the `tsconfig` include.
+   - Quality panel: link hint text with `aria-describedby`, and make row labels clickable
+     (`<label>`).
+   - `flake.nix` installs `pnpm`, but the repo uses npm.
+   - `dog.ts`: `MC_NARROW_BAND`'s dense reference branch is dead; `polygonizePlain` bakes fur
+     attributes it throws away.
+   - The front sheetrock transform could be `scale.z = -1`, but that isn't bit-identical (1e-16
+     terms).
+4. Not checked by eye: the merged `@media (max-width: 900px)` CSS on a narrow screen.
+5. **Visual-fidelity leftovers from session 6** (all optional):
+   - The gable transom reads bright warm tan in `IMG_3781` (~0.3 of trim luminance) but dark in
+     the render (~0.01). Cause unknown (reflection of the sunlit lawn? light inside?); not chased.
+   - Glazing is ~0.034 of trim vs ~0.01 in the photo. `INDOOR_SKY_DOORS_CLOSED` (0.2, in
+     `interiorLightMask.ts`) is the knob; lower darkens the closed interior too.
+   - The closed door leaves' inner faces look much darker than the sheetrock from inside
+     (pre-existing, same in `99b2a3a`).
+   - Half-res GTAO leaves a grainy 1–2 px halo around interior props and window casings
+     (obvious only at telephoto).
+   - Coplanar scan leftovers, checked invisible: fence picket vs rail ~0.5 mm apart (x≈10,
+     z≈−6.39 and the back of the fence), brick sand bed vs brick bottoms 0.8 mm apart, the
+     sill's back face vs the wall's inner face (below floor level), the interior gable sill vs the
+     front sheetrock's back.
+   - `interiorLightMask.ts` now also copies the door-leaf thickness / pivot inset, the lower
+     sash depth and the transom glass inset from `shed.ts` (add to the `SHED` cleanup in item 3).
+6. Not worth doing now: dog router per-frame allocations, bundle splitting, a bark tube LOD (bark
+   costs ~0.3 ms), sorting leaf cards per camera for the main pass.
+7. Known limitations (product calls, see `docs/ball-fetch-and-gaits.md`):
+   - While dragging, the ball floats ~100–150 px above the cursor from the front camera.
+   - Door keep-outs are circles, not the leaves.
+   - Doors wait for the pup only when opening, not when closing.
+   - Only the dog's body blocks the ball.
 
-**Ball / dog / door polish:**
-- **Drag** (`ball.ts`): the ball follows the yard spot under the pointer (`projectRayToYard`, terrace-accurate: top step → low step → bricks → lawn) plus a grab offset taken at `pointerdown` (≤ 0.5 m), and floats `dragLiftFor(cameraY)` = 0.55 × camera height, clamped to [0.45, 1.15] m above the surface (front camera: 0.85 m). Picking up no longer lurches toward the camera, and from the front camera the drag gain is ~3–4× lower. `projectRayToDragPlane` was replaced; `updateDragFromRay` must be called once at `pointerdown` (it captures the offset and the lift), as `main.ts` already does.
-- **Doors** (`yard.ts`): `DoorState = boolean | number`; collisions take the eased swing (`shed.doorSwing`), and the door keep-out circles grow from the hinges with it. `stepBallPhysics` turns the growing push into velocity (≤ 1.5 m/s), so a ball in the way rolls clear (one-frame moves ≤ ~0.1 m, were up to 0.4 m). The dog's movement collisions use the same swing (`dog.setDoorSwing`); planning still uses the open/closed state.
-- **Doors wait for the pup** (`main.ts` `doorsWanted` / `doorOpenWait`): opening is held while `dog.inDoorSweep()` (pelvis, neck and head inside a leaf's swept sector + 0.16 m) for at most 1.2 s. The step-aside hop is brisker (turn 9 rad/s, ≤ 0.3 s, 0.42 s hop): the doors start ~0.43 s after the click, with zero frames of a moving leaf over the pup (checked frame by frame and in a screenshot sequence). Door toggles and drag clamps now use `doorsWanted`, not `shed.doorsOpen`.
-- **Ball–dog collision**: `dog.ballBlocker` (pelvis → neck pill, radius 0.085, legs down to the ground, measured body velocity) is passed through `environment.update(dt, elapsed, doors, [dog.ballBlocker])`; the ball bounces off with restitution 0.35 plus the dog's velocity (≤ 4.5 m/s) and passes under a jumping dog. 16 scripted fetches (8 spots, doors closed and open) all caught, 0.8–4.0 s to catch; minimum ball–body gap while free 0.03 m.
-- **Picking**: a ball hit ≤ 0.3 m behind the dog's hit box wins (`hitInteractive`), so a ball right beside the dog can be grabbed (verified at 4 spots where the box is hit first).
-- `?debug` `__tj` now also exposes `shed`.
-- New tests (39 total): terrace projection, lift-in-place pickup, door push spread over frames, dog-blocker bounce / pass-under, `inDoorSweep`, growing keep-outs, and the brisk step-aside landing clear of the sweep.
+## 3. Key technical facts & gotchas
 
-### Earlier 2026-12-21 session (second session)
-- **`6d47199` Safari preset detection** (`src/settings.ts`): `detectGpu(gl, env?)` takes an injectable `{ touch, smallScreen }` (defaults to the browser's). Safari reports every Mac GPU as "Apple GPU". That now means High only if `WEBGL_compressed_texture_astc` is supported (Metal exposes ASTC only on Apple Silicon); otherwise it's an Intel-era Mac → Low. Iris and Radeon Pro can't be told apart there, and auto-adjust only steps down, so Low is the safe start. Tests with a fake GL in `tests/settings.test.ts`.
-- **`3b90677`** The "Half-rate shadows" switch is disabled and greyed while Shadows = Off (`toggle(..., enabled)` in `settingsPanel.ts`, `.qp-row-disabled` in `style.css`); its value is kept.
-- **`1492c98` Paw snap on stop** (`src/scene/dogGait.ts`): with `!moving`, planted paws stay. A paw mid-swing finishes its swing on a timer from its current progress (same arc, lift, `quick` and carpal fold, toward the predicted landing stored in the model frame). Idle re-centring steps use the same time-based swing (`beginIdleStep` / `stepIdleSwing`; `LegState` gained `idleTargetM`, `idleLift`, `idleQuick`, `idleRate`). Moving off mid-step turns it into a stride swing from the current paw position. A test in `tests/dogGait.test.ts` checks that the biggest one-frame paw drop at a stop is no larger than a normal swing's (the old code dropped ~3 cm and fails it). Verified by the unit test plus full fetch runs; not checked visually (the `doglab.html` treadmill poses don't use this code path).
-- **`8dcad14` Horizon strip** (`src/scene/grass.ts`): the ground fades to a dark understory green from 2 m to 20 m beyond the grass rectangle (`FAR_START` / `FAR_END`), so the band between the fence and the backdrop ring reads as tree-line shade. The backdrop is unchanged.
-- **`0f15dba` Dog fur bake in workers + shader warm-up fix:**
-  - `dog.ts`: `polygonizeFurLodData` (typed arrays, `FurMeshData`) + `furMeshGeometry`; `computeHarnessLayout()` and `furPartSpecs()` are module-level; `bakeDogFur(parts)` runs in `src/scene/dogFur.worker.ts` (73 KB chunk). `startDogFurBake()` is called first thing in `boot()` and starts 2 workers (body | head + ears; one worker if `hardwareConcurrency < 4`). It falls back to the main thread, with a console warning, if `Worker` is missing or a worker throws. `createDog(fur)` awaits the bake and no longer takes a yield callback.
-  - Boot order is now renderer → shed → yard → dog (loader labels "Brushing the tail" etc. are gone).
-  - Dog geometry is **bit-identical** to the old in-thread bake (hashes of every dog mesh, fine + coarse LOD) for the worker, no-`Worker` and failing-worker paths.
-  - **Shader warm-up bug fixed:** `compileAsync` with no render target compiled the canvas variants (tone mapped, sRGB), but the composer draws the scene into an HDR target (no tone mapping, linear output). The old warm-up therefore built 39 unused programs and the first frame compiled the real ones. `compileForComposer()` in `main.ts` compiles against a 1×1 HalfFloat target (68 programs, was 107). `warmUp()` compiles the shed/yard and `initTexture`s their textures while the fur workers run. **Any future warm-up must also compile against a render target.**
-  - **Load (prod build via `vite preview`, RTX box, median of 7 reloads): ready 1.19 s → 0.79 s**; first frame ~300 → ~180 ms.
-- Verified: screenshots of all camera presets vs the previous build (diffs = wind/dog animation + the intended far-ground change), fetch with doors closed and open (~12 s, console clean), Quality panel switch states.
+**Rendering pipeline (`src/quality.ts`)**
+- `QualityManager` always renders through the composer: Render → [GTAO] → [Bloom] → Output, into a
+  HalfFloat target. The canvas context uses `antialias: false`; MSAA (0/2/4) is on the HDR target.
+- **Shader warm-up must compile against a render target.** `compileForComposer()` in `main.ts`
+  compiles against a 1×1 HalfFloat target. `compileAsync` without a target compiles the canvas
+  variants (tone-mapped, sRGB), which go unused.
+- **GTAO's normal pre-pass** draws the scene with one override material.
+  - Meshes that would draw wrongly opt out with `userData.noAO`: wind-animated grass, fur shells,
+    tufts, leaf cards.
+  - GPU-skinned meshes (dog body skin, head skin, harness) instead carry
+    `userData.aoMaterial`: a skinned `MeshNormalMaterial` with `allowOverride = false`.
+    `quality.ts` swaps it in around GTAO's `_overrideVisibility` / `_restoreVisibility`.
+  - Leaving a mesh out of the pre-pass makes the AO of whatever is behind it show through it.
+- Half-res GTAO (High) uses a joint-bilateral upsample against a full-res `DepthTexture`. **Don't
+  raise GTAO samples above 16:** 24 and 32 darken the far lawn by ~12 %.
+- **Shadow scheduling:**
+  - `shadowMap.autoUpdate = false`; each frame sets `needsUpdate`, either every frame or every 2nd
+    with the `shadowHalfRate` knob.
+  - No shadow update while `sun.intensity <= 0.01` (dusk).
+  - Never toggle `castShadow` to save work: it recompiles every lit shader.
+  - Interior props cast sun shadows only while the doors are open or opening.
+- **Interior light mask (`src/scene/interiorLightMask.ts`):**
+  - The interior `PointLight` has no shadows. A patched `ShaderChunk.lights_pars_begin` multiplies
+    `getPointLightInfo` by a Cyrus–Beck test of the shed shell.
+  - Outside fragments see the light only through the window, the transom, the door lites (×0.85)
+    and the open doorway.
+  - The door opening is a shared-`Float32Array` uniform (`tjInteriorLight`) added to
+    `ShaderLib.{standard,physical,lambert,phong,toon}`.
+  - It assumes this is **the only PointLight**. It is installed first thing in `createShed`.
+  - "Inside" means **the room**, not the outer wall box: fragments within the front wall's
+    thickness (reveals, sashes, the recessed pediment) see the bulb only through the openings of
+    the wall's **inner** face; fragments within the side / back walls' thickness below
+    `wallTopY` (corner boards) see nothing. (The old outer-box test, with its +12 mm margin, lit
+    the pediment steps and corner boards as dotted lines.)
+- **Indoor skylight (same file):** also patches `lights_fragment_begin` and
+  `lights_fragment_maps`. `tjSky = tjIndoorSky(pos, normal)` scales the hemisphere light, the
+  **shadowless** directional lights (the fill; shadowed ones are skipped via
+  `UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS`) and the IBL (`iblIrradiance`, `radiance`) inside
+  the room, plus faces within the front wall that face the room or sit behind the closed
+  leaves / lower sash / transom glass.
+  - `tjInteriorLight.y` = `(1 − doorOpen) × (1 − INDOOR_SKY_DOORS_CLOSED)`: 0.2 skylight with the
+    doors shut, 1.0 when fully open (so the doors-open interior view is unchanged).
+  - With shadows off (Low) the sun counts as shadowless too, so it no longer leaks indoors.
+  - Both uniform components default to 0, so a material missing the uniform sees closed doors
+    and undimmed skylight.
+- **`envMapIntensity` does nothing here.** For Standard / Lambert / Phong materials with
+  `envMap === null` and a `scene.environment`, three r187 overwrites `envMapIntensity` with
+  `scene.environmentIntensity` on every draw (`WebGLRenderer.js:2749`). Per-material IBL dimming
+  needs an explicit `material.envMap` or a shader patch (as above). The old interior
+  `envMapIntensity = 0.12` lines were dead and are gone; interior props still get cloned
+  materials, which identify the merged interior meshes for shadow-caster gating.
+- **Doorway stack:** the floor subframe stays 1 cm clear of the floor and the walls' bottoms;
+  the door sill runs from the wall's inner face (where the plank floor ends) to `halfD + 0.045`,
+  top at `door.bottomY + 0.004` (2 mm proud of the floor, 2 mm under the leaves). Don't put
+  faces back on `y = floorTopY` or `wallBaseY`.
+- **Draw calls matter on weak machines:** about 12 µs of CPU per draw. `mergeStaticMeshes`
+  (`merge.ts`) merges static opaque meshes per material; the shed is still the largest draw
+  source.
 
-### Current performance (RTX 3070 Ti, headless ANGLE/EGL, 1440×757 @ 1×, adaptive resolution off, `cam=front`, GPU held at max clock)
-| Preset | Draws | GPU ms (before → after this session) | Shadow pass ms |
+**Settings (`src/settings.ts`)**
+- Presets Low / Medium / High / Ultra plus per-knob overrides, stored in `localStorage` under
+  `tajmashed.quality.v1` as `{ settings, userChosen }`.
+- `?quality=` overrides the preset for one visit and is never saved.
+- **Migration rule:** a stored blob missing a newer knob takes that knob from its own stored preset,
+  so a saved "High" stays "High" (`sanitize()`). Do the same for any future knob.
+- `detectGpu`: Safari's "Apple GPU" means High only when ASTC is supported (Apple Silicon);
+  otherwise Low. Auto-adjust only ever steps down.
+
+**Dog (`src/scene/dog*.ts`, design doc `docs/ball-fetch-and-gaits.md`)**
+- **Model and fur:** an SDF goes through narrow-band marching cubes, with 2 LODs. The fur bake runs
+  in 2 workers (`dogFur.worker.ts`) and falls back to the main thread; the fallback now rejects on
+  error. Fur shells LOD by on-screen size.
+- **Skinning:** custom GPU skinning (`injectSkinning`). `vFurRest` stays unskinned so the fur
+  pattern never swims. Every skinned caster has a skinned `customDepthMaterial`.
+- **Behaviour → gait → skeleton:**
+  - `behavior.update(dt, t, ball, isJumping, cam, cb, gait.poseWeight)`. The 7th argument gates
+    `mobility`, so the pup gets up from a sit or bow before it turns or walks.
+  - Turning on the spot steps, driven by
+    `stepSpeed = max(speed, |yawRate| × 0.3)`.
+  - Turns are acceleration-limited (`YAW_ACCEL` 30 rad/s²).
+- **Return climb** (doors closed): `CLIMB_FROM` → hop to `CLIMB_MID` (low step) → hop to
+  `STEP_POS` → turn to the resting heading −0.82 → sit.
+- **Behaviour RNG:** bound to `Math.random` when the behaviour is created, so patching
+  `Math.random` in the page does not force a `happyKind`. Force rng values in the node sim
+  instead.
+- **Ball:** `BallController` in `ball.ts`. It drags along the terrace under the pointer, and
+  `updateDragFromRay` must be called once at `pointerdown`. The dog's body is a `BallBlocker`.
+- **Doors:**
+  - `DoorState = boolean | number` (eased swing), and the keep-out circles grow from the hinges
+    with it.
+  - Opening waits up to 1.2 s while `dog.inDoorSweep()` is true.
+  - The door's maximum swing angle is `DOOR_MAX_ANGLE` in `yard.ts`; `shed.ts` imports it.
+
+**Three.js r187 notes**
+- Don't go below `0.187`: `0.175`'s `ExtrudeGeometry` drops cap faces.
+- `bumpScale` is screen-space normalized (~0.2–1.0). Avoid `bumpMap` on sub-pixel thin tubes
+  feeding the HalfFloat + `UnrealBloomPass` chain.
+- `diffuseColor.rgb` in fragment shaders is **linear**, not sRGB.
+- `UniformsUtils.clone` copies typed arrays by reference: that is what makes shared uniforms work.
+
+## 4. Performance baseline
+
+RTX 3070 Ti, headless ANGLE/EGL, 1440×757 at 1×, adaptive resolution off, `cam=front`, GPU held at
+max clock (`window.__load = 4`):
+
+| Preset | Draws | GPU ms | Shadow pass ms |
 |---|---|---|---|
-| High | 336 | 4.5–5.1 → 3.1–3.3 | 1.81 → 0.72 |
-| Medium | 190 (shadow pass every 2nd frame) | 2.38 → 2.02 | 0.59 → 0.29 |
-| Low | 177–231 (alternating frames) | 1.73 → 1.63 | 0.23 → 0.13 |
+| High | 336 | 3.1–3.3 | 0.72 |
+| Medium | 190 (shadows every 2nd frame) | 2.02 | 0.29 |
+| Low | 177–231 (alternating frames) | 1.63 | 0.13 |
 
-**Measurement caveat (new):** at 60 fps the GPU idles most of the frame and NVIDIA lowers its clocks to match the load, so GPU timer readings drift between page loads and shrink less than the work does. The numbers above render each frame 4× (`window.__load = 4` in `shadowlib.js`) to hold the clock at max. The older table's figures (High ~5.5, Medium ~3.3, Low ~3.1 ms) were taken without that and are not comparable. CPU in `quality.render()` was ~4.8–5.0 ms at High, ~3.8 Medium, ~3.3 Low (unchanged by this session; not re-measured).
+- CPU in `quality.render()`: ~4.8–5.0 ms High, ~3.8 Medium, ~3.3 Low.
+- Rig + AI (`dog.update`): 0.14–0.17 ms per frame.
+- The indoor-skylight patch (session 6) costs ~1.5 % GPU at `cam=front` High (1.07 → 1.09 ms in
+  `/tmp/tjvis/js/gpu.js`'s units); draw calls unchanged.
+- Load (prod build via `vite preview`): ready ≈ 0.79 s, first paint ≈ 180 ms (inline splash in
+  `index.html`).
+- Bundle: ~880 KB main chunk (244 KB gzip) plus a 73 KB fur worker.
+- Leaf shadow cost is pure fill. That's why trimming cards to their alpha hull and sorting casters
+  toward the light helped (`foliage.ts`), and why a cheaper shader wouldn't.
+- **Measurement caveats:**
+  - At 60 fps NVIDIA lowers its GPU clocks, so render each frame k× to get stable timer readings.
+  - Single readings are noisy (±0.5 ms): use medians of in-page on/off toggles.
+  - `Emulation.setCPUThrottlingRate` has no effect under `--headless=new`.
 
-Audit baseline before Batches A/B (High): 419 draws, 3.27M tris, GPU 5.6 ms, CPU ~5–5.9 ms. Other audit facts still valid: CPU ≈ 12 µs per draw (three.js `setProgram`/uniform upload), so on weak machines draw count matters as much as GPU time; trees −1.8 ms GPU, lawn −0.45, AO −0.4, MSAA −0.3, bloom −0.2; shed is the biggest draw-call source (229 draws); rig + AI (`dog.update`) 0.14–0.17 ms/frame; startup ready ~0.79 s prod (was ~1.2–1.3 s before the fur worker and warm-up fix); prod bundle 880 KB main chunk (244 KB gzip) + 73 KB fur worker. `Emulation.setCPUThrottlingRate` has no effect in `--headless=new` — don't trust throttled runs from the harness.
+## 5. Verification & tooling
 
-### Earlier 2026-12-21 session (audit Batches A/B)
-**Batch A (`e14ad24`):**
-- GTAO's normal pre-pass no longer re-renders the shadow map (it was rendered twice per frame).
-- Interior props cast sun shadows only while the doors are open/opening (`setInteriorCastShadow` in `shed.ts`; casters found after merging by their interior-only cloned materials).
-- `aria-pressed` on cam/time/Soffit/Interior Light (`setPressed()` in `main.ts` + initial values in `index.html`; not on Doors because its label already switches Open/Close). Camera presets jump under `prefers-reduced-motion`. DPR changes are caught by a per-frame `devicePixelRatio` compare in `renderFrame` (headless Chrome never dispatches resolution media-query `change` events, so `matchMedia` was unverifiable).
-- HUD subtitle mentions fetch; removed dead `bounceBall`/`bounceInPlace`; `setGrassLodDistance` kept as a `?debug` hook; doc known limitations updated.
+**Dev servers**
+- The user's own Vite server runs on **5173**; don't touch it.
+- **5180** (`[::1]`) serves this repo's working tree for headless checks. It was left running, along
+  with old servers on 5174–5176.
+- A Vite server bound to `localhost` may listen only on `::1`, so use `http://localhost:<port>`.
 
-**Batch B (`3d22076`):**
-- **Shadow scheduling** (`QualityManager.scheduleShadowUpdate`, `src/quality.ts`): `shadowMap.autoUpdate` is always `false`; each frame sets `needsUpdate` — every frame, or every 2nd frame with the new `shadowHalfRate` knob (Quality panel "Half-rate shadows"; on for Low/Medium, off for High/Ultra) — and never while `sun.intensity <= 0.01` (dusk band at t ≈ 0.72; the first lit frame afterwards always refreshes). Deliberately not `castShadow = false` at dusk: toggling it recompiles every lit shader. The RenderPass consumes `needsUpdate`, so GTAO's scene re-render never redraws shadows (the Batch A GTAO wrapper was removed as redundant). Measured: Medium GPU 4.66 → 3.27 ms, CPU 4.05 → 3.82; Low GPU 3.28 → 3.10, CPU 3.55 → 3.34.
-- **Settings migration:** stored blobs without a newer knob take it from their own stored preset (else the detected tier), so a saved "High" stays "High" — `sanitize()` in `settings.ts`, covered by `tests/settings.test.ts`. Do the same for any future knob.
-- **Half-res GTAO quality** (High): joint-bilateral upsample (`createBilateralBlendMaterial` in `quality.ts`, swapped in for GTAO's blend material only at half res; falls back to bilinear where no depth matches, e.g. fur/grass which are excluded from GTAO's pre-pass) using a full-res `DepthTexture` attached to the composer targets only while AO is half-res (`setSceneDepthTexture`; three resolves MSAA depth). Poisson-denoise radius halved at half res (6 → 3; it's in AO-target texels). Interior error vs a 64-sample full-res reference 0.85 → 0.60 (Ultra 0.45); most of the gain is the radius. **Don't raise GTAO samples above 16:** 24/32 darken the far lawn in front of the fence ~12% vs Ultra.
+**A/B against a commit**
+1. `git worktree add --detach /tmp/tj-base <rev>`
+2. `ln -s $PWD/node_modules /tmp/tj-base/node_modules`
+3. In the worktree: `nix develop <repo> --command npx vite --port 5181 --strictPort`
+4. Afterwards, stop the server and run `git worktree remove --force /tmp/tj-base`.
 
-### Profiling harness (`/tmp/tjprof/`, may be gone — recreate)
-- Added 2026-12-21 (4th session): `seq.mjs <url> <outDir> <setup.js|-> <n> <intervalMs>` (screenshot sequence after a setup script; env `CLIP=x,y,w,h`, `SCALE`, `PORT`, `AFTER`), `sheet.py out.png cols scale dir...` (contact sheet), `ret/setup.js` (fetch, then wait until the pup is RETURNING near the steps), `pick/setup.js` (grab and sweep the ball), `lev/*.js`, `see/one.js` (one fetch with a state trace). **The behaviour's rng is bound to `Math.random` at creation, so patching `Math.random` in the page does NOT force `happyKind`; force it in the node sim instead.** The node simulation lives in `/tmp/tjsim/`: `lib.ts` `makeSim(seed)` runs behaviour + gait + skeleton headless (with `force([...])` for rng values); `slide.ts`, `ret2.ts`, `turn.ts`, `lev.ts` and `bow.ts` measure planted-paw slide and lift. It needs `node_modules` symlinked; run with `nix develop --command node /tmp/tjsim/x.ts` from the repo. Don't `pkill -f` a pattern that appears in your own command line (it kills the shell); use `pkill -f "[t]jchrome-"`. `multifetch.js` takes ~4–5 min: run it in the background with output to a file.
-- Added 2026-12-21 (3rd session): `shadowlib.js` (load via `PRELIB=shadowlib.js` in `run.mjs`: GPU timer query around `renderer.shadowMap.render` → `__shadowLib.measure()`, set `window.__shadowTimerOff = true` while reading `q.stats.gpuMs` because timer queries can't nest; `window.__load = k` renders each frame k× to hold GPU clocks), `abgpu.js` (shadow + total GPU, base vs working tree), `trimab.js` / `sortab.js` (in-page A/B of card trimming / light sorting), `freeze.js` (wind 0 via the shared `uWind` uniform, for pixel diffs), `shotsjs.mjs` (screenshots with `JS=` scripts run after boot), `pdiff.py` (per-pixel diff stats + ×8 diff images), `interact.mjs` (real-mouse drag + doors + door-ball checks via `Input.dispatchMouseEvent`; env `STEPS`, `BALLAT`, `TARGET`), `doorseq.mjs` (screenshot sequence after clicking Doors), `multifetch.js` (16 scripted fetches), `pick2.js` (ball-beside-dog picking).
-- Added 2026-12-21 (2nd session): `loadprof.mjs` (reload under the sampling profiler, inclusive ms per function + `tj:` marks), `readyt.mjs <url> <runs>` (median `tj:` marks over reloads; compare prod builds via `vite preview`), `evalfile.mjs <url> <file.js>` (env `PRE` = script injected before page load, `LOGS=1` prints console), `doghash.js` (hashes of every dog mesh, fine + coarse LOD), `trees.js` / `leaves.js` (GPU cost by toggling tree parts), `fetchrun.js`, `panel.js`.
-- Scripts: `run.mjs <base> <preset> <cam> 1 <script.js>` (evaluates a JS file on the page; env `EXTRA=&doors=open`, `REDUCED=1`), `shots.mjs name:qs;qs ...` (screenshots; env `BASE`, `OUT`, `WIN`, `PORT`), `ab.sh` (base on :5181 vs working tree on :5180, parallel), `sweep.mjs <url> <outDir> <sets.json>` (apply JS param sets on one page and screenshot each; env `SETTLE`), `console.mjs <url> <out.png>` (captures console/exceptions; env `JS`, `WAIT`), `err.py` (region error vs a reference image), `zoom.py` (side-by-side crops). Measurement scripts: `perfB.js`, `halfrate.js`, `dusk.js`, `a11y.js`, `dpr.mjs`, `batchA.js`, `draws.js`.
-- A/B against an older commit: `git worktree add --detach /tmp/tj-base <rev>`, symlink `node_modules`, run `npx vite --port 5181 --strictPort` there; remove the worktree afterwards.
-- Chrome: `google-chrome --headless=new --no-sandbox --disable-gpu-sandbox --enable-webgl --ignore-gpu-blocklist --use-gl=angle --use-angle=gl-egl --window-size=1440,900 --hide-scrollbars --remote-debugging-port=PORT --user-data-dir=$(mktemp -d) about:blank`; page target from `http://127.0.0.1:PORT/json/list`; drive `Page.navigate` / `Runtime.evaluate({ awaitPromise: true, returnByValue: true })` / `Page.captureScreenshot`. Use distinct ports for parallel runs.
-- Navigate to `about:blank` first and wait for `!document.getElementById('app').classList.contains('booting')`, else you screenshot the previous view. The `interior` preset opens the doors on load: wait ≥ 6 s before comparing interior shots. Wind/dog animation makes run-to-run pixel noise (compare a repeat of the same build before calling a diff real). Once in ~40 parallel shots a canvas came out blank (page background `#0e141b`, likely a lost context with two GPU Chromes); never reproduced.
-- GPU ms: `q = __tj.quality; q.apply({ ...q.settings, adaptiveResolution: false }); q.settings.showStats = true;` then `q.stats.gpuMs` (20-frame average via `EXT_disjoint_timer_query_webgl2`; single readings are noisy ±0.5 ms — use medians of in-page on/off toggles), `q.stats.drawCalls`, `q.stats.triangles`. Private members (`q.gtaoPass`, `q.setSceneDepthTexture`, `q.aoScale`) are reachable from JS for experiments.
-- CPU per module: wrap `__tj.dog.update`, `__tj.environment.update`, `q.render` with `performance.now()` accumulators. Draws per pass: temporarily wrap `__tj.renderer.renderBufferDirect` for one frame. CPU hotspots: `Profiler.setSamplingInterval({ interval: 100 })`, `Profiler.start`, wait, `Profiler.stop`, aggregate self time.
+**Headless Chrome (real GPU):**
 
----
+```
+google-chrome --headless=new --no-sandbox --disable-gpu-sandbox --enable-webgl --ignore-gpu-blocklist \
+  --use-gl=angle --use-angle=gl-egl --window-size=1440,900 --hide-scrollbars \
+  --remote-debugging-port=PORT --user-data-dir=$(mktemp -d) about:blank
+```
 
-## Previous Work: Interactive Yard Ball Fetch & Biomechanical Canine Gaits — merged to `master`
-- Design reference (intent, modules, world facts, rig, gait table, behavior, decisions, known limitations): **`docs/ball-fetch-and-gaits.md`**. It supersedes the original spec/plan and execution ledger, which were removed after merge.
-- Status: `nix develop --command node --test tests/*.test.ts` → 24/24; `nix develop --command npm run build` → clean. CDP (RTX/ANGLE, quality=high): full fetch ~9–12 s, 412 draws idle / ≤ 422 while dragging, console clean. Verified: carry fit, drop guide over brick/lawn/step, night shadows, doors-open fetch to `ASIDE_POS`, real-mouse drag + blur / pointercancel.
-- Final-review fixes included: quick tap hops the ball in place; a ball resting on the steps is fetched by hopping onto the treads (doors open: from the doorway gap); an unreachable ball makes the pup give up after 12 s.
+- Drive it over CDP: `Page.navigate`, `Runtime.evaluate({ awaitPromise, returnByValue })`,
+  `Page.captureScreenshot`. Use distinct ports for parallel runs.
+- Navigate to `about:blank` first, then wait until `#app` loses its `booting` class.
+- `cam=interior` opens the doors on load: wait ≥ 6 s before taking interior shots.
+- Wind and dog animation make run-to-run pixel noise; freeze the wind (`freeze.js`).
+- Kill strays with `pkill -f "[t]jchrome-"`. Never `pkill -f` a pattern that appears in your own
+  command line: it kills the shell.
 
-### Remaining
-Superseded by the backlog in "Start Here" above (paw snap fixed in `1492c98`; MacBook test and product-call limitations remain).
+**`?debug` API:** `window.__tj` exposes `renderer`, `scene`, `camera`, `controls`, `quality`,
+`dog`, `environment`, `shed`, `getSettings` and `fetch`:
+- `fetch.getState()`, `fetch.dropBallAt(x, z)`, `fetch.startDrag(x, z)`, `fetch.moveDrag(x, z)`,
+  `fetch.release()`, `fetch.setDebugPose(pose, speed?, phase?)`, `fetch.getDrawCalls()`.
+- GPU stats: `q = __tj.quality; q.apply({ ...q.settings, adaptiveResolution: false });
+  q.settings.showStats = true;` then read `q.stats.gpuMs`, `q.stats.drawCalls` and
+  `q.stats.triangles`.
 
-### Tooling left in place (git-ignored / local only)
-- `doglab.html` (excluded via `.git/info/exclude`): 2×2 dog-only lab. `?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=` or `&phases=a,b,c,d` for a side-view phase strip. Serve with `nix develop --command npx vite --port 5180`.
-- Headless GPU screenshots: `--use-gl=angle --use-angle=gl-egl` (fast); with `?debug`, `window.__tj.controls` + `window.__tj.fetch` let a CDP script aim the camera and drive the fetch. In the lab the first scissor viewport sometimes drops instanced fur shells (a lab artifact; a warm-up render was added).
+**Profiling harness: `/tmp/tjprof/`** (local only; may be gone after a reboot, recreate from these
+notes):
+- **Page drivers:**
+  - `evalfile.mjs <url> <file.js>`: env `PRE` (script injected before load), `LOGS=1` (print the
+    console), `WAIT`.
+  - `shotsjs.mjs name:qs;qs ...`: env `BASE`, `OUT`, `PORT`, `WAIT`, `JS=freeze.js`; runs after
+    boot with adaptive resolution off.
+  - `pdiff.py <dirA> <dirB> names...`: per-pixel diff stats plus ×8 diff images.
+  - `run.mjs`, `shots.mjs`, `seq.mjs` (screenshot sequences), `sheet.py` (contact sheets),
+    `interact.mjs` (real mouse input), `doorseq.mjs`.
+- **Regression checks:**
+  - `doghash.js`: hashes of every dog mesh (fine and coarse LOD). Baseline:
+    `doghash_postcleanup.json`.
+  - `multifetch.js`: 16 scripted fetches, doors closed and open. Expect all caught and the pup
+    home in ~8–17 s with a clean console. Takes 4–5 min: run it in the background.
+- **GPU:** `shadowlib.js` (GPU timer around the shadow pass; `window.__load = k`), `abgpu.js`,
+  `loadprof.mjs`, `readyt.mjs <url> <runs>` (median `tj:` boot marks).
+- **Node simulation: `/tmp/tjsim/`.** `lib.ts` `makeSim(seed)` runs behaviour, gait and skeleton
+  headless; `force([...])` forces rng values. `slide.ts`, `turn.ts`, `lev.ts`, `ret2.ts` and
+  `bow.ts` measure planted-paw slide and lift. Run with
+  `nix develop --command node /tmp/tjsim/x.ts` from the repo (it needs `node_modules` symlinked).
 
-### Architecture added
-`src/scene/yard.ts` (surfaces, collisions, visibility router), `ball.ts` (drag/physics/guide), `dogSkeleton.ts` (25+2 bones, skin weights, IK, poses), `dogGait.ts` (gaits, foot locking, jumps, springs), `dogBehavior.ts` (fetch AI); `dog.ts` is now one GPU-skinned standing mesh (tail folded in, coat baked through the sit-pose skinning, `vFurRest` unskinned, skinned `customDepthMaterial`); `main.ts` handles pointer capture, the OrbitControls handoff, and the `__tj.fetch` debug API.
+**Session 6 tooling: `/tmp/tjvis/`** (local only):
+- `shoot.mjs name|query|tele ...`: like `shotsjs.mjs`, but each shot takes an optional telephoto
+  `px,py,pz,tx,ty,tz,fov` (`js/tele.js`), which is how z-fighting shows up at normal camera
+  distances. Env `BASE`, `OUT`, `PORT`, `WAIT`, `JS`.
+- `js/coplanar.js` (run with `evalfile.mjs`): scans the live scene for overlapping, coplanar,
+  same-facing triangles of different materials (z-fight candidates), with area and world
+  position. Merged meshes lose their names, so it reports material colours.
+- `glass.py <shot.png>...`: glazing / siding luminance relative to the white casing in a
+  `cam=front` shot (photo baseline: glass ~0.01, siding ~0.5).
+- `js/iso_{hemi,fill,point,sun,env}.js`: switch off one light source, for isolating what lights
+  a surface. `js/gpu.js`: median GPU ms with frames rendered 3× (clock-stable).
+- Reference photos downscaled (EXIF-rotated) in `/tmp/tjref/small/`.
 
+**Local, git-ignored:** `doglab.html` (excluded via `.git/info/exclude`), a 2×2 dog-only lab:
+`?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`, or `&phases=a,b,c,d`
+for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths.
 
----
+**URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`,
+`hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`.
 
-## 1. Performance / Loading / Settings Work (earlier commit)
+**Keys:** `H` toggles the HUD; `Q` toggles the Quality panel.
 
-### Loading
-- `index.html` inlines the splash CSS + markup (shed line-drawing whose siding fills as stages complete; windows light up at the end). It paints at ~180 ms, before any JS; the HUD stays hidden (`#app.booting`) until ready.
-- `src/main.ts` is an async `boot()`: each stage calls `loader.step(progress, label)` (`src/ui/loader.ts`), which yields one paint. `createEnvironment()` takes a yield callback for sub-steps; the dog's fur bake runs in workers (see Start Here). Shaders are warmed with `compileForComposer()` (`compileAsync` against an HDR target; parallel compile via `KHR_parallel_shader_compile`). Stage `performance.mark('tj:<label>')`s show up in DevTools.
-- Dog marching cubes use a hierarchical narrow-band field (`MC_NARROW_BAND`, 8→4→2→exact blocks, Lipschitz bound 1.6, 2-cell edge margin). Output verified bit-identical to dense sampling for all parts and both LODs.
-- Measured (4× CPU throttle, prod build): first paint ~180 ms (was blank until ~3.3 s); ready ~3.2 s.
+## 6. Repository map
 
-### Quality settings (`src/settings.ts`, `src/quality.ts`, `src/ui/settingsPanel.ts`)
-- Presets Low / Medium / High / Ultra + knobs: max pixel ratio, adaptive resolution, MSAA (0/2/4 on the HDR target), AO (off / half-res / full), shadows (off / 1024 / 2048 / 4096), half-rate shadows, bloom, grass density, fur detail (max shells), show frame rate (FPS, GPU ms via `EXT_disjoint_timer_query_webgl2`, draws, tris).
-- All knobs apply live (no reload). Stored in `localStorage` key `tajmashed.quality.v1` as `{ settings, userChosen }`; values are sanitized on load.
-- First visit: preset from the GPU renderer string (`detectGpu`: Intel HD/Iris/SwiftShader/mobile → Low, Radeon Pro 4xx/5xx & unknown → Medium, Apple M-series/RTX/modern discrete → High; Safari's "Apple GPU" → High with ASTC, else Low).
-- `QualityManager` always renders through the composer (Render → [GTAO] → [Bloom] → Output); the WebGL context is created with `antialias: false`. Adaptive resolution scales DPR (×0.5–1) to hold ~42–56 fps; if still < ~22 fps at minimum resolution for 5 s and the user hasn't chosen settings, it steps the preset down and shows a toast.
-- `?quality=low|medium|high|ultra` overrides for one visit (never saved). `?debug` exposes `window.__tj` (renderer, scene, camera, quality, dog, environment, getSettings). Keyboard: `Q` toggles the Quality panel.
+- `index.html`: inline splash (paints before JS), HUD markup.
+- `src/main.ts`: async staged `boot()`, HUD, camera presets, URL params, pointer / OrbitControls
+  handoff, the dog ↔ ball ↔ doors frame sync, the `?debug` API.
+- `src/quality.ts`, `src/settings.ts`, `src/ui/settingsPanel.ts`, `src/ui/loader.ts`: render
+  pipeline, presets and persistence, Quality panel, loading screen.
+- `src/scene/dimensions.ts`: shed measurements (calibrated from `images/IMG_3781.heic`).
+- `src/scene/shed.ts`: shed structure, bricks, steps, craftsman doors, transom, interior, soffit
+  lights.
+- `src/scene/interiorLightMask.ts`: keeps the interior light inside the shell and dims skylight
+  indoors with the doors shut.
+- `src/scene/merge.ts`: static mesh merging.
+- `src/scene/textures.ts`: procedural canvas textures.
+- `src/scene/lighting.ts`: sky, PMREM IBL, sun / moon / dusk.
+- `src/scene/noise.ts`: PRNG, noise and the shared `ENV_UNIFORMS` (`uTime`, `uWind`).
+  `uWind` is a hook kept for `freeze.js`.
+- `src/scene/environment.ts`, `grass.ts`, `fence.ts`, `foliage.ts`, `trees.ts`: the backyard.
+- `src/scene/yard.ts`: surfaces, collisions, router, doors.
+- `src/scene/ball.ts`: drag, physics and drop guide.
+- `src/scene/dogSkeleton.ts`: rig, IK and poses.
+- `src/scene/dogGait.ts`: gaits, foot locking, jumps, springs.
+- `src/scene/dogBehavior.ts`: fetch state machine.
+- `src/scene/dog.ts`: mesh, fur, skinning, wiring.
+- `src/scene/dogFur.worker.ts`: the fur bake worker.
+- `tests/*.test.ts`: ball, dogBehavior, dogGait, dogSkeleton, settings and yard. Pure modules import
+  with explicit `.ts` extensions so `node --test` runs them directly.
+- `docs/ball-fetch-and-gaits.md`: design reference for fetch, rig, gaits and behaviour (kept up to
+  date).
 
-### Optimizations (verified pixel-equivalent at Ultra vs the previous build, within animation noise)
-- `src/scene/merge.ts` `mergeStaticMeshes()`: merges static opaque meshes per material/flags (skips transparent, custom-shader, instanced). Applied to the shed (door leaves merged inside their own pivots; `doorHitTargets` are now the pivots) and the fence. Draw calls 1,868 → ~440; shadow casters 430 → 76.
-- Dog fur: shell count LOD from on-screen fur size (`updateLod`, ≥1.25 px per shell, floor = 30% of the Fur-detail max), plus a stride-2 coarse mesh (25% of the vertices) for skin + shells when a coarse cell is < 1.5 px. Front-view fur triangles 2.5M → ~0.1–0.2M.
-- Grass: patches split into 4 m chunks (frustum culling; the interior view no longer draws the lawn), per-chunk distance LOD via shared-buffer draw ranges (full density within 6.5 m, ~1/d to 30%), with blades widened by 1/sqrt(fraction) so coverage/tone is preserved.
-- Foliage: depth-only pre-pass (`prepassMaterial`, renderOrder −1, polygon offset) so leaf cards are shaded once per pixel instead of once per overlapping card.
-- Bug fix: `interiorBulbMat` was being cloned by the interior env-intensity pass, so the bulb never glowed when Interior Light was toggled.
+## 7. Project goal, reference photos, preferences
 
-### Remaining hotspots / ideas
-- See the backlog in "Start Here". Leaf shadow casting was the largest single GPU cost (~1.7 ms at High); card trimming + light-sorted casters cut it to ~0.6 ms. Bark LOD measured as not worth it.
+Reference photos are in `images/`, which is git-ignored (local and personal):
+- `IMG_3781.heic`: the primary shed and yard reference.
+- `IMG_0576.jpeg`: facade proportions and cinderblock piers.
+- `IMG_0579.jpeg`: transom, ridge cap and soffit lights.
+- `IMG_0583.jpeg`: night shot with the soffit downlights.
+- `View #7.5.JPEG`: CAD render showing side-wall depth.
+- `IMG_2428.jpeg`: dog portrait.
+- `IMG_3534.jpeg`: dog sitting, full body.
 
-## 2. Project Goal & Reference Photos
-Interactive Three.js (r187, TypeScript, Vite) 3D showcase of the user's shed ("Taj Ma-Shed") modeled after `images/`:
-- **`images/IMG_3781.heic`**: primary shed & yard reference (finished shed, dog on step, brick apron, lawn, fence, trees).
-- **`images/IMG_0576.jpeg`**: straight-on construction shot showing facade proportions & cinderblock piers.
-- **`images/IMG_0579.jpeg`**: close-up of gable transom, ridge cap, soffit lights.
-- **`images/IMG_0583.jpeg`**: night shot with soffit downlights.
-- **`images/View #7.5.JPEG`**: CAD render showing side-wall depth.
-- **`images/IMG_2428.jpeg`** *(new, untracked)*: close-up portrait of the actual dog (scruffy shaggy black/white/grey-taupe terrier-corgi-beagle mix with flared feathered dark ears, narrow white blaze, radiating white mustache/beard, warm dark eyes, smiling black lower lip with tiny white lower teeth).
-- **`images/IMG_3534.jpeg`** *(new, untracked)*: full-body sitting photo of the dog showing solid black saddle across back/flanks, snowy white chest ruff/front legs/belly/hind legs with light grey lower-leg freckling, thick bushy black tail with bright white curled plume tip, and dusty denim-blue patterned harness.
+The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
+- feathered dark drop ears and a white blaze and beard;
+- a black saddle and a black tail with a white plume tip;
+- a denim-blue step-in harness with a copper-rose tag.
 
-Standing preferences: omit white plastic stools, wooden bench, utility pole, tarps, and anything dilapidated. Keep brick apron, gravel, liriope, lawn, trees, fallen pink camellias, yellow-green ball, and no left-side fence run.
+**User preferences:**
+- Omit the white plastic stools, wooden bench, utility pole, tarps, and anything dilapidated.
+- Keep the brick apron, gravel, liriope, lawn, trees, fallen pink camellias and the yellow-green
+  ball.
+- No fence run on the left side.
 
----
+## 8. History (newest first)
 
-## 3. Repository Map (`src/`)
-- `src/main.ts`, `src/style.css` — async staged boot, HUD, camera presets, URL params, interaction loop.
-- `src/quality.ts` — `QualityManager`: post chain (`GTAOPass` + `UnrealBloomPass` + `OutputPass`), MSAA, shadows + shadow-map scheduling, half-res AO bilateral upsample, adaptive resolution, stats.
-- `src/settings.ts` — quality presets, GPU detection, `localStorage` persistence.
-- `src/ui/loader.ts`, `src/ui/settingsPanel.ts` — loading screen controller, Quality panel.
-- `src/scene/merge.ts` — static mesh merging utility.
-- `src/scene/dimensions.ts` — shed measurements calibrated from `images/IMG_3781.heic`.
-- `src/scene/shed.ts` — shed structure, brick apron, river rock, steps, craftsman doors, gable transom, mitered eave returns, interior, soffit spotlights.
-- `src/scene/textures.ts` — procedural canvas textures (siding, doors, roof, beadboard, brick face, gravel, LVP, sheetrock, rafters, sheathing, bark, cinderblock, ball).
-- `src/scene/lighting.ts` — analytic sky shader, white-balanced PMREM IBL, sun/hemi/fill lighting, smooth dusk-to-moonlight transitions, deterministic starfield.
-- `src/scene/noise.ts` — shared `mulberry32` PRNG, JS/GLSL value noise & fBM, lawn albedo GLSL, shared `ENV_UNIFORMS`.
-- `src/scene/grass.ts` — procedural thatch ground + instanced wind-animated grass patches with exclusion rectangles.
-- `src/scene/fence.ts` — weathered gray dog-eared cedar privacy fence (back & right runs only).
-- `src/scene/foliage.ts` — procedural alpha-tested foliage textures, wind-swayed translucent materials, crossed cards.
-- `src/scene/trees.ts` — tapered-tube procedural trees (`createHeroPecan`, `createLeafyTree`, `createPine`).
-- `src/scene/environment.ts` — backyard assembly (lawn, liriope, fence, trees, camellias, leaf litter, backdrop ring, interactive ball).
-- `src/scene/interiorLightMask.ts` — masks the unshadowed interior PointLight to the shed's shell + front openings (patched `lights_pars_begin`).
-- `src/scene/yard.ts`, `ball.ts`, `dogSkeleton.ts`, `dogGait.ts`, `dogBehavior.ts` — fetch + gait modules (see `docs/ball-fetch-and-gaits.md`).
-- `src/scene/dogFur.worker.ts` — module worker running `bakeDogFur(parts)` from `dog.ts` (fur meshes as transferable typed arrays).
-- `src/scene/dog.ts` — SDF + narrow-band Marching Cubes (2 LODs) + up-to-28-shell clumped fur with distance LOD + alpha-tested hair cards (hand-placed + scattered scruff), step-in harness, `DogController` with lightweight `DogHitProxy`.
+- **2026-12-22, session 6 (visual fidelity vs the reference photos):**
+  - `b4bd6ea`: threshold z-fighting (subframe / sill / door-hole bottom coplanar at y = 0.34),
+    step-ladder rails crossing, interior-light mask "inside" = the room (night dots on the
+    pediment and corner boards), indoor skylight dimming (dark glazing like `IMG_3781`; found
+    that `envMapIntensity` is overridden by `scene.environmentIntensity`).
+  - Colours and facade proportions were measured against `IMG_3781` and already match (siding,
+    door, brick within a few %); no palette changes.
+  - Verified with: a coplanar-triangle scan, telephoto shots, screenshot A/B against `99b2a3a`
+    (only intended diffs; doors-open interior unchanged), 45/45 tests, clean build.
 
----
+- **2026-12-21, sessions 4–5:**
+  - `2ae47c3`: the dog in GTAO's pre-pass (it was see-through).
+  - `0ef46a2`: interior light mask (night roof glints).
+  - `2cdb6c3`: paw sliding, tippy-tap levitation, two-hop step climb.
+  - `a01e02d`: fixes and accessibility from a five-way review, including:
+    - the fur-bake fallback hang;
+    - the per-frame drag-guide GPU buffer;
+    - the NaN velocity guard;
+    - the settings double-save;
+    - key auto-repeat on H/Q;
+    - a stale `turnVel` / `poseStep`;
+    - an `inert` hidden HUD and `aria-valuetext` on sliders.
+  - `99b2a3a`: dead code and hot-path allocations, docs, `npm test`.
+  - Verified with:
+    - bit-identical dog hashes;
+    - frozen-wind screenshot diffs at noise level;
+    - 16/16 fetches.
 
-## 4. Previous Session (dog rebuild)
-1. **Committed previous polish pass (`7df7fbb`):** `Polish scene visuals, fix rendering bugs, and optimize runtime performance`.
-2. **Rebuilt `src/scene/dog.ts`.** A first pass read as a tall white-faced cavalier spaniel; it was then reworked against `IMG_2428.jpeg`, `IMG_3534.jpeg` and the dog in `IMG_3781.heic`:
-   - **Build & pose:** long, low corgi-type body with short sturdy legs; relaxed sit with the back sloping ~25° to a rump on the ground, hind feet forward, tail lying on the step curled to the dog's left. `BODY_YAW = -0.82` sits the dog along the step (rump toward the hinge side, clear of the door); `HEAD_YAW = 1.0` turns the head to the viewer. Tail wag only sweeps away from the wall.
-   - **Head:** rounded skull, medium muzzle, recessed small dark eyes (single catchlight), broad flattened nose. Grizzled black/silver crown, black eye patches, faint tan brow spots, thin grey-white blaze, white muzzle/beard/throat. Mouth closed under the beard (tongue still appears when excited).
-   - **Ears:** thin drop-ear leather hanging below the jaw, turned slightly forward; long straight hair cards rooted on the flap surface (`earCenterX` + `surfaceRoot`), black roots → grizzled grey/silver/tan ends.
-   - **Coat:** solid black saddle (back, flanks, rump, back of neck); white chest/legs/belly with grey roan ticking (heavier on legs); black tail with white last third.
-   - **Fur rendering:** shell grizzle is now bidirectional (silver strands in dark fur, grey ticks in white fur). Hair cards are shaded with the skin normal (no flat "chips"). `scatterScruffCards` adds flyaway cards over every furred part using the bake colors/comb for a scruffy silhouette.
-   - **Harness:** step-in style (tilted neck loop + sternum strap + girth strap) in denim blue with pale printed lettering; copper-rose tag at the neck strap.
-3. **Scene polish:** `interior` camera preset centered on the doorway (clear of both door swings); `pup` preset retargeted for the new dog position; door/window glass opacity 0.5 → 0.62 so lites read darker like the photo.
-
----
-
-## 5. Git, Build & Verification Notes
-- **Branch:** `master`
-- **Recent commits:**
-  - (after `a01e02d`) `chore: remove dead code and hot-path allocations; refresh docs`
-  - `a01e02d` `fix: bake fallback hang, per-frame guide buffer, stale state; a11y polish`
-  - `2cdb6c3` `fix(gait): stop paw sliding, tippy-tap levitation and the rough step climb`
-  - `0ef46a2` `fix(shed): keep the unshadowed interior light inside the shed`
-  - `2ae47c3` `fix(dog): draw the skinned dog in GTAO's normal pre-pass`
-  - `7e7d4b1` `docs: refresh handoff after the third 2026-12-21 session (leaf trimming, fetch polish)`
-  - `51b6f80` `fix(fetch): lift-in-place ball drag, doors wait for the pup, ball-dog collision`
-  - `4996070` `perf(foliage): trim leaf cards to their alpha hull; sort leaf casters toward the light`
-  - `0f15dba` `perf(load): bake dog fur in workers; compile shaders for the composer target`
-  - `8dcad14` `fix(env): fade the ground beyond the yard into tree-line shade`
-  - `1492c98` `fix(gait): finish mid-swing steps when the dog stops instead of snapping paws down`
-  - `3b90677` `ui(quality): disable the half-rate shadows switch when shadows are off`
-  - `6d47199` `fix(settings): treat Safari's "Apple GPU" as Apple Silicon only with ASTC`
-  - `3d22076` `perf: half-rate/dusk shadow scheduling, edge-aware half-res GTAO` (Batch B)
-  - `e14ad24` `perf/a11y: skip duplicate GTAO shadow pass, gate interior shadow casters on doors` (Batch A)
-  - `e4bd660` `docs: drop references to removed local tooling` (after the ball-fetch / gaits merge)
-  - `Add loading screen, persisted quality settings, and performance optimizations`
-  - `7317d40` `Rebuild dog to match reference photos; polish cameras and glass`
-  - `7df7fbb` `Polish scene visuals, fix rendering bugs, and optimize runtime performance`
-  - `d8cbd10` `Initial commit: Taj Ma-Shed Three.js 3D showcase`
-- **Build/typecheck/tests:** `nix develop --command npm run build` (`tsc --noEmit && vite build`) passes cleanly; `nix develop --command npm test` → 45/45 on the working tree (ball, dogBehavior, dogGait, dogSkeleton, yard, settings).
-- **Dev servers:** User's own Vite dev server runs on port `5173`. Leftover screenshot Vite servers from earlier sessions were still running on `5174`–`5176` (not stopped); `5174` serves this repo's working tree. A Vite server on `5180` (`[::1]`, this repo's working tree) was used for the 2026-12-21 profiling and was left running; the temporary base servers (`5181`, and `vite preview` on `5182`/`5183`) were stopped and the `/tmp/tj-base` worktree removed. In the third session `5181` was reused for a base worktree and again stopped/removed; `5180` is still running. Note: a Vite server bound to `localhost` may only listen on `::1`, so use `http://localhost:<port>` rather than `127.0.0.1` for freshly started servers.
-- **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`, `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`.
-- **Real-GPU headless profiling:** `--use-gl=angle --use-angle=gl-egl` runs on the RTX 3070 Ti with `KHR_parallel_shader_compile` and GPU timer queries. A CDP harness (launch Chrome with `--remote-debugging-port`, `Runtime.evaluate` against `window.__tj`, `Profiler.start/stop`, `Emulation.setCPUThrottlingRate`) was used for timings; it lived in `/tmp` and is easy to recreate.
-- **Headless Chrome screenshot command** (run ≤2 concurrently under SwiftShader):
-  ```bash
-  timeout 90 google-chrome --headless=new --no-sandbox --disable-gpu-sandbox \
-    --enable-webgl --ignore-gpu-blocklist --use-gl=angle --use-angle=swiftshader \
-    --window-size=1280,840 --virtual-time-budget=15000 --hide-scrollbars \
-    --screenshot=/tmp/out.png "http://127.0.0.1:5174/?hud=hidden"
-  ```
-- **Dog iteration tip:** a dog-only lab page (2x2 grid of views, canonical pose) made iteration ~5s/shot vs ~15s for the full scene; it was deleted after use and is easy to recreate (`createDog()` + RoomEnvironment PMREM + NeutralToneMapping, zero `DogBodyRig`/`DogHeadPivot` yaw).
-- **Three.js r187 notes:**
-  - Do not downgrade below `0.187` (`0.175` `ExtrudeGeometry` drops cap faces).
-  - `bumpScale` is screen-space normalized (`~0.2–1.0`); avoid `bumpMap` on sub-pixel thin tube geometry feeding a HalfFloat + `UnrealBloomPass` pipeline.
-  - Remember `diffuseColor.rgb` inside Three.js fragment shaders is in **linear** color space (not sRGB).
+    Interior views are unchanged by the light mask. At night it also removes the old leak
+    through the left wall onto the ground beside the shed (intended).
+- **2026-12-21, session 3:**
+  - `4996070`: leaf cards trimmed to their alpha hull and casters sorted toward the light (High
+    shadow pass 1.81 → 0.72 ms).
+  - `51b6f80`: lift-in-place ball drag, doors wait for the pup, ball–dog collision.
+- **2026-12-21, session 2:**
+  - `6d47199`: Safari GPU detection.
+  - `3b90677`: half-rate-shadows switch disabled while shadows are off.
+  - `1492c98`: no paw snap on stop.
+  - `8dcad14`: far-ground fade.
+  - `0f15dba`: fur bake in workers and the warm-up fix (ready 1.19 → 0.79 s).
+- **2026-12-21, session 1 (audit):**
+  - `e14ad24`: no duplicate GTAO shadow pass; interior casters gated on the doors; `aria-pressed`.
+  - `3d22076`: half-rate and dusk shadow scheduling, edge-aware half-res GTAO, settings migration.
+- **Earlier:**
+  - Ball fetch and biomechanical gaits merged (`645aa67` … `e4bd660`).
+  - Loading screen, quality settings and optimizations (static merging 1,868 → ~440 draws, fur
+    LOD, chunked grass LOD, foliage depth pre-pass, narrow-band marching cubes).
+  - `7317d40`: dog rebuilt from the reference photos.
+  - `7df7fbb`: visual polish.
+  - `d8cbd10`: initial commit.
