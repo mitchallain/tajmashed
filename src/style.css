@@ -437,6 +437,15 @@ body,
   transform: translateX(14px);
 }
 
+.qp-switch:disabled {
+  cursor: default;
+}
+
+.qp-row-disabled .qp-label,
+.qp-row-disabled .qp-switch {
+  opacity: 0.4;
+}
+
 .qp-slider {
   display: flex;
   align-items: center;

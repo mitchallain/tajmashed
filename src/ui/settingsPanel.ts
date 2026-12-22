@@ -124,7 +124,14 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     r.append(group);
   }
 
-  function toggle(labelText: string, get: () => boolean, set: (v: boolean) => void, hint?: string) {
+  function toggle(
+    labelText: string,
+    get: () => boolean,
+    set: (v: boolean) => void,
+    hint?: string,
+    /** Greys the switch out when it has no effect (the stored value is kept). */
+    enabled?: () => boolean
+  ) {
     const r = row(labelText, hint);
     const input = el('input', 'qp-switch');
     input.type = 'checkbox';
@@ -133,6 +140,9 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     input.addEventListener('change', () => set(input.checked));
     syncers.push(() => {
       input.checked = get();
+      const on = enabled ? enabled() : true;
+      input.disabled = !on;
+      r.classList.toggle('qp-row-disabled', !on);
     });
     r.append(input);
   }
@@ -222,7 +232,8 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     'Half-rate shadows',
     () => settings.shadowHalfRate,
     (v) => commit({ shadowHalfRate: v }),
-    'Updates sun shadows every other frame'
+    'Updates sun shadows every other frame',
+    () => settings.shadows !== 'off'
   );
   toggle('Bloom', () => settings.bloom, (v) => commit({ bloom: v }), 'Glow around lights at dusk and night');
   slider(
