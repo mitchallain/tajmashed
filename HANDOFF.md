@@ -5,22 +5,38 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, end of session 7):** `master` at the `docs: refresh handoff …` commit right
-after `e0adb77` (session 7's features: sound, petting / self-fetch, day cycle + fireflies, attract
-and photo modes), not pushed. The user asked for the features ("do 1-4") and for the commit, but
-hasn't tried them in a browser yet.
+**State (2026-12-22, end of session 8):** `master` at the `docs: refresh handoff …` commit right
+after `4f61891` (session 8's features: more dog behaviours — strolls sniffing about, sunny naps,
+zoomies without the ball, chasing blowing leaves — and interactive grass, from `TODO.md`'s
+Feature Ideas), not pushed. The user asked for the commit but hasn't tried the features in a
+browser yet. See §3 "Session 8 features" and §8.
 
-The working tree is clean apart from `TODO.md`, which is **left uncommitted on purpose**. It holds
-the user's own edits (six open items, all already fixed, see step 1) plus a `## Feature Ideas`
-section that session 7 added at the user's request: the proposals not built (rain, interactive
-grass, more dog behaviours, light shafts, WebXR, path-traced stills, seasons). Don't commit it,
-tick its boxes or rewrite it without asking.
+`TODO.md` is **left uncommitted on purpose**. It holds the user's own edits (six open items, all
+already fixed, see step 1) plus a `## Feature Ideas` section that session 7 added at the user's
+request. Session 8 built two of its items (more dog behaviours, interactive grass) but did not
+tick them. The user said fireflies and snow don't occur where they live, but to keep the
+fireflies (already built) and keep snow in the list for a possible **Christmas mode**. Don't
+commit `TODO.md`, tick its boxes or rewrite it without asking.
 
 **Checks (all passing on `master`):**
-- `nix develop --command npm test`: 50/50 (`node --test tests/*.test.ts`).
+- `nix develop --command npm test`: 56/56 (`node --test tests/*.test.ts`).
 - `nix develop --command npm run build`: clean (`tsc --noEmit && vite build`; only the usual
   chunk-size warning).
 - `nix develop --command npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: clean.
+
+**First: user review of session 8 (`4f61891`, pending).** Suggested check (plain URL, no `?debug`: idle activities are off under `?debug` unless `?idle=on`):
+- Leave the page alone 15–35 s at a time (attract mode starts at 45 s): the pup goes for a sniff round (liriope, shed
+  corners, fallen blooms), naps in a sunny patch (turns round, lies down, chin on the paws, eyes
+  shut, wakes, stretches), does zoomies without the ball, or fetches the ball by itself.
+- Stroke the napping pup (it half-wakes and sleeps on); click it (wakes, stretches, goes home);
+  grab the ball (straight into a fetch).
+- Every 20–60 s a dead leaf blows in from the left and skitters across the lawn; the pup may
+  chase it and pounce. With `?debug&idle=on`: `__tj.fetch.dropLeaf(-3.2, 2.6, 4)`,
+  `__tj.fetch.startActivity('nap' | 'wander' | 'zoomies')`.
+- Interactive grass: get the camera close to the lawn (pup camera, or orbit down) and watch the
+  paw trails and the flattened nest after a nap spring back over ~10–20 s. From the front
+  camera they're hardly visible (§2 item 9).
+- New sounds (sniffs, a sigh when it lies down) were never listened to either.
 
 **Next steps, in order:**
 0. **User review of session 7's features (`e0adb77`, pending).** Suggested check:
@@ -115,6 +131,18 @@ tick its boxes or rewrite it without asking.
    - Petting is mouse/touch only (no keyboard equivalent). The eye squint is subtle at normal
      camera distances.
    - The fireflies' point size is capped at 64 px and they fade out within ~2 m of the lens.
+9. **Session 8 follow-ups** (none blocking):
+   - Trample trails barely read from the front camera (short dormant lawn, 3 cm texels, 7–10 m
+     away). Options if the user wants them more visible: wider / stronger stamps, a ground tint
+     under flattened grass, or a dew look. Not done: realism first.
+   - Blowing leaves are 10–13.5 cm and read as specks at 8 m; the pup's chase tells the story.
+   - Behaviour timings are guesses (`IDLE_AFTER` [14, 32] s in `dog.ts`, weights in
+     `startIdleActivity`, nap lengths in `NAPPING`): expect tuning requests.
+   - The nap-spot shade test models the tree crowns as spheres; dappled shade isn't modelled.
+   - Not built: sniffing along the fence (the fence runs are out of the default cameras' view, so
+     the sniff spots are the liriope, the shed and the blooms), camellia petals falling (the shrub
+     is behind the front camera; dead oak leaves instead), dream twitches while asleep.
+   - `sound.sniff` / `sound.sigh` were checked for errors and levels with the analyser only.
 7. Known limitations (product calls, see `docs/ball-fetch-and-gaits.md`):
    - While dragging, the ball floats ~100–150 px above the cursor from the front camera.
    - Door keep-outs are circles, not the leaves.
@@ -218,6 +246,30 @@ tick its boxes or rewrite it without asking.
   petted, the ghost thrower may throw from it). Self-fetch is opt-in in `createDogBehavior`, so
   the old tests and the node sim are unaffected unless they pass `selfFetchAfter`.
 
+**Session 8 features** (details in `docs/ball-fetch-and-gaits.md`: "Idle activities",
+"Lying, sleeping, sniffing", "Interactive grass and blowing leaves")
+- **Idle activities (`dogBehavior.ts`):** new states `WANDERING`, `NAPPING`, `LEAF_CHASE`, plus
+  zoomies with `freeZoomies` (no ball). Opt-in via `idleAfter` (like `selfFetchAfter`), so the old
+  tests and the node sim are unchanged without it; self-fetch becomes one of the choices. The old
+  path (`idleAfter` unset) is bit-identical: `/tmp/tjsim/fetchslide.ts` gives the same slide
+  histogram on `bdb7918` and the working tree.
+- **Switch:** `dog.setIdleActivities(on)` + `environment.leaves.enabled`; URL `?idle=on|off`; **off
+  by default with `?debug`** (automation stays deterministic), on otherwise.
+- **Poses (`dogSkeleton.ts` / `dogGait.ts`):** `createLiePose()` is a third blended pose
+  (`lieWeight`); `sleepWeight` / `sniffWeight` / `sniffing` are additive head carriage. The neck
+  bone's local position is now reset to rest every frame (sniffing slides it), which is identical
+  when not sniffing. Dog meshes hash-identical to `doghash_postcleanup.json`.
+- **Interactive grass (`trample.ts`):** rendered by `environment.trample.update(renderer, dt)` in
+  `main.ts` before `quality.render`, outside the composer; it saves / restores the render target
+  and `autoClear`. Stamps come from `dog.forEachGroundContact` (lawn only) and the rolling ball.
+  It idles (no passes) ~56 s after the last stamp.
+- **Blowing leaves (`blowingLeaves.ts`):** share the litter material, so no new shader program;
+  the mesh is hidden (no draw) while no leaf is out.
+- **Nap spots:** `pickNapSpot` in `main.ts` (analytic sun test against the shed box and crown
+  spheres in `SHADE_CROWNS`).
+- **Shared data:** `FALLEN_BLOOMS` and `SNIFF_SPOTS` live in `yard.ts`; `environment.ts` now reads
+  the bloom positions from there (same values).
+
 **Settings (`src/settings.ts`)**
 - Presets Low / Medium / High / Ultra plus per-knob overrides, stored in `localStorage` under
   `tajmashed.quality.v1` as `{ settings, userChosen }`.
@@ -280,6 +332,10 @@ max clock (`window.__load = 4`):
 - Session 7 A/B against `f121345` (`gpu.js`, High): `cam=front` day 1.095 → 1.097 ms, 344 draws
   both; `cam=quarter&time=night` 0.885 → 0.885 ms, 326 → 327 draws (fireflies). Sound off costs
   nothing; photo-mode DOF and attract mode only run while on.
+- Session 8 A/B against `bdb7918` (`gpu.js`, High, `?debug` so idle off): `cam=front` 1.097 →
+  1.088–1.101 ms, `cam=pup` 1.137 → 1.134–1.148 ms (noise), draws unchanged (344 / 243). The
+  trample pass costs ~0.03 ms GPU and ≤ 0.1 ms CPU per frame while active (outside `gpu.js`'s
+  numbers). Bundle 929 → 951 KB.
 - Leaf shadow cost is pure fill. That's why trimming cards to their alpha hull and sorting casters
   toward the light helped (`foliage.ts`), and why a cheaper shader wouldn't.
 - **Measurement caveats:**
@@ -319,10 +375,13 @@ google-chrome --headless=new --no-sandbox --disable-gpu-sandbox --enable-webgl -
 
 **`?debug` API:** `window.__tj` exposes `renderer`, `scene`, `camera`, `controls`, `quality`,
 `dog`, `environment`, `shed`, `getSettings`, `attract`, `photo`, `sound`, `fireflies`,
-`setCycling(on)`, `setTimeOfDay(t)`, `pickOfferSpot()` and `fetch` (`dog.lastCommand` is the
-current gait command, incl. `petWeight` / `kickWeight`):
+`leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`, `pickOfferSpot()`, `pickNapSpot(pos)`
+and `fetch` (`dog.lastCommand` is the current gait command, incl. `petWeight` / `kickWeight` /
+`lieWeight` / `sleepWeight` / `sniffWeight`; `dog.activity` e.g. `nap:sleep`):
 - `fetch.getState()`, `fetch.dropBallAt(x, z)`, `fetch.startDrag(x, z)`, `fetch.moveDrag(x, z)`,
-  `fetch.release()`, `fetch.setDebugPose(pose, speed?, phase?)`, `fetch.getDrawCalls()`.
+  `fetch.release()`, `fetch.setDebugPose(pose, speed?, phase?)`, `fetch.getDrawCalls()`,
+  `fetch.startActivity('wander' | 'nap' | 'zoomies')`, `fetch.dropLeaf(x?, y?, z?)`,
+  `fetch.setIdle(on)`.
 - GPU stats: `q = __tj.quality; q.apply({ ...q.settings, adaptiveResolution: false });
   q.settings.showStats = true;` then read `q.stats.gpuMs`, `q.stats.drawCalls` and
   `q.stats.triangles`.
@@ -375,13 +434,31 @@ notes):
 - Step files: `pet.json`, `petclose2.json` (kick close-up), `photo*.json`, `attract.json`,
   `selffetch.json`, `sound2.json`, `interact.json` (real-mouse ball drag + dog tap), `pause.json`.
 
+**Session 8 tooling: `/tmp/tjnew/idle/` and `/tmp/tjnew/lab.mjs`** (local only):
+- `lab.mjs name:query ...`: screenshots of `doglab.html` (waits for its `done` title), e.g.
+  `node lab.mjs lie:pose=lie sleep:pose=sleep sniff:pose=sniff` → `/tmp/tjnew/lab/`.
+- Step files for `run.mjs` (all `?debug&idle=on` or `setIdle(true)`): `nap2.json` (camera follows
+  a nap), `sleepclose.json`, `wander.json`, `leaf.json`, `zoom.json`, `petnap.json` (real-mouse
+  stroke and click on a napping pup), `tr*.json` (trample stamps, readback, front-camera diff),
+  `trcost.js` (trample CPU / GPU cost, for `evalfile.mjs`), `snd.json` (sniff / sigh levels).
+- `/tmp/tjsim/idle.ts <seed> <secs>` (`V=1` for a state log): behaviour + gait with idle
+  activities, a fake leaf and nap spot; reports NaN, out-of-yard, slide per state.
+  `/tmp/tjsim/nose.ts <pose>` / `nose2.ts`: nose / chin heights for the lie / sleep / sniff
+  carriage. `/tmp/tjsim/fetchslide.ts` (env `ROOT`): slide histogram over 8 seeds of fetches,
+  for A/B against a worktree.
+- **Vite dep cache:** the 5180 server once answered `504 Outdated Optimize Dep` for
+  `three/addons` (another server had re-optimised the shared `node_modules/.vite`); session 8
+  restarted 5180 with `--force`, which re-optimises that same shared cache, so the user's 5173
+  server may need a page reload.
+
 **Local, git-ignored:** `doglab.html` (excluded via `.git/info/exclude`), a 2×2 dog-only lab:
-`?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`, or `&phases=a,b,c,d`
+`?pose=sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`, or `&phases=a,b,c,d`
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths.
 
 **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`,
 `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`, `cycle=1` (day
-cycle on), `attract=off|<idle seconds>`.
+cycle on), `attract=off|<idle seconds>`, `idle=on|off` (idle activities and blowing leaves; off
+with `debug` unless `on`).
 
 **Keys:** `H` toggles the HUD; `Q` toggles the Quality panel; `M` sound; `P` photo mode (`P` / `Esc`
 leave it).
@@ -397,6 +474,8 @@ leave it).
 - `src/attract.ts`: attract mode (idle cinematic shots, invisible thrower).
 - `src/audio/soundscape.ts`: procedural Web Audio soundscape.
 - `src/scene/fireflies.ts`: night fireflies.
+- `src/scene/trample.ts`: interactive grass (where the lawn is pressed flat).
+- `src/scene/blowingLeaves.ts`: dead leaves blowing across the yard.
 - `src/scene/dimensions.ts`: shed measurements (calibrated from `images/IMG_3781.heic`).
 - `src/scene/shed.ts`: shed structure, bricks, steps, craftsman doors, transom, interior, soffit
   lights.
@@ -412,7 +491,7 @@ leave it).
 - `src/scene/ball.ts`: drag, physics and drop guide.
 - `src/scene/dogSkeleton.ts`: rig, IK and poses.
 - `src/scene/dogGait.ts`: gaits, foot locking, jumps, springs.
-- `src/scene/dogBehavior.ts`: fetch state machine.
+- `src/scene/dogBehavior.ts`: fetch state machine and idle activities.
 - `src/scene/dog.ts`: mesh, fur, skinning, wiring.
 - `src/scene/dogFur.worker.ts`: the fur bake worker.
 - `tests/*.test.ts`: ball, dogBehavior, dogGait, dogSkeleton, settings and yard. Pure modules import
@@ -443,6 +522,21 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-22, session 8 (`4f61891`, pending review):** the user reviewed `TODO.md`'s Feature
+  Ideas (fireflies and snow don't occur where they live; keep the fireflies, keep snow for a
+  possible Christmas mode) and picked "more dog behaviours" plus "interactive grass".
+  - Idle activities: strolls sniffing the liriope, the shed and the fallen blooms; naps in a
+    sunny patch (circle, lie down, doze, wake, stretch; can be stroked); zoomies without the ball;
+    chasing and pouncing on dead leaves that blow across the lawn. New lie / sleep / sniff poses.
+  - Interactive grass: paw trails, the nap nest and the ball's track press the blades over; they
+    spring back over ~10–20 s.
+  - Sounds: sniffs and a sigh on lying down.
+  - Verified with: 56/56 tests (6 new), node sim over 7 seeds × 300 s (no NaN, never out of the
+    yard; the fetch-only path bit-identical to `bdb7918`), 16/16 scripted fetches, a real-mouse
+    stroke and click on a napping pup, screenshots of every activity, frozen-wind A/B against
+    `bdb7918` at noise level (idle off), dog mesh hashes identical, GPU A/B within noise, clean
+    build and `tsc --noUnusedLocals`.
 
 - **2026-12-22, session 7 (`e0adb77`, new features, pending review):** the user asked for
   proposals to make the showcase more impressive, picked the top four, and asked for the rest to go
