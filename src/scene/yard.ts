@@ -5,7 +5,7 @@
 // World frame: Y up, meters. The shed footprint is centred on the origin with its front
 // (doors, brick apron and steps) facing +Z.
 
-import { SHED } from './dimensions.ts';
+import { ROOF_COVER, SHED } from './dimensions.ts';
 
 export type SurfaceKind = 'lawn' | 'brick' | 'stepLow' | 'stepHigh';
 
@@ -90,6 +90,24 @@ const LIRIOPE: readonly Circle[] = [
   { x: -2.4, z: 1.83, r: 0.32 },
   { x: -3.3, z: 2.2, r: 0.32 },
 ];
+/**
+ * Obstacles that come and go (Christmas mode's snowman): round keep-outs for the pup and the ball,
+ * boxes for the router, and something to sniff at.
+ */
+let extraObstacles: Circle[] = [];
+let extraSniffSpots: XZ[] = [];
+
+export function setYardExtraObstacles(circles: readonly Readonly<Circle>[]): void {
+  extraObstacles = circles.filter((c) => [c.x, c.z, c.r].every(Number.isFinite) && c.r > 0).map((c) => ({ x: c.x, z: c.z, r: c.r }));
+  // Sniff spots on the side facing the yard
+  extraSniffSpots = extraObstacles.map((c) => ({ x: c.x, z: c.z + c.r + 0.04 }));
+}
+
+/** The obstacles set by setYardExtraObstacles. */
+export function getYardExtraObstacles(): readonly Readonly<Circle>[] {
+  return extraObstacles;
+}
+
 // Open door leaves swing outward over the apron: circular keep-outs around each swing
 const DOOR_SWING_R = 0.62;
 const DOOR_SWING_OUT = 0.42;
@@ -186,6 +204,11 @@ export function getYardSurface(x: number, z: number): SurfaceSample {
   return { y: 0, surface: 'lawn' };
 }
 
+/** Under the shed's roof or overhangs (dry when it snows). */
+export function underRoof(x: number, z: number): boolean {
+  return Math.abs(x) < ROOF_COVER.halfX && z > ROOF_COVER.minZ && z < ROOF_COVER.maxZ;
+}
+
 /** Clear spot just in front of the lower step, used to climb/descend the steps head-on. */
 export function getStepFrontApproach(): XZ {
   return { x: SHED.steps.centerX, z: SHED.halfD + 0.84 };
@@ -266,6 +289,7 @@ export function resolveYardCollision(
     pushBox(SHED_BOX);
     if (!allowSteps) pushBox(STEPS_BOX);
     for (const c of LIRIOPE) pushCircle(c);
+    for (const c of extraObstacles) pushCircle(c);
     if (swing > 0) for (const hx of DOOR_HINGES_X) pushCircle(doorSwingCircle(hx, swing));
 
     // Outer bounds (fences / tree line)
@@ -340,6 +364,7 @@ function routerObstacles(radius: number, doorsOpen: boolean): RouterObstacle[] {
   const pad = radius + 0.12;
   const raw = [SHED_BOX, STEPS_BOX, LIRIOPE_BED];
   if (doorsOpen) raw.push(DOOR_ZONE);
+  for (const c of extraObstacles) raw.push({ minX: c.x - c.r, maxX: c.x + c.r, minZ: c.z - c.r, maxZ: c.z + c.r });
   return raw.map((core) => ({ core, padded: expand(core, pad) }));
 }
 
@@ -452,6 +477,11 @@ export const SNIFF_SPOTS: readonly XZ[] = [
   { x: SHED.window.centerX, z: SHED.halfD + SHED.brickDepth + 0.04 },
   ...FALLEN_BLOOMS.filter((b) => b.x > -5),
 ];
+
+/** SNIFF_SPOTS plus any the extra obstacles bring (the same array when there are none). */
+export function getSniffSpots(): readonly XZ[] {
+  return extraSniffSpots.length ? [...SNIFF_SPOTS, ...extraSniffSpots] : SNIFF_SPOTS;
+}
 
 /**
  * Where to stand to sniff `spot`: `reach` metres back from it, on the side facing `from`, pushed

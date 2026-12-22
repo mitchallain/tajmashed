@@ -11,6 +11,11 @@ export interface LightingController {
   getBloomStrength: () => number;
   /** `minBakeInterval`: seconds between sky IBL re-bakes while the time of day keeps changing. */
   update: (elapsed: number, minBakeInterval?: number) => void;
+  /** Christmas mode's snowy weather 0..1: an overcast sky, soft light, falling-snow haze. */
+  setOvercast: (amount: number) => void;
+  readonly overcast: number;
+  /** Rough ambient light on a small bright particle (snowflakes): sky, hemisphere and a bit of sun. */
+  getAmbientEstimate: (out: THREE.Color) => THREE.Color;
 }
 
 const SKY_VERT = /* glsl */ `
@@ -230,8 +235,25 @@ export function createLighting(
   const hemiGndGold = new THREE.Color(0x4f4733);
   const hemiGndNight = new THREE.Color(0x10171f);
 
+  // Overcast (snowing) palette: a low grey sky, light bouncing off the snow, a whiter haze
+  // (at night the cloud glows faintly with the town's lights, and the snow bounces what light there is)
+  const zenithOc = [new THREE.Color(0x8a919b), new THREE.Color(0x77737d), new THREE.Color(0x121318)] as const;
+  const horizOc = [new THREE.Color(0xc2c6cc), new THREE.Color(0xb0a39a), new THREE.Color(0x2c2b31)] as const;
+  const groundOc = [new THREE.Color(0xa6aab0), new THREE.Color(0x8d857e), new THREE.Color(0x25262d)] as const;
+  const sunOc = [new THREE.Color(0xe9edf3), new THREE.Color(0xeec7a2), new THREE.Color(0x8b9dbd)] as const;
+  const hemiSkyOc = [new THREE.Color(0xc6ced8), new THREE.Color(0xd2b7a3), new THREE.Color(0x565a6e)] as const;
+  const hemiGndOc = [new THREE.Color(0xb8bcc2), new THREE.Color(0x9a8d80), new THREE.Color(0x464a5a)] as const;
+  const ocTmp = new THREE.Color();
+  /** Blend `target` toward the overcast palette at the current time of day. */
+  const toOvercast = (pal: readonly [THREE.Color, THREE.Color, THREE.Color], target: THREE.Color): void => {
+    if (overcast <= 0) return;
+    lerpColor3(pal[0], pal[1], pal[2], currentT, ocTmp);
+    target.lerp(ocTmp, overcast);
+  };
+
   let currentT = 0.18;
   let baseStarOpacity = 0;
+  let overcast = 0;
 
   function setTimeOfDay(t: number): void {
     currentT = THREE.MathUtils.clamp(t, 0, 1);
@@ -277,8 +299,29 @@ export function createLighting(
       hemiLight.intensity = THREE.MathUtils.lerp(0.24, 0.2, nk);
     }
 
+    if (overcast > 0) {
+      toOvercast(zenithOc, skyUniforms.uZenithColor.value);
+      toOvercast(horizOc, skyUniforms.uHorizonColor.value);
+      toOvercast(groundOc, skyUniforms.uGroundColor.value);
+      toOvercast(sunOc, skyUniforms.uSunColor.value);
+      toOvercast(sunOc, sunLight.color);
+      toOvercast(hemiSkyOc, hemiLight.color);
+      toOvercast(hemiGndOc, hemiLight.groundColor);
+      // The sun (or moon) is a bright patch in the cloud: soft, weak shadows; the light comes
+      // from the whole sky and the snow instead
+      sunLight.intensity *= 1 - 0.7 * overcast;
+      skyUniforms.uSunGlow.value *= 1 - 0.85 * overcast;
+      skyUniforms.uSunDisc.value *= 1 - overcast;
+      hemiLight.intensity *= 1 + 1.6 * overcast;
+      fillLight.intensity += 0.08 * overcast * (1 - THREE.MathUtils.smoothstep(currentT, 0.5, 0.8));
+      // Falling snow hazes the distance
+      fog.color.copy(skyUniforms.uHorizonColor.value).multiplyScalar(0.92);
+      fog.density = THREE.MathUtils.lerp(fog.density, THREE.MathUtils.lerp(0.03, 0.04, currentT), overcast);
+    }
+    sunLight.shadow.radius = 2.5 + 6 * overcast;
+
     skyUniforms.uSunDir.value.copy(sunLight.position).normalize();
-    baseStarOpacity = THREE.MathUtils.smoothstep(currentT, 0.62, 0.92);
+    baseStarOpacity = THREE.MathUtils.smoothstep(currentT, 0.62, 0.92) * (1 - overcast);
     starMat.opacity = baseStarOpacity;
     envDirty = true;
   }
@@ -293,10 +336,28 @@ export function createLighting(
       return THREE.MathUtils.smoothstep(currentT, 0.52, 0.78);
     },
     getEnvironmentIntensity() {
-      return THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9));
+      // (under cloud the whole sky is the light source)
+      return THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9)) * (1 + 0.3 * overcast);
     },
     getBloomStrength() {
       return THREE.MathUtils.lerp(0.05, 0.22, THREE.MathUtils.smoothstep(currentT, 0.5, 0.9));
+    },
+    setOvercast(amount: number) {
+      const a = THREE.MathUtils.clamp(Number.isFinite(amount) ? amount : 0, 0, 1);
+      if (a === overcast) return;
+      overcast = a;
+      setTimeOfDay(currentT);
+    },
+    get overcast() {
+      return overcast;
+    },
+    getAmbientEstimate(out: THREE.Color) {
+      const env = THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9));
+      out.copy(hemiLight.color).multiplyScalar(hemiLight.intensity * 1.4);
+      out.r += skyUniforms.uHorizonColor.value.r * env * 0.5 + sunLight.color.r * sunLight.intensity * 0.12;
+      out.g += skyUniforms.uHorizonColor.value.g * env * 0.5 + sunLight.color.g * sunLight.intensity * 0.12;
+      out.b += skyUniforms.uHorizonColor.value.b * env * 0.5 + sunLight.color.b * sunLight.intensity * 0.12;
+      return out;
     },
     update(elapsed: number, minBakeInterval = 0.12) {
       // Re-bake the sky IBL at most ~8x per second while the time slider moves

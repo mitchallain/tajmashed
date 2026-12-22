@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ENV_UNIFORMS, GLSL_NOISE, fbm2, mulberry32 } from './noise';
 import { TRAMPLE_GLSL, type TrampleField } from './trample';
+import { ROOF_COVER } from './snowShader';
 
 /** Axis-aligned ground rectangle (world XZ) where no grass may grow. */
 export interface GroundRect {
@@ -126,10 +127,13 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
     metalness: 0,
     side: THREE.DoubleSide,
   });
+  // The blades show the snow their own way (buried, frosted tips), not as a white surface
+  mat.defines = { TJ_NO_SNOW: '' };
   const excl = exclusions.map((r) => new THREE.Vector4(r.minX, r.minZ, r.maxX, r.maxZ));
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = ENV_UNIFORMS.uTime;
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
+    shader.uniforms.uSnow = ENV_UNIFORMS.uSnow;
     shader.uniforms.uExcl = { value: excl };
     shader.uniforms.uGrassDensity = lodUniforms.uGrassDensity;
     shader.uniforms.uGrassLodStart = lodUniforms.uGrassLodStart;
@@ -145,6 +149,7 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
         attribute vec2 aAngle;
         uniform float uTime;
         uniform float uWind;
+        uniform float uSnow;
         uniform float uGrassDensity;
         uniform float uGrassLodStart;
         varying vec3 vGrassCol;
@@ -173,6 +178,15 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
         // thin out the lawn in patchy dormant areas
         float thin = tjFbm(rootW * 1.7 + 20.0);
         gH *= step(aRoot.w * 0.55, thin + 0.18);
+        // Christmas mode: a few cm of snow bury the short blades; the tall ones poke through
+        // (none under the shed's roof and overhangs, which stay dry)
+        #ifdef TJ_XMAS
+        if (uSnow > 0.0) {
+          vec2 rq = abs(vec2(rootW.x, rootW.y - ${glslFloat((ROOF_COVER.minZ + ROOF_COVER.maxZ) / 2)})) - vec2(${glslFloat(ROOF_COVER.halfX)}, ${glslFloat((ROOF_COVER.maxZ - ROOF_COVER.minZ) / 2)});
+          float rOut = length(max(rq, 0.0)) + min(max(rq.x, rq.y), 0.0);
+          gH = max(gH - uSnow * 0.092 * (0.78 + 0.44 * tjNoise(rootW * 1.3 + 3.0)) * smoothstep(-0.1, 0.2, rOut), 0.0);
+        }
+        #endif
 
         // match the per-chunk blade thinning (see LOD_START / LOD_MIN) with wider blades
         float lodFrac = clamp(uGrassLodStart / max(distance(rootW, cameraPosition.xz), 0.01), ${LOD_MIN.toFixed(2)}, 1.0) * uGrassDensity;
@@ -235,6 +249,7 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
       .replace(
         '#include <common>',
         /* glsl */ `#include <common>
+        uniform float uSnow;
         varying vec3 vGrassCol;
         varying float vGrassT;`
       )
@@ -242,7 +257,11 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
         '#include <color_fragment>',
         /* glsl */ `#include <color_fragment>
         // dark thatch at the root, sun-bleached tips
-        diffuseColor.rgb *= vGrassCol * mix(0.42, 1.15, smoothstep(0.0, 1.0, vGrassT));`
+        diffuseColor.rgb *= vGrassCol * mix(0.42, 1.15, smoothstep(0.0, 1.0, vGrassT));
+        // a rime of snow on the stalks poking out of it
+        #ifdef TJ_XMAS
+        if (uSnow > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.75, 0.8), uSnow * 0.3 * vGrassT);
+        #endif`
       )
       .replace(
         '#include <normal_fragment_begin>',
@@ -294,6 +313,8 @@ function makeGroundDetailTexture(): THREE.CanvasTexture {
 
 export interface LawnController {
   group: THREE.Group;
+  /** The ground under the blades (footprints in the snow go on it). */
+  groundMaterial: THREE.MeshStandardMaterial;
   /** Fraction of blades drawn everywhere (quality setting, 0.25 – 1). */
   setDensity: (density: number) => void;
   /** Per-chunk distance LOD; call once per frame. */
@@ -441,6 +462,7 @@ export function createLawn(opts: LawnOptions): LawnController {
   const camPos = new THREE.Vector3();
   return {
     group,
+    groundMaterial: groundMat,
     setDensity(d: number) {
       density = THREE.MathUtils.clamp(d, 0.1, 1);
       lodUniforms.uGrassDensity.value = density;

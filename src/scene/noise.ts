@@ -22,6 +22,8 @@ export const ENV_UNIFORMS = {
   uWind: { value: 1 },
   uSunDir: { value: new THREE.Vector3(-0.6, 0.6, 0.5).normalize() },
   uSunColor: { value: new THREE.Color(1, 0.95, 0.85) },
+  /** Christmas mode's snow cover 0..1 (the grass sinks into it); 0 = no snow. */
+  uSnow: { value: 0 },
 };
 
 const fract = (x: number): number => x - Math.floor(x);

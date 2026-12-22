@@ -12,6 +12,9 @@ import type { BallImpactSurface } from '../scene/ball';
 //   steps (soft on grass, claw clicks on brick and the steps), hop landings, the ID tag jingling,
 //   panting, the fur rub while petting, door creaks and the latch.
 // - Heard from inside the closed shed, everything outside is muffled.
+// - Christmas mode's snow (setSnow) hushes the yard (snow soaks up sound: softer, duller wind,
+//   fewer birds, no crickets) and makes the pup's steps crunch; it also snaps at snowflakes and
+//   shakes itself off.
 //
 // The AudioContext is only created by setEnabled(true), which must first run inside a user
 // gesture (browsers' autoplay rules). While off, the context is suspended (no CPU).
@@ -37,9 +40,17 @@ export interface Soundscape {
   /** Turn sound on / off (fades). Returns false if Web Audio is unavailable. */
   setEnabled(on: boolean): boolean;
   update(dt: number, f: SoundFrame): void;
-  ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface): void;
-  footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number): void;
-  land(pos: THREE.Vector3, surface: SurfaceKind): void;
+  /** `snow`: it landed in snow. */
+  ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, snow?: boolean): void;
+  /** `snow`: the paw went into snow (a crunch). */
+  footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, snow?: boolean): void;
+  land(pos: THREE.Vector3, surface: SurfaceKind, snow?: boolean): void;
+  /** Snow cover 0..1 (Christmas mode). */
+  setSnow(amount: number): void;
+  /** The jaws snapping shut on (or just missing) a snowflake. */
+  snap(pos: THREE.Vector3, caught: boolean): void;
+  /** A shake-off: the coat flapping, the tag jingling. */
+  shake(pos: THREE.Vector3): void;
   /** A burst of quick sniffs at the pup's nose. */
   sniff(pos: THREE.Vector3): void;
   /** The contented sigh of a pup lying down. */
@@ -148,6 +159,7 @@ export function createSoundscape(): Soundscape {
   const camUp = new THREE.Vector3();
   // Rate limit for paw steps (a gallop lands ~12 paws a second)
   let stepBudget = 0;
+  let snow = 0;
 
   const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 
@@ -555,13 +567,13 @@ export function createSoundscape(): Soundscape {
       const tw = f.elapsed * 0.9;
       const gust = valueNoise2(camPos.x * 0.22 - WIND_DIR.x * tw, camPos.z * 0.22 - WIND_DIR.y * tw);
       const wind = 0.12 + gust * gust * 0.75;
-      windGain.gain.setTargetAtTime(0.035 + wind * 0.15, now, 0.3);
-      windFilter.frequency.setTargetAtTime(240 + wind * 650, now, 0.3);
+      windGain.gain.setTargetAtTime((0.035 + wind * 0.15) * (1 - 0.35 * snow), now, 0.3);
+      windFilter.frequency.setTargetAtTime((240 + wind * 650) * (1 - 0.35 * snow), now, 0.3);
       flutter += (0.55 + Math.random() * 0.45 - flutter) * Math.min(1, dt * 7);
-      leafGain.gain.setTargetAtTime(wind * wind * 0.16 * flutter, now, 0.08);
+      leafGain.gain.setTargetAtTime(wind * wind * 0.16 * flutter * (1 - 0.6 * snow), now, 0.08);
 
-      // Birds by day
-      birdBus.gain.setTargetAtTime(f.day, now, 0.5);
+      // Birds by day (a few, in the snow)
+      birdBus.gain.setTargetAtTime(f.day * (1 - 0.6 * snow), now, 0.5);
       for (const b of BIRDS) {
         if (now < b.nextAt - 0.1) continue;
         const start = Math.max(now + 0.05, b.nextAt);
@@ -569,11 +581,12 @@ export function createSoundscape(): Soundscape {
         b.nextAt = start + len + rand(4, 14) / Math.max(0.3, f.day);
       }
 
-      // Crickets after dusk
-      cricketBus.gain.setTargetAtTime(f.night, now, 0.5);
-      chorusGain.gain.setTargetAtTime(f.night * 0.03, now, 0.5);
+      // Crickets after dusk (not in the snow)
+      const crickets = f.night * (1 - snow);
+      cricketBus.gain.setTargetAtTime(crickets, now, 0.5);
+      chorusGain.gain.setTargetAtTime(crickets * 0.03, now, 0.5);
       for (const k of CRICKETS) {
-        if (f.night < 0.05) {
+        if (crickets < 0.05) {
           k.nextAt = now + Math.random() * k.interval;
           continue;
         }
@@ -621,11 +634,17 @@ export function createSoundscape(): Soundscape {
       }
       lastSwing = f.doorSwing;
     },
-    ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface) {
+    ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, inSnow = false) {
       if (!ctx || !enabled || ctx.state !== 'running' || speed < 0.4) return;
       const t = ctx.currentTime + 0.004;
       const v = Math.min(1, speed / 4);
       const d = at(pos, EVENT_REF);
+      if (inSnow && surface !== 'wall' && surface !== 'dog') {
+        // A soft "pumf" into the snow
+        noiseBurst(d, t, 'lowpass', 380, 0.7, 0.32 * v, 0.004, 0.08);
+        noiseBurst(d, t + 0.006, 'bandpass', 1500, 1.6, 0.08 * v, 0.003, 0.03);
+        return;
+      }
       switch (surface) {
         case 'lawn':
           noiseBurst(d, t, 'lowpass', 450, 0.7, 0.3 * v, 0.002, 0.06);
@@ -648,13 +667,18 @@ export function createSoundscape(): Soundscape {
           break;
       }
     },
-    footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number) {
+    footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, inSnow = false) {
       if (!ctx || !enabled || ctx.state !== 'running' || stepBudget < 1) return;
       stepBudget -= 1;
       const t = ctx.currentTime + 0.003;
       const v = 0.45 + Math.min(1, speed / 4) * 0.55;
       const d = at(pos, EVENT_REF);
-      if (surface === 'lawn') {
+      if (inSnow) {
+        // Crunch: a soft thump and the squeak of snow packing under the pad
+        noiseBurst(d, t, 'lowpass', 520, 0.7, 0.05 * v, 0.004, 0.05);
+        const n = 2 + Math.floor(Math.random() * 2);
+        for (let k = 0; k < n; k++) noiseBurst(d, t + 0.006 + k * rand(0.01, 0.022), 'bandpass', rand(1300, 2700), 2.4, 0.045 * v, 0.002, 0.02);
+      } else if (surface === 'lawn') {
         noiseBurst(d, t, 'bandpass', rand(2100, 2900), 0.8, 0.05 * v, 0.004, 0.035);
       } else {
         // Pad thump plus a claw click or two on brick and the painted steps
@@ -664,17 +688,43 @@ export function createSoundscape(): Soundscape {
       }
       if (!hind && speed > 1.4 && Math.random() < 0.3) tagJingle(pos, 0.6 + Math.random() * 0.4);
     },
-    land(pos: THREE.Vector3, surface: SurfaceKind) {
+    land(pos: THREE.Vector3, surface: SurfaceKind, inSnow = false) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
       const t = ctx.currentTime + 0.003;
       const d = at(pos, EVENT_REF);
       noiseBurst(d, t, 'lowpass', 220, 0.7, 0.14, 0.003, 0.07);
-      if (surface !== 'lawn') {
+      if (inSnow) {
+        for (let k = 0; k < 4; k++) noiseBurst(d, t + 0.004 + k * rand(0.01, 0.02), 'bandpass', rand(1200, 2600), 2.2, 0.05, 0.002, 0.025);
+      } else if (surface !== 'lawn') {
         for (let i = 0; i < 3; i++) noiseBurst(d, t + 0.005 + i * rand(0.012, 0.022), 'highpass', 3800, 0.7, 0.04, 0.0005, 0.006);
       } else {
         noiseBurst(d, t, 'bandpass', 2400, 0.8, 0.04, 0.004, 0.05);
       }
       tagJingle(pos, 0.8);
+    },
+    setSnow(amount: number) {
+      snow = Math.min(1, Math.max(0, Number.isFinite(amount) ? amount : 0));
+    },
+    snap(pos: THREE.Vector3, caught: boolean) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // Teeth clacking shut (a duller one when it got the flake)
+      const d = at(pos, EVENT_REF);
+      const t = ctx.currentTime + 0.003;
+      noiseBurst(d, t, 'highpass', caught ? 2600 : 3400, 0.8, 0.07, 0.0005, 0.012);
+      tone(d, t, caught ? 520 : 760, 380, 0.06, 0.001, 0.035);
+    },
+    shake(pos: THREE.Vector3) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // The coat flapping twice a cycle at the shake's ~4.6 Hz, swelling and dying away
+      const d = at(pos, EVENT_REF);
+      const t0 = ctx.currentTime + 0.05;
+      const n = 11;
+      for (let i = 0; i < n; i++) {
+        const env = Math.sin((Math.PI * (i + 0.5)) / n);
+        noiseBurst(d, t0 + i * 0.108, 'bandpass', rand(480, 820), 0.9, 0.09 * env, 0.008, 0.07);
+        noiseBurst(d, t0 + i * 0.108 + 0.01, 'bandpass', rand(2600, 3600), 1.2, 0.025 * env, 0.004, 0.03);
+        if (i % 3 === 1) tagJingle(pos, 0.5 + env * 0.5);
+      }
     },
     sniff(pos: THREE.Vector3) {
       if (!ctx || !enabled || ctx.state !== 'running') return;

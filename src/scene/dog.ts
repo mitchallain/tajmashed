@@ -21,7 +21,15 @@ import {
   tailZone,
 } from './dogSkeleton';
 import { createDogGaitEngine, type DebugPoseName, type GaitCommand } from './dogGait';
-import { createDogBehavior, type BallSnapshot, type DogBehaviorState, type LeafSnapshot, type PetInput } from './dogBehavior';
+import {
+  createDogBehavior,
+  type BallSnapshot,
+  type DogBehaviorState,
+  type IdleActivityKind,
+  type LeafSnapshot,
+  type PetInput,
+  type SnowFlakeSnapshot,
+} from './dogBehavior';
 import type { XZ } from './yard';
 import type { BallBlocker } from './ball';
 import { getYardSurface, inDoorSweep as pointInDoorSweep } from './yard';
@@ -81,14 +89,23 @@ export interface DogController {
   /** What the pup is up to by itself ('' if nothing), e.g. 'nap:sleep'. */
   readonly activity: string;
   /** Debug: start an idle activity now (from rest). */
-  startActivity(kind: 'wander' | 'nap' | 'zoomies'): boolean;
+  startActivity(kind: IdleActivityKind): boolean;
+  /** Snow is falling (Christmas mode): snowflake play, shaking off, footprints. */
+  setSnowing(on: boolean): void;
+  /** The snowflake the pup is watching, or null. */
+  readonly snowFlake: SnowFlakeSnapshot | null;
+  /** How hard the pup is shaking itself off right now, 0..1. */
+  readonly shakeAmount: number;
+  /** Follows the head (skull frame: +Y up, +Z the nose), for things worn on it. */
+  readonly headAttachment: THREE.Object3D;
   /** The leaf blowing about the yard this frame, or null. */
   setLeaf(leaf: LeafSnapshot | null): void;
   /**
    * Paws on the ground (and the body while lying or sitting) this frame, as ellipses pressing the
    * grass down; `strength` is per second, `dir` the way the grass is pushed (unit, or 0 to splay).
+   * `snow`: paw-sized prints on every surface (lawn, bricks, steps) instead of the grass presses.
    */
-  forEachGroundContact(fn: GroundContactFn): void;
+  forEachGroundContact(fn: GroundContactFn, snow?: boolean): void;
   /** World position of the head (between the eyes). */
   getHeadPosition(out: THREE.Vector3): THREE.Vector3;
   /** Panting amount 0..1 this frame (0 while carrying the ball). */
@@ -103,6 +120,10 @@ export interface DogController {
   onSniff: ((nose: THREE.Vector3) => void) | null;
   /** Lay down (a contented sigh). */
   onLieDown: ((head: THREE.Vector3) => void) | null;
+  /** Snapped at a snowflake (mouth position). */
+  onSnap: ((mouth: THREE.Vector3, caught: boolean) => void) | null;
+  /** Began shaking itself off (body centre). */
+  onShake: ((body: THREE.Vector3) => void) | null;
   /** Debug: the last gait command (pose weights, petting response). */
   readonly lastCommand: Readonly<GaitCommand> | null;
   update: (dt: number, elapsed: number, ball?: BallSnapshot, cameraPos?: THREE.Vector3, cb?: DogFetchCallbacks) => void;
@@ -2563,6 +2584,11 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     },
     onStartJump: (spec: Parameters<typeof gait.startJump>[0]) => gait.startJump(spec),
     onPounceLeaf: (id: number) => fetchCb?.onPounceLeaf?.(id),
+    onSnap: (caught: boolean) => {
+      if (!controller.onSnap) return;
+      ballSocket.getWorldPosition(mouthPos);
+      controller.onSnap(mouthPos, caught);
+    },
   };
 
   // Body pill for ball collisions (pelvis → neck, legs down to the ground) and door clearance
@@ -2633,6 +2659,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   let wasJumping = false;
   let wasSniffing = false;
   let wasLying = false;
+  let wasShaking = false;
   let lastDiag: ReturnType<typeof gait.update> | null = null;
   const rootVel = new THREE.Vector3();
   const contactA = new THREE.Vector3();
@@ -2663,6 +2690,9 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       const lying = (cmd.lieWeight ?? 0) > 0.5;
       if (lying && !wasLying && controller.onLieDown) controller.onLieDown(controller.getHeadPosition(footScratch));
       wasLying = lying;
+      const shaking = (cmd.shakeWeight ?? 0) > 0.05;
+      if (shaking && !wasShaking && controller.onShake) controller.onShake(hitProxy.getWorldPosition(footScratch));
+      wasShaking = shaking;
     }
     updateEyes(dt, cmd.petWeight ?? 0, debugPose === 'sleep' ? 1 : cmd.sleepWeight ?? 0);
     lastDiag = diag;
@@ -2777,22 +2807,38 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     setLeaf(leaf: LeafSnapshot | null) {
       behavior.setLeaf(leaf);
     },
-    startActivity(kind: 'wander' | 'nap' | 'zoomies') {
+    startActivity(kind: IdleActivityKind) {
       return !debugPose && behavior.startActivity(kind);
     },
-    forEachGroundContact(fn: GroundContactFn) {
+    setSnowing(on: boolean) {
+      behavior.setSnowing(on);
+    },
+    get snowFlake() {
+      return behavior.snowFlake;
+    },
+    get shakeAmount() {
+      return lastCmd?.shakeWeight ?? 0;
+    },
+    headAttachment: headModel,
+    forEachGroundContact(fn: GroundContactFn, snow = false) {
       const diag = lastDiag;
       if (!diag || debugPose) return;
       const sp = Math.hypot(rootVel.x, rootVel.z);
       const dx = sp > 0.15 ? rootVel.x / sp : 0;
       const dz = sp > 0.15 ? rootVel.z / sp : 0;
-      // Paws: a planted paw presses its patch flat; running paws push the blades along
+      // Paws: a planted paw presses its patch flat; running paws push the blades along. In snow,
+      // each paw leaves its own print (a little longer than wide, along the body), on any surface.
       for (let c = 0; c < 4; c++) {
         if (!diag.groundedFeet[c]) continue;
         const p = diag.footWorldPos[c];
-        // (only the lawn has grass to press)
         const g = getYardSurface(p.x, p.z);
-        if (g.surface !== 'lawn' || p.y > g.y + 0.03) continue;
+        if (p.y > g.y + 0.03) continue;
+        if (snow) {
+          fn(p.x, p.z, 0.022, 0.03, behavior.yaw, 30, dx, dz);
+          continue;
+        }
+        // (only the lawn has grass to press)
+        if (g.surface !== 'lawn') continue;
         fn(p.x, p.z, 0.065, 0.065, 0, 9, dx, dz);
       }
       const cmd = lastCmd;
@@ -2804,7 +2850,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
         skeleton.getBoneWorldPos(BONE.PELVIS, contactA).applyMatrix4(bodyRig.matrixWorld);
         skeleton.getBoneWorldPos(BONE.THORAX, contactB).applyMatrix4(bodyRig.matrixWorld);
         const g = getYardSurface(contactA.x, contactA.z);
-        if (g.surface !== 'lawn' || contactA.y > g.y + 0.25) return;
+        if ((!snow && g.surface !== 'lawn') || contactA.y > g.y + 0.25) return;
         const yaw = behavior.yaw;
         if (lie > 0.5) fn((contactA.x + contactB.x) / 2, (contactA.z + contactB.z) / 2, 0.17, 0.3, yaw, 3, 0, 0);
         else fn(contactA.x, contactA.z, 0.08, 0.09, yaw, 3, 0, 0);
@@ -2823,6 +2869,8 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     onLand: null,
     onSniff: null,
     onLieDown: null,
+    onSnap: null,
+    onShake: null,
     get lastCommand() {
       return lastCmd;
     },

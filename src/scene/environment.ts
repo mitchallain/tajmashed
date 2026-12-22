@@ -27,6 +27,10 @@ export interface EnvironmentController {
   leaves: BlowingLeaves;
   /** `doors`: open/closed or the eased door swing; `ballBlockers`: moving bodies the ball bounces off. */
   update: (dt: number, elapsed: number, doors?: DoorState, ballBlockers?: readonly BallBlocker[]) => void;
+  /** Materials that show footprints in the snow (the ground). */
+  snowPrintMaterials: THREE.Material[];
+  /** Christmas mode's snow cover 0..1: the grass sinks into it, the distant tree line whitens. */
+  setSnowCover: (amount: number) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -133,6 +137,7 @@ export async function createEnvironment(
   const group = new THREE.Group();
   group.name = 'BackyardEnvironment';
   const rng = mulberry32(4242);
+  const backdropSnow = { value: 0 };
 
   // =========================================================================
   // 1. LAWN: shared dormant olive/straw albedo on the ground + ~200k blades
@@ -468,7 +473,23 @@ export async function createEnvironment(
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.repeat.set(3, 1);
-    return new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5, side: THREE.BackSide, fog: true });
+    const mat = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5, side: THREE.BackSide, fog: true });
+    // Christmas mode: snow on the distant crowns
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSnowTint = backdropSnow;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uSnowTint;')
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          #ifdef TJ_XMAS
+          if (uSnowTint > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.58, 0.62) * (0.7 + 0.6 * diffuseColor.g), uSnowTint * 0.55);
+          #endif`
+        );
+    };
+    mat.customProgramCacheKey = () => 'tj-backdrop';
+    mat.userData.tjXmasAware = true;
+    return mat;
   })();
   const backdropBase = new THREE.Color(0.9, 0.95, 0.9);
   const backdrop = new THREE.Mesh(new THREE.CylinderGeometry(52, 52, 9, 96, 1, true), backdropMat);
@@ -587,6 +608,12 @@ export async function createEnvironment(
     },
     trample,
     leaves,
+    snowPrintMaterials: [lawn.groundMaterial],
+    setSnowCover(amount: number) {
+      const a = THREE.MathUtils.clamp(amount, 0, 1);
+      ENV_UNIFORMS.uSnow.value = a;
+      backdropSnow.value = a;
+    },
     update(dt: number, elapsed: number, doors: DoorState = false, ballBlockers?: readonly BallBlocker[]) {
       ENV_UNIFORMS.uTime.value = elapsed;
       ball.update(dt, doors, ballBlockers);

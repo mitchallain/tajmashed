@@ -17,6 +17,10 @@ export interface ShedController {
   setSoffitLightsIntensity: (factor: number) => void;
   setInteriorLightIntensity: (factor: number) => void;
   update: (dt: number) => void;
+  /** The two door leaves' swinging pivots, [left, right] (decorations hang on them). */
+  doorLeaves: readonly [THREE.Group, THREE.Group];
+  /** Materials that show footprints in the snow (bricks, step treads). */
+  snowPrintMaterials: THREE.Material[];
 }
 
 interface Interval {
@@ -1982,6 +1986,8 @@ export function createShed(textures: TextureBundle): ShedController {
   const controller: ShedController = {
     group,
     doorHitTargets,
+    doorLeaves: [leftDoorPivot, rightDoorPivot],
+    snowPrintMaterials: [brickInstMat, stepTreadMat],
     get doorsOpen() {
       return doorsOpen;
     },

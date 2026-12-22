@@ -20,6 +20,10 @@
 // zoomies without the ball, or fetching the ball as above. A leaf blowing across the yard
 // (setLeaf) may be chased and pounced on (LEAF_CHASE). Each ends by ambling home (RETURNING).
 //
+// While it snows (setSnowing, Christmas mode) the pup also goes out to snap at snowflakes
+// (SNOW_PLAY: it watches a flake drift down and snaps at it as it comes past its nose), and shakes
+// the snow off its coat after a nap and after playing in it.
+//
 // While sitting at rest (IDLE_STOOP / BEGGING, or lying down for a nap) it can be stroked
 // (setPetting): the ears relax, the eyes squint, and brisk rubbing of the body sets off a
 // scratch-reflex kick. All randomness flows through an injectable RNG so rounds are reproducible
@@ -36,16 +40,17 @@ import type { GaitCommand, JumpSpec } from './dogGait.ts';
 import { SHED } from './dimensions.ts';
 import {
   ASIDE_POS,
-  SNIFF_SPOTS,
   STEP_POS,
   VISIBLE_YARD_BOUNDS,
   YARD_BOUNDS,
+  getSniffSpots,
   getStepFrontApproach,
   getYardSurface,
   nextWaypointAroundShed,
   resolveYardCollision,
   sampleVisibleYardPoint,
   sniffStance,
+  underRoof,
   type XZ,
 } from './yard.ts';
 
@@ -60,7 +65,15 @@ export type DogBehaviorState =
   | 'BEGGING'
   | 'WANDERING'
   | 'NAPPING'
-  | 'LEAF_CHASE';
+  | 'LEAF_CHASE'
+  | 'SNOW_PLAY';
+
+/** The snowflake the pup is watching (SNOW_PLAY), for drawing it. */
+export interface SnowFlakeSnapshot {
+  pos: THREE.Vector3;
+  /** Gone once eaten or melted into the snow. */
+  active: boolean;
+}
 
 /** A leaf blowing about the yard (see setLeaf). */
 export interface LeafSnapshot {
@@ -108,6 +121,8 @@ export interface BehaviorCallbacks {
   onStartJump(spec: JumpSpec): void;
   /** Landed on the leaf (pins it to the ground for a moment). */
   onPounceLeaf?(id: number): void;
+  /** Snapped at a snowflake (the jaws closing). */
+  onSnap?(caught: boolean): void;
 }
 
 export interface DogBehaviorController {
@@ -136,7 +151,11 @@ export interface DogBehaviorController {
   /** What the pup is up to by itself, e.g. 'wander:sniff', 'nap:sleep', 'leaf:chase' ('' if nothing). */
   readonly activity: string;
   /** Debug / tests: start an idle activity now (only from rest). Returns false if it can't. */
-  startActivity(kind: 'wander' | 'nap' | 'zoomies'): boolean;
+  startActivity(kind: IdleActivityKind): boolean;
+  /** Snow is falling (Christmas mode): snowflake play and shaking off become part of the routine. */
+  setSnowing(on: boolean): void;
+  /** The snowflake being watched in SNOW_PLAY, or null. */
+  readonly snowFlake: SnowFlakeSnapshot | null;
   triggerHappy(): void;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
@@ -156,7 +175,11 @@ export interface DogBehaviorController {
   ): GaitCommand;
 }
 
+export type IdleActivityKind = 'wander' | 'nap' | 'zoomies' | 'snow' | 'shake';
+
 const DOG_RADIUS = 0.22;
+/** A full shake, head to tail (s). */
+const SHAKE_DUR = 1.3;
 /** Mouth distance ahead of the root (m). */
 const MOUTH_AHEAD = 0.24;
 const MOUTH_UP = 0.26;
@@ -327,7 +350,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let legTime = 0;
   let wanderSpeed = 0.6;
   // Napping
-  type NapPhase = 'go' | 'circle' | 'down' | 'sleep' | 'wake' | 'stretch';
+  type NapPhase = 'go' | 'circle' | 'down' | 'sleep' | 'wake' | 'stretch' | 'shake';
   let napPhase: NapPhase = 'go';
   let napT = 0;
   let napDur = 0;
@@ -344,6 +367,19 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let noticeDur = 0.5;
   let pounces = 0;
   let inspectDur = 2;
+  // Snow (Christmas mode)
+  let snowing = false;
+  type SnowPhase = 'go' | 'watch' | 'snap' | 'savour' | 'sniff' | 'shake';
+  let snowPhase: SnowPhase = 'go';
+  let snowPhaseT = 0;
+  let snowT = 0;
+  const snowAt = { x: 0, z: 0 };
+  let flakesLeft = 0;
+  const flake = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), active: false, t: 0, sway: 0, snapped: false };
+  const flakeSnap: SnowFlakeSnapshot = { pos: flake.pos, active: false };
+  let snapCaught = false;
+  /** Shake-off timer (s into the shake), -1 when not shaking. */
+  let shakeT = -1;
 
   const cmd: GaitCommand = {
     speed: 0,
@@ -363,6 +399,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     sleepWeight: 0,
     sniffWeight: 0,
     sniffing: false,
+    shakeWeight: 0,
   };
   const look = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -375,6 +412,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     state = s;
     stateTime = 0;
     if (s === 'ANTICIPATING') posing = false;
+    if (s !== 'SNOW_PLAY') flake.active = false;
+    if (s !== 'SNOW_PLAY' && s !== 'NAPPING') shakeT = -1;
   };
 
   const home = (): { x: number; y: number; z: number } => (doorsOpen ? ASIDE_POS : STEP_POS);
@@ -584,7 +623,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   /** The things the pup does by itself (they keep the "left alone" clock running). */
   const onItsOwn = (): boolean =>
-    state === 'WANDERING' || state === 'NAPPING' || state === 'LEAF_CHASE' || (state === 'ZOOMIES' && freeZoomies);
+    state === 'WANDERING' || state === 'NAPPING' || state === 'LEAF_CHASE' || state === 'SNOW_PLAY' || (state === 'ZOOMIES' && freeZoomies);
 
   const resetSniff = (): void => {
     sniffWant = 0;
@@ -647,7 +686,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   const startWander = (): void => {
     stops.length = 0;
-    const pool = SNIFF_SPOTS.slice();
+    const pool = getSniffSpots().slice();
     let from: XZ = onStep(position) ? stepApproach() : { x: position.x, z: position.z };
     const n = 3 + Math.floor(rng() * 3);
     for (let k = 0; k < n; k++) {
@@ -702,6 +741,44 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     zoomieLeft = 4 + rng() * 4;
   };
 
+  /** Out onto the lawn to snap at snowflakes. */
+  const startSnowPlay = (shakeOnly = false): void => {
+    const p = sampleVisibleYardPoint(rng, 1.3, doorsOpen);
+    snowAt.x = p.x;
+    snowAt.z = p.z;
+    flakesLeft = 3 + Math.floor(rng() * 4);
+    snowPhase = shakeOnly ? 'shake' : 'go';
+    snowPhaseT = 0;
+    snowT = 0;
+    shakeT = shakeOnly ? 0 : -1;
+    sitting = false;
+    resetSniff();
+    enter('SNOW_PLAY');
+  };
+
+  /**
+   * A flake drifting down to just in front of the nose in a couple of seconds (aimed where the
+   * mouth is now, with a little wind drift and sway on the way).
+   */
+  const spawnFlake = (): void => {
+    mouthPos(tmp);
+    const T = 2.0 + rng() * 1.4;
+    const side = (rng() - 0.5) * 0.24;
+    const ahead = 0.04 + rng() * 0.14;
+    const tx = tmp.x + fwdX() * ahead + fwdZ() * side;
+    const tz = tmp.z + fwdZ() * ahead - fwdX() * side;
+    const ty = tmp.y + 0.03;
+    flake.vel.set((rng() - 0.5) * 0.24, -(0.42 + rng() * 0.16), (rng() - 0.5) * 0.24);
+    flake.pos.set(tx - flake.vel.x * T, ty - flake.vel.y * T, tz - flake.vel.z * T);
+    flake.t = 0;
+    flake.sway = rng() * 6.283;
+    flake.active = true;
+    flake.snapped = false;
+  };
+
+  /** Shake-off envelope 0..1 for the gait (`u` = time into the shake / SHAKE_DUR). */
+  const shakeEnvelope = (u: number): number => smoothstep(0, 0.12, u) * (1 - smoothstep(0.78, 1, u));
+
   /** Pick something to do after a while at rest. Returns false if nothing suits right now. */
   const startIdleActivity = (ball: BallSnapshot): boolean => {
     const choices: Array<[() => void, number]> = [];
@@ -709,6 +786,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     choices.push([startWander, 3]);
     choices.push([startNap, 1.2 + tired * 4]);
     if (tired < 0.5) choices.push([startFreeZoomies, 1]);
+    if (snowing) choices.push([() => startSnowPlay(), 3.5]);
     let total = 0;
     for (const [, w] of choices) total += w;
     let r = rng() * total;
@@ -763,6 +841,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           return 'nap:' + napPhase;
         case 'LEAF_CHASE':
           return 'leaf:' + leafPhase;
+        case 'SNOW_PLAY':
+          return 'snow:' + snowPhase;
         case 'ZOOMIES':
           return freeZoomies ? 'zoomies' : '';
         default:
@@ -780,13 +860,25 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         finishOuting();
       }
     },
-    startActivity(kind: 'wander' | 'nap' | 'zoomies') {
+    startActivity(kind: IdleActivityKind) {
       if (state !== 'IDLE_STOOP' || jumpLeft > 0 || carrying) return false;
       boredFor = 0;
       if (kind === 'wander') startWander();
       else if (kind === 'nap') startNap();
+      else if (kind === 'snow') startSnowPlay();
+      else if (kind === 'shake') startSnowPlay(true);
       else startFreeZoomies();
       return true;
+    },
+    setSnowing(on: boolean) {
+      if (on === snowing) return;
+      snowing = on;
+      // Nothing left to snap at: home
+      if (!on && state === 'SNOW_PLAY' && snowPhase !== 'shake' && jumpLeft <= 0) finishOuting();
+    },
+    get snowFlake() {
+      flakeSnap.active = flake.active;
+      return state === 'SNOW_PLAY' && flake.active ? flakeSnap : null;
     },
     setLeaf(l: LeafSnapshot | null) {
       leaf = l && Number.isFinite(l.pos.x) && Number.isFinite(l.pos.y) && Number.isFinite(l.pos.z) ? l : null;
@@ -856,7 +948,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         }
         return;
       }
-      if (state === 'WANDERING') {
+      if (state === 'WANDERING' || state === 'SNOW_PLAY') {
         // Look round at you, wiggle, and carry on
         happyTimer = 1.8;
         happyKind = 'wiggle';
@@ -981,6 +1073,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       cmd.sleepWeight = 0;
       cmd.sniffWeight = 0;
       cmd.sniffing = false;
+      cmd.shakeWeight = 0;
       cmd.headLookWorld = null;
       cmd.jawOpenRad = carrying ? JAW_CARRY : 0;
       cmd.pantAmount = carrying ? 0 : Math.min(1, pantTimer / 3);
@@ -1408,6 +1501,9 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
                 begPoseLeft = 0;
                 glanceTimer = 1;
                 glanceAtCamera = true;
+              } else if (snowing && !underRoof(position.x, position.z) && rng() < 0.45) {
+                // Out in the snow: a good shake before heading home
+                startSnowPlay(true);
               } else {
                 beginReturn(false);
               }
@@ -1632,9 +1728,154 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               brake(dt);
               cmd.playBowWeight = napT < 1.7 ? 1 : 0;
               cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.7, position.z + fwdZ() * 2);
-              if (napT > 2.1) finishOuting();
+              if (napT > 2.1) {
+                if (snowing && !underRoof(position.x, position.z)) {
+                  // Lain in the snow: shake it off first
+                  napPhase = 'shake';
+                  napT = 0;
+                  shakeT = 0;
+                } else {
+                  finishOuting();
+                }
+              }
               break;
             }
+            case 'shake': {
+              brake(dt);
+              if (mobility > 0.9) shakeT += dt;
+              cmd.shakeWeight = shakeEnvelope(shakeT / SHAKE_DUR);
+              cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.35, position.z + fwdZ() * 2);
+              if (shakeT > SHAKE_DUR + 0.2 || napT > 4) finishOuting();
+              break;
+            }
+          }
+          break;
+        }
+
+        case 'SNOW_PLAY': {
+          snowT += dt;
+          snowPhaseT += dt;
+          // The flake drifts down on the wind with a little sway, and melts into the snow on landing
+          let landed = false;
+          if (flake.active) {
+            flake.t += dt;
+            flake.pos.addScaledVector(flake.vel, dt);
+            const sw = Math.cos(flake.t * 2.3 + flake.sway) * 0.1 * dt;
+            flake.pos.x += sw * Math.cos(flake.sway);
+            flake.pos.z += sw * Math.sin(flake.sway);
+            if (flake.pos.y < getYardSurface(flake.pos.x, flake.pos.z).y + 0.01) {
+              flake.active = false;
+              landed = true;
+            }
+          }
+          const nextFlake = (): void => {
+            flakesLeft--;
+            snowPhaseT = 0;
+            if (flakesLeft > 0 && snowing && snowT < 40) {
+              spawnFlake();
+              snowPhase = 'watch';
+            } else {
+              snowPhase = 'shake';
+              shakeT = 0;
+            }
+          };
+          if (snowPhase === 'go') {
+            excitement = lerp(excitement, 0.7, 1 - Math.exp(-2 * dt));
+            if (hopOff(dt, cb, snowAt)) break;
+            const d = steerTo(snowAt, 1.2, dt, 0.0);
+            if (d < 0.15 || snowPhaseT > 12) {
+              snowPhase = 'watch';
+              snowPhaseT = 0;
+              spawnFlake();
+            }
+            break;
+          }
+          if (snowPhase === 'shake') {
+            brake(dt);
+            excitement = lerp(excitement, 0.6, 1 - Math.exp(-2 * dt));
+            if (mobility > 0.9) shakeT += dt;
+            cmd.shakeWeight = shakeEnvelope(shakeT / SHAKE_DUR);
+            cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.35, position.z + fwdZ() * 2);
+            if (shakeT > SHAKE_DUR + 0.25 || snowPhaseT > 4) finishOuting();
+            break;
+          }
+          excitement = lerp(excitement, happyTimer > 0 ? 1 : 0.85, 1 - Math.exp(-3 * dt));
+          mouthPos(tmp);
+          if (snowPhase === 'watch') {
+            if (landed || !flake.active) {
+              // Missed it: it's down in the snow somewhere here
+              snowPhase = 'sniff';
+              snowPhaseT = 0;
+              break;
+            }
+            if (happyTimer > 0) {
+              // Clicked: a wiggle at you, eyes back on the flake
+              brake(dt);
+              const err = turnToward(Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z), 4, dt);
+              if (err < 0.3 && speed < 0.1) cmd.tippyTapWeight = 1;
+              cmd.headLookWorld = look.copy(flake.pos);
+              break;
+            }
+            const hx = flake.pos.x - tmp.x;
+            const hz = flake.pos.z - tmp.z;
+            const above = flake.pos.y - tmp.y;
+            if (Math.hypot(hx, hz) > 0.22 && above > 0.05 && above < 0.9) {
+              // Drifting off to one side: shuffle over under it
+              aim.x = flake.pos.x - fwdX() * MOUTH_AHEAD;
+              aim.z = flake.pos.z - fwdZ() * MOUTH_AHEAD;
+              steerTo(aim, 0.7, dt, 0.05);
+            } else {
+              brake(dt);
+              if (Math.hypot(flake.pos.x - position.x, flake.pos.z - position.z) > 0.12) {
+                turnToward(Math.atan2(flake.pos.x - position.x, flake.pos.z - position.z), 3, dt);
+              }
+            }
+            cmd.headLookWorld = look.copy(flake.pos);
+            // Up on the toes while it's still high above
+            if (above > 0.45 && speed < 0.1) cmd.tippyTapWeight = 0.5;
+            if (!flake.snapped && tmp.distanceTo(flake.pos) < 0.17 && above > -0.05 && above < 0.14) {
+              snowPhase = 'snap';
+              snowPhaseT = 0;
+              flake.snapped = true;
+              snapCaught = rng() < 0.65;
+            }
+            break;
+          }
+          if (snowPhase === 'snap') {
+            // Jaws open as the head darts at it, and shut
+            brake(dt);
+            cmd.headLookWorld = look.copy(flake.pos);
+            const wasOpen = snowPhaseT - dt < 0.11;
+            cmd.jawOpenRad = snowPhaseT < 0.11 ? 0.6 : 0;
+            if (wasOpen && snowPhaseT >= 0.11) {
+              cb.onSnap?.(snapCaught);
+              if (snapCaught) flake.active = false;
+            }
+            if (snowPhaseT > 0.4) {
+              snowPhase = snapCaught ? 'savour' : flake.active ? 'watch' : 'sniff';
+              snowPhaseT = 0;
+            }
+            break;
+          }
+          if (snowPhase === 'savour') {
+            // Got it: a lick of the lips, a look up for the next one
+            brake(dt);
+            excitement = 1;
+            cmd.pantAmount = Math.max(cmd.pantAmount, snowPhaseT < 0.7 ? 0.7 : 0.2);
+            cmd.headLookWorld = look.set(position.x + fwdX() * 1.2, position.y + 1.3, position.z + fwdZ() * 1.2);
+            if (snowPhaseT > 1.1) nextFlake();
+            break;
+          }
+          // 'sniff': nose down where the flake went
+          brake(dt);
+          sniffWant = 1;
+          sniffBursts(dt);
+          cmd.sniffWeight = sniffWant;
+          cmd.sniffing = sniffOn;
+          cmd.headLookWorld = look.set(tmp.x + fwdX() * 0.1, position.y + 0.1, tmp.z + fwdZ() * 0.1);
+          if (snowPhaseT > 1.3) {
+            resetSniff();
+            nextFlake();
           }
           break;
         }

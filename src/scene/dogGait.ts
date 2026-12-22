@@ -62,6 +62,8 @@ export interface GaitCommand {
   sniffWeight?: number;
   /** A burst of sniffs right now (quick little nose bobs). */
   sniffing?: boolean;
+  /** Shaking the snow off 0..1 (standing still): a roll that runs from the head back to the tail. */
+  shakeWeight?: number;
 }
 
 export interface JumpSpec {
@@ -275,6 +277,15 @@ const SNIFF_HEAD = 0.35;
 const SLEEP_THORAX = 0.12;
 const SLEEP_NECK = 0.95;
 const SLEEP_HEAD = 0.38;
+/** Shake-off: roll frequency (Hz) and, head to tail, each bone's roll amplitude (rad) and lag (rad). */
+const SHAKE_HZ = 4.6;
+const SHAKE_ROLL: ReadonlyArray<readonly [number, number, number]> = [
+  [BONE.HEAD_ANCHOR, 0.5, 0],
+  [BONE.NECK, 0.26, 0.45],
+  [BONE.THORAX, 0.3, 0.95],
+  [BONE.LUMBAR, 0.2, 1.5],
+  [BONE.PELVIS, 0.1, 2.1],
+];
 /** Fastest a planted paw shuffles over to its sit / play-bow spot (m/s). */
 const POSE_GLIDE_SPEED = 0.3;
 
@@ -389,6 +400,11 @@ export function createDogGaitEngine(): DogGaitEngine {
   let sleepS = 0;
   let sniffS = 0;
   let sniffBobS = 0;
+  let shakeS = 0;
+  /** Time into the current shake (the roll wave starts at the head). */
+  let shakeClock = 0;
+  /** Head roll rate from the shake (rad/s), flings the ears about. */
+  let shakeRollRate = 0;
   /** Breathing phase offset gathered while asleep (slower breaths); 0 if never asleep. */
   let breathOff = 0;
   let jawS = 0;
@@ -722,6 +738,14 @@ export function createDogGaitEngine(): DogGaitEngine {
       sniffS += (wantSniff - sniffS) * (debug ? wa : 1 - Math.exp(-(wantSniff > sniffS ? 5 : 3.5) * dt));
       sniffBobS += ((sniffing ? 1 : 0) - sniffBobS) * (1 - Math.exp(-14 * dt));
       tapW += (wantTap - tapW) * (1 - Math.exp(-8 * dt));
+      const wantShake = debug ? 0 : clamp01(fin(cmd.shakeWeight ?? 0));
+      shakeS += (wantShake - shakeS) * (1 - Math.exp(-(wantShake > shakeS ? 18 : 10) * dt));
+      if (shakeS > 1e-3) shakeClock += dt;
+      else {
+        shakeS = 0;
+        shakeClock = 0;
+      }
+      const shakeW = Math.PI * 2 * SHAKE_HZ;
       const excitement = clamp01(fin(cmd.excitement, 0.5));
       const petW = clamp01(fin(cmd.petWeight ?? 0));
       const kickW = clamp01(fin(cmd.kickWeight ?? 0));
@@ -823,7 +847,9 @@ export function createDogGaitEngine(): DogGaitEngine {
       const elev =
         (lerp(-0.1, 0.75, excitement) * (1 - runW * 0.4) + runW * lerp(0.15, 0.25, gallopness) - 0.3 * flex * spineAmp) * (1 - 0.8 * lieW) + 0.04 * lieW;
       for (let i = 0; i < 4; i++) {
-        const ty = wagA * (0.55 + i * 0.2) * Math.sin(time * TAU * wagF - i * 0.75) + clamp(yawRateS * 0.06, -0.3, 0.3) * (i + 1) * 0.5;
+        let ty = wagA * (0.55 + i * 0.2) * Math.sin(time * TAU * wagF - i * 0.75) + clamp(yawRateS * 0.06, -0.3, 0.3) * (i + 1) * 0.5;
+        // the shake's wave ends in the tail
+        if (shakeS > 0) ty += shakeS * 0.5 * (0.6 + i * 0.25) * Math.sin(shakeW * shakeClock - 2.6 - i * 0.5);
         const tp = i === 0 ? elev : (i === 1 ? 0.12 : 0.06) * (excitement - 0.3) - runW * 0.04 * Math.sin(TAU * phase - i);
         stepSpring(tailYaw[i], ty, 6 + i, 0.55, dt, 0, -1.2, 1.2);
         stepSpring(tailPitch[i], tp, 6 + i, 0.6, dt, 0, -1.2, 1.4);
@@ -865,6 +891,18 @@ export function createDogGaitEngine(): DogGaitEngine {
         skel.localQuat[BONE.NECK].multiply(qA);
         qA.setFromEuler(eul.set(sniffS * SNIFF_HEAD + sleepS * SLEEP_HEAD + bob * 0.6, 0, 0));
         skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+      }
+
+      // Shake-off: each spine bone rolls about the body's long axis, the wave travelling from the
+      // head back; the body crouches a touch over its planted paws
+      shakeRollRate = 0;
+      if (shakeS > 0) {
+        for (const [id, amp, lag] of SHAKE_ROLL) {
+          qA.setFromEuler(eul.set(0, 0, Math.sin(shakeW * shakeClock - lag) * amp * shakeS));
+          skel.localQuat[id].multiply(qA);
+        }
+        skel.localPos[BONE.PELVIS].y -= 0.01 * shakeS;
+        shakeRollRate = Math.cos(shakeW * shakeClock) * 0.5 * shakeS * shakeW;
       }
 
       // Scapula slide (forelimb reach) + landing shock absorption
@@ -1244,7 +1282,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       for (let e = 0; e < 2; e++) {
         const side = e === 0 ? 1 : -1;
         stepSpring(earX[e], sweep - perk + Math.max(petW * 0.5, sleepS * 0.35), 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25), -0.6, 1.0);
-        stepSpring(earZ[e], 0.04 * excitement, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5, -40, 40), -0.25, 0.9);
+        stepSpring(earZ[e], 0.04 * excitement, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5 + side * shakeRollRate * 2.2, -40, 40), -0.25, 0.9);
       }
       diag.earRotL.x = earX[0].x;
       diag.earRotL.z = 0.05 + earZ[0].x;

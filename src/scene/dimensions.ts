@@ -97,3 +97,10 @@ export const SHED = {
 export function roofYAtX(x: number): number {
   return SHED.gablePeakY - Math.abs(x) * SHED.roofPitch;
 }
+
+/** The roof's footprint with its overhangs (world XZ): what it keeps the snow off. */
+export const ROOF_COVER = {
+  halfX: SHED.halfW + SHED.sideOverhang + 0.02,
+  minZ: -SHED.halfD - SHED.backOverhang - 0.02,
+  maxZ: SHED.halfD + SHED.frontOverhang + 0.02,
+} as const;

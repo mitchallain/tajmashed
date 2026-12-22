@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type LeafSnapshot } from '../src/scene/dogBehavior.ts';
-import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep } from '../src/scene/yard.ts';
+import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep, underRoof } from '../src/scene/yard.ts';
 import type { JumpSpec } from '../src/scene/dogGait.ts';
 import { SHED } from '../src/scene/dimensions.ts';
 
@@ -379,6 +379,7 @@ describe('stochastic fetch AI state machine', () => {
       onDrop?: (p: THREE.Vector3) => void;
       until?: () => boolean;
       onPounce?: (id: number) => void;
+      onSnap?: (caught: boolean) => void;
       onFrame?: (cmd: ReturnType<typeof beh.update>) => void;
     } = {}
   ): { t: number; states: string[]; sitWeight: number } {
@@ -401,6 +402,9 @@ describe('stochastic fetch AI state machine', () => {
       },
       onPounceLeaf(id: number) {
         hooks.onPounce?.(id);
+      },
+      onSnap(caught: boolean) {
+        hooks.onSnap?.(caught);
       },
     };
     let pose = 0;
@@ -667,5 +671,91 @@ describe('stochastic fetch AI state machine', () => {
     beh.setPetting({ hand: flank, onHead: false, rub: 1 });
     for (let i = 0; i < 30; i++) cmd = beh.update(1 / 60, 8 + i / 60, ball, false, cam, cb, 0);
     assert.ok((cmd.petWeight ?? 0) < 0.02);
+  });
+
+  it('in the snow: goes out, watches flakes drift down, snaps at them, shakes off and goes home', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(4), { idleAfter: [1000, 1000] });
+    beh.setSnowing(true);
+    assert.equal(beh.snowFlake, null);
+    assert.ok(beh.startActivity('snow'));
+    const phases = new Set<string>();
+    let snaps = 0;
+    let caught = 0;
+    let maxShake = 0;
+    let maxJaw = 0;
+    let flakeSeen = 0;
+    let closest = Infinity;
+    let bad = '';
+    run(beh, ball, cam, 60, 0, {
+      onFrame: (cmd) => {
+        phases.add(beh.activity);
+        maxShake = Math.max(maxShake, cmd.shakeWeight ?? 0);
+        if (beh.activity === 'snow:snap') maxJaw = Math.max(maxJaw, cmd.jawOpenRad);
+        const f = beh.snowFlake;
+        if (f) {
+          flakeSeen++;
+          // The flake comes down in front of the nose
+          const mx = beh.position.x + Math.sin(beh.yaw) * 0.24;
+          const mz = beh.position.z + Math.cos(beh.yaw) * 0.24;
+          closest = Math.min(closest, Math.hypot(f.pos.x - mx, f.pos.y - (beh.position.y + 0.26), f.pos.z - mz));
+          if (![f.pos.x, f.pos.y, f.pos.z].every(Number.isFinite)) bad = 'NaN flake';
+        }
+        if (![beh.position.x, beh.position.z, beh.yaw].every(Number.isFinite)) bad = 'NaN';
+        if (beh.state === 'SNOW_PLAY' && beh.activity === 'snow:shake' && (cmd.sitWeight > 0 || cmd.speed > 0.2)) bad = 'shook while sitting or moving';
+      },
+      onSnap: (c) => {
+        snaps++;
+        if (c) caught++;
+      },
+      until: () => beh.state === 'IDLE_STOOP',
+    });
+    assert.equal(bad, '');
+    for (const ph of ['snow:go', 'snow:watch', 'snow:snap', 'snow:shake']) assert.ok(phases.has(ph), `${ph} in ${[...phases].join(', ')}`);
+    assert.ok(flakeSeen > 60, 'a flake to watch');
+    assert.ok(closest < 0.2, `flakes come past the nose (${closest.toFixed(2)} m)`);
+    assert.ok(snaps >= 2 && caught >= 1, `snaps ${snaps}, caught ${caught}`);
+    assert.ok(maxJaw > 0.5, 'jaws open to snap');
+    assert.ok(maxShake > 0.95, 'shakes the snow off');
+    assert.equal(beh.state, 'IDLE_STOOP', 'home again');
+    assert.equal(beh.snowFlake, null);
+  });
+
+  it('snow play is only an option while it snows, and stops when it stops', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(2, 0.068, 6), vel: new THREE.Vector3() };
+    for (const seed of [1, 2, 3]) {
+      const beh = createDogBehavior(makeRng(seed), { idleAfter: [1, 2] });
+      const r = run(beh, ball, cam, 200, 0);
+      assert.ok(!r.states.includes('SNOW_PLAY'), `seed ${seed}: ${r.states.join(' > ')}`);
+    }
+    const beh = createDogBehavior(makeRng(6), { idleAfter: [1000, 1000] });
+    beh.setSnowing(true);
+    beh.startActivity('snow');
+    const r = run(beh, ball, cam, 20, 0, { until: () => beh.activity === 'snow:watch' });
+    beh.setSnowing(false);
+    run(beh, ball, cam, 1, r.t);
+    assert.equal(beh.state, 'RETURNING');
+  });
+
+  it('naps somewhere dry while it snows without a shake; lying out in the snow ends in one', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    for (const [spot, wantShake] of [
+      [null, false],
+      [{ x: 1.6, z: 5.2 }, true],
+    ] as const) {
+      const beh = createDogBehavior(makeRng(3), { idleAfter: [1000, 1000], napSpot: () => spot });
+      beh.setSnowing(true);
+      beh.startActivity('nap');
+      let r = run(beh, ball, cam, 60, 0, { until: () => beh.activity === 'nap:sleep' });
+      if (!spot) assert.ok(underRoof(beh.position.x, beh.position.z), 'no sunny spot: the dry bricks under the eaves');
+      beh.triggerHappy();
+      let shook = false;
+      r = run(beh, ball, cam, 40, r.t, { onFrame: (c) => (shook ||= (c.shakeWeight ?? 0) > 0.5), until: () => beh.state === 'IDLE_STOOP' });
+      assert.equal(shook, wantShake, `nap at ${JSON.stringify(spot)}`);
+      assert.equal(beh.state, 'IDLE_STOOP');
+    }
   });
 });

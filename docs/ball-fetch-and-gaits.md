@@ -32,15 +32,16 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/ball.ts` | `BallController` (`'free' \| 'dragging' \| 'carried'`), drag-plane projection, flick/tap handling, analytic bounce/roll physics, drop guide meshes |
 | `src/scene/dogSkeleton.ts` | 25 body + 2 head/jaw bones, rest landmarks, analytic skin weights, FK + bone matrices, two-bone leg IK (`solveLeg`), sit / stand / play-bow poses, head landmarks (`EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `JAW_HINGE`) |
 | `src/scene/dogGait.ts` | Gait oscillator (walk/trot/canter/rotary gallop), stance foot locking + swing arcs, jumps, tippy-taps, tail/ear/tag springs, jaw/pant |
-| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself, idle activities (strolls, naps, zoomies, leaf chases) |
+| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself, idle activities (strolls, naps, zoomies, leaf chases, snowflake play & shake-off) |
 | `src/scene/blowingLeaves.ts` | Dead leaves falling off the live oak now and then and skittering across the lawn in the gusts (the pup may chase them) |
-| `src/scene/trample.ts` | Interactive grass: a top-down field of where the lawn is pressed flat, read by the grass shader |
+| `src/scene/trample.ts` | Interactive grass and snow footprints: a top-down field of where the lawn is pressed flat or snow is dented, read by the grass and snow shaders |
+| `src/scene/santaHat.ts` | Christmas-mode Santa hat mounted on `dog.headAttachment` with a damped-pendulum floppy tip |
 | `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
-| `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors ↔ leaf frame sync, offer-spot and nap-spot pickers, grass stamping, `?debug` harness |
+| `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors ↔ leaf frame sync, offer-spot and nap-spot pickers, grass/snow stamping, `?debug` harness |
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
 explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
-(`nix develop --command npm test`, 56 tests across all suites).
+(`nix develop --command npm test`, 59 tests across all suites).
 
 ## World facts (Y-up, metres)
 
@@ -180,9 +181,18 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
     paws. `sniffing` adds quick 5.5 Hz nose bobs.
   - Measured (`tests/dogGait.test.ts`): lying lowers the chest > 8 cm; asleep and sniffing the nose
     is < 8 cm off the ground. Debug poses `lie`, `sleep`, `sniff` (also in `doglab.html`).
-- **Footfall events:** `dog.onFootfall(pos, hind, speed)` fires when a paw's `groundedFeet` flag
-  goes false → true (not in debug poses), `dog.onLand(pos)` when a hop ends, `dog.onSniff(nose)`
-  when a burst of sniffs starts, `dog.onLieDown(head)` when it lies down (a contented sigh).
+- **Shake-off** (optional `GaitCommand` field `shakeWeight` 0..1, standing still): rolls the spine
+  about the body's long axis at 4.6 Hz (`SHAKE_HZ`) with a travelling phase lag from `HEAD_ANCHOR`
+  (0.5 rad, lag 0) through `NECK` (0.26, 0.45), `THORAX` (0.3, 0.95), `LUMBAR` (0.2, 1.5) to
+  `PELVIS` (0.1, 2.1) and out into the tail (lag 2.6 + 0.5 · i), crouching 1 cm over planted paws.
+  The head's roll rate flings the ear springs sideways (`side * shakeRollRate * 2.2`). `shakeWeight`
+  eases in fast (18 s⁻¹) and out (10 s⁻¹).
+- **Footfall and activity events:** `dog.onFootfall(pos, hind, speed)` fires when a paw's
+  `groundedFeet` flag goes false → true (not in debug poses), `dog.onLand(pos)` when a hop ends,
+  `dog.onSniff(nose)` when a burst of sniffs starts, `dog.onLieDown(head)` when it lies down (a
+  contented sigh), `dog.onSnap(mouth, caught)` when the jaws shut on a snowflake, and
+  `dog.onShake(body)` when a shake-off begins. `dog.shakeAmount` exposes the current `shakeWeight`
+  (used for snow spray particles).
 
 ## Fetch behavior (`dogBehavior.ts`)
 
@@ -282,9 +292,20 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     the leaf below 0.3 m (`cb.onPounceLeaf(id)` → `leaves.pin(id, 2.5)`), sniffs it 1.4–2.8 s, and
     chases again (up to 3 pounces) if the wind takes it, else ambles home. Gives up after 14 s or
     if the leaf leaves the yard.
+  - *Playing in the snow* (`SNOW_PLAY`, weight 3.5 while `setSnowing(true)` in Christmas mode):
+    trots out to a visible-yard spot (`go`), then repeats 3–6 times: spawns a virtual snowflake
+    drifting toward the mouth (`snowFlake`, drawn in the snowfall puff buffer's last slot), shuffles
+    under it watching and tippy-tapping (`watch`), snaps as it passes the nose (`snap`, opening the
+    jaw 0.6 rad for 0.11 s and firing `onSnap(caught)` with p = 0.65), then licks/looks up
+    (`savour`) or sniffs the snow where a missed flake landed (`sniff`), and finishes with a
+    full-body shake (`shake`, `SHAKE_DUR = 1.3 s`, `shakeWeight` envelope) before ambling home.
+    Naps out in the open (`!underRoof`) and 45 % of fetches dropped out in the open also end in a
+    shake while snowing; in snow `pickNapSpot` returns null so naps default to the dry bricks.
+    Switching snow off mid-activity sends the pup home once not mid-jump or shaking.
   - Outings from the step start with a calm hop down toward where they're heading (`hopOff`).
     Each ends with `RETURNING` (an amble; a gallop after zoomies) and `settle()` re-rolls the
-    threshold. Debug: `startActivity('wander' | 'nap' | 'zoomies')`, `activity` (e.g. `nap:sleep`).
+    threshold. Debug: `startActivity('wander' | 'nap' | 'zoomies' | 'snow' | 'shake')`, `activity`
+    (e.g. `nap:sleep`, `snow:watch`).
   - **Nap spots** (`pickNapSpot` in `main.ts`): 48 random visible-yard points; in the sun (a ray
     toward the sun misses the shed's box and the tree crowns modelled as 7 spheres), scored by
     distance from the pup plus noise, +20 if off screen (NDC |x| < 0.75, y −0.7 … 0.45). None when
@@ -295,15 +316,18 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
 
 ## Interactive grass and blowing leaves
 
-- **Trample field** (`trample.ts`): a 512² HalfFloat target over x −7.6 … 8.4, z −5 … 11 (3 cm
-  texels). R = how flat, GB = push direction × R. Each frame (only while something stamped in the
-  last ~56 s) a full-screen multiply fades it (`exp(−dt / 7 s)`, batched to ≤ 30 Hz so half-float
-  steps don't stall) and instanced elliptical stamps blend over it (`SrcAlpha / OneMinusSrcAlpha`,
-  alpha = `1 − exp(−strength · dt)`, soft edge). Stamps: grounded paws on the lawn (r 6.5 cm,
-  9/s, pushed along the pup's motion, splayed outward when still), the lying body (0.17 × 0.3 m
-  oval nest, 3/s), the sitting rump (on the lawn), and the free ball rolling on the lawn faster
-  than 0.25 m/s (`environment.update`). Cost: ~0.03 ms GPU, ≤ 0.1 ms CPU per frame while active;
-  no draw calls in the main passes.
+- **Trample / footprint field** (`trample.ts`): a 512² HalfFloat target over x −7.6 … 8.4,
+  z −5 … 11 (3 cm texels). R = how flat, GB = push direction × R. Each frame (only while something
+  stamped in the last ~56 s) a full-screen multiply fades it (`exp(−dt / 7 s)`, batched to ≤ 30 Hz
+  so half-float steps don't stall) and instanced elliptical stamps blend over it (`SrcAlpha /
+  OneMinusSrcAlpha`, alpha = `1 − exp(−strength · dt)`, soft edge). Stamps: grounded paws on the
+  lawn (r 6.5 cm, 9/s, pushed along the pup's motion, splayed outward when still), the lying body
+  (0.17 × 0.3 m oval nest, 3/s), the sitting rump (on the lawn), and the free ball rolling on the
+  lawn faster than 0.25 m/s (`environment.update`). In Christmas mode (`xmas.printing`, snow cover
+  > 0.3), the field switches to 1024² (`SNOW_RES`) with a 75 s recovery (falling snow fills prints
+  in), and `dog.forEachGroundContact(fn, true)` stamps paw-sized ovals (2.2 × 3 cm, 30/s) on every
+  open surface (lawn, bricks, steps) for `enableSnowPrints` in `snowShader.ts`. Cost: ~0.03 ms GPU,
+  ≤ 0.1 ms CPU per frame while active; no draw calls in the main passes.
 - **Grass shader:** `tjTrample(rootW)` (vertex texture fetch) lays each blade along the push
   (+0.35 of its own facing, so trails don't comb the lawn into stripes), lowers it to 22 %, damps
   its wind by 75 %, and shades it like mowing stripes: paler when lying away from the camera,
@@ -323,13 +347,14 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
 ## Debug & verification
 
 - `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`,
-  `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`,
-  `pickOfferSpot()`; `dog.lastCommand` shows the gait command, incl. the petting fields)
-  and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`, `startDrag(x, z)`, `moveDrag(x, z)`,
-  `release()`, `setDebugPose(pose, speed?, phase?)`
+  `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `xmas`, `snowState`,
+  `setChristmas(on, instant?)`, `leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`,
+  `pickOfferSpot()`, `pickNapSpot(dogPos)`; `dog.lastCommand` shows the gait command, incl. the
+  petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
+  `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`
   (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
-  `startActivity(kind)`, `dropLeaf(x?, y?, z?)`, `setIdle(on)`; `getState()` includes `activity`.
-  `pickNapSpot(dogPos)` is on `__tj`.
+  `startActivity(kind)` (`'wander' | 'nap' | 'zoomies' | 'snow' | 'shake'`), `dropLeaf(x?, y?, z?)`,
+  `setIdle(on)`; `getState()` includes `activity`.
 - Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460
   budget); full fetch cycle 9–12 s; clean console.
 - Local-only tooling (git-ignored): `doglab.html` dog-only lab (see `HANDOFF.md`).

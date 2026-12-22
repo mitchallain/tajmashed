@@ -9,6 +9,8 @@ import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
 import { createFireflies } from './scene/fireflies';
+import { enableSnowPrints, excludeFromSnow, installSnowShader, snowState } from './scene/snowShader';
+import { createChristmasMode } from './christmas';
 import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
 import { createSoundscape } from './audio/soundscape';
 import { createAttractMode } from './attract';
@@ -152,6 +154,8 @@ async function boot(): Promise<void> {
   const textures = createTextures();
 
   await loader.step(0.13, 'Mixing the sky');
+  // Christmas mode's snow and lights live in every lit shader (before anything compiles)
+  installSnowShader();
   const lighting = createLighting(scene, renderer);
   // Added before the warm-up compile below (they're hidden by day)
   const fireflies = createFireflies();
@@ -169,12 +173,17 @@ async function boot(): Promise<void> {
 
   scene.add(environment.group);
   scene.add(shed.group);
+  // Christmas mode: footprints in the snow on the lawn, the bricks and the steps; no snow on the ball
+  for (const m of [...environment.snowPrintMaterials, ...shed.snowPrintMaterials]) enableSnowPrints(m, environment.trample.uniforms);
+  excludeFromSnow(environment.ball.group);
 
   // While the fur worker finishes: compile the shed/yard shaders and upload their textures
   await loader.step(0.62, 'Grooming the pup');
   const [fur] = await Promise.all([dogFur, warmUp(renderer, scene, camera)]);
   const dog = await createDog(fur);
   scene.add(dog.group);
+  excludeFromSnow(dog.group);
+  const xmas = createChristmasMode({ scene, lighting, environment, shed, dog, compile: () => compileForComposer(renderer, scene, camera) });
 
   // ===========================================================================
   // 2b. QUALITY: post-processing chain, resolution, shadows, LOD knobs
@@ -215,6 +224,7 @@ async function boot(): Promise<void> {
     quality.apply(settings);
     environment.setGrassDensity(settings.grassDensity);
     dog.setMaxFurShells(settings.furShells);
+    xmas.setDetail(settings.grassDensity);
     statsEl.hidden = !settings.showStats;
     if (!urlPreset || chosenByUser) saveSettings(settings, userChosen);
   }
@@ -343,6 +353,7 @@ async function boot(): Promise<void> {
   const btnToggleHud = document.getElementById('btn-toggle-hud') as HTMLButtonElement;
   const btnCycle = document.getElementById('btn-cycle') as HTMLButtonElement;
   const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
+  const btnXmas = document.getElementById('btn-xmas') as HTMLButtonElement;
   const appEl = document.getElementById('app') as HTMLDivElement;
   const hudPanelEl = document.getElementById('hud-panel') as HTMLElement;
   const qualityPanelEl = document.getElementById('quality-panel') as HTMLElement;
@@ -400,6 +411,23 @@ async function boot(): Promise<void> {
   };
   window.addEventListener('pointerdown', resumeSound, { capture: true });
   window.addEventListener('keydown', resumeSound, { capture: true });
+
+  // --- Christmas mode (C): snow, lights and decorations (off by default; the choice is remembered) ---
+  const XMAS_KEY = 'tajmashed.xmas.v1';
+  /** Idle activities are on (blowing leaves too, but not in the snow). */
+  let idleOn = false;
+  function setChristmas(on: boolean, instant = false, save = true): void {
+    xmas.set(on, instant);
+    setPressed(btnXmas, on);
+    environment.leaves.enabled = idleOn && !on;
+    if (!save) return;
+    try {
+      localStorage.setItem(XMAS_KEY, on ? 'on' : 'off');
+    } catch {
+      // not persisted
+    }
+  }
+  btnXmas.addEventListener('click', () => setChristmas(!xmas.on));
 
   // --- Photo mode (P): depth of field, pause, high-resolution save ---
   /** Photo mode's pause: the simulation (pup, ball, wind, fireflies) stops; the camera still moves. */
@@ -543,6 +571,8 @@ async function boot(): Promise<void> {
       if (!appEl.classList.contains('hud-hidden')) panel.toggle();
     } else if (key === 'm') {
       setSound(!soundWanted);
+    } else if (key === 'c') {
+      setChristmas(!xmas.on);
     } else if (key === 'p') {
       photo.toggle(true);
     }
@@ -922,12 +952,29 @@ async function boot(): Promise<void> {
   const mouthQuat = new THREE.Quaternion();
   const ballBlockers = [dog.ballBlocker];
 
-  // Sound hooks
-  ball.onImpact = (speed, surface, pos) => sound.ballImpact(pos, speed, surface);
-  dog.onFootfall = (pos, hind, speed) => sound.footfall(pos, getYardSurface(pos.x, pos.z).surface, hind, speed);
-  dog.onLand = (pos) => sound.land(pos, getYardSurface(pos.x, pos.z).surface);
+  // Sound hooks (and in the snow, the snow kicked up)
+  ball.onImpact = (speed, surface, pos) => {
+    const inSnow = xmas.snowAt(pos.x, pos.y, pos.z) && surface !== 'wall' && surface !== 'dog';
+    sound.ballImpact(pos, speed, surface, inSnow);
+    if (inSnow && speed > 0.8) xmas.snowfall.puff(pos, 4 + speed * 3, 0.25 + speed * 0.12, 0.7);
+  };
+  dog.onFootfall = (pos, hind, speed) => {
+    const inSnow = xmas.snowAt(pos.x, pos.y, pos.z);
+    sound.footfall(pos, getYardSurface(pos.x, pos.z).surface, hind, speed, inSnow);
+    if (inSnow && speed > 0.9) xmas.snowfall.puff(pos, 1 + speed * 1.6, 0.25 + speed * 0.22, 0.5);
+  };
+  dog.onLand = (pos) => {
+    const inSnow = xmas.snowAt(pos.x, pos.y, pos.z);
+    sound.land(pos, getYardSurface(pos.x, pos.z).surface, inSnow);
+    if (inSnow) xmas.snowfall.puff(pos, 22, 0.9, 1);
+  };
   dog.onSniff = (nose) => sound.sniff(nose);
   dog.onLieDown = (head) => sound.sigh(head);
+  dog.onSnap = (mouth, caught) => sound.snap(mouth, caught);
+  dog.onShake = (body) => {
+    sound.shake(body);
+    if (xmas.cover > 0.2) xmas.snowfall.spray(body, 90);
+  };
 
   /** World point under the pointer for photo-mode focus: shed, pup, ball, else the ground. */
   const pickRoots: THREE.Object3D[] = [shed.group, dog.hitTarget, ball.hitTarget];
@@ -1011,6 +1058,8 @@ async function boot(): Promise<void> {
     return true;
   };
   const pickNapSpot = (dogPos: THREE.Vector3): XZ | null => {
+    // In the snow: the dry bricks under the eaves (the behaviour's fallback)
+    if (xmas.cover > 0.3) return null;
     const sun = lighting.sunLight;
     if (sun.intensity < 0.6) return null;
     sunDir.copy(sun.position).sub(sun.target.position).normalize();
@@ -1038,9 +1087,18 @@ async function boot(): Promise<void> {
   dog.setNapSpotProvider(pickNapSpot);
   // Idle activities (?idle=on|off; off with ?debug so automation stays deterministic)
   const idleParam = urlParams.get('idle');
-  const idleOn = idleParam === 'on' || (idleParam !== 'off' && !urlParams.has('debug'));
+  idleOn = idleParam === 'on' || (idleParam !== 'off' && !urlParams.has('debug'));
   dog.setIdleActivities(idleOn);
-  environment.leaves.enabled = idleOn;
+  environment.leaves.enabled = idleOn && !xmas.on;
+  // Christmas mode: ?xmas=on|off for this visit, else the remembered choice
+  const xmasParam = urlParams.get('xmas');
+  let xmasStored = false;
+  try {
+    xmasStored = localStorage.getItem(XMAS_KEY) === 'on';
+  } catch {
+    // storage unavailable: off
+  }
+  setChristmas(xmasParam === 'on' || (xmasParam !== 'off' && xmasStored), true, false);
 
   // ===========================================================================
   // 6. SHADER WARM-UP, RESIZE & ANIMATION LOOP
@@ -1049,7 +1107,10 @@ async function boot(): Promise<void> {
   // background and the loader keeps animating instead of the first frame freezing the page.
   await loader.step(0.78, 'Switching on the lights');
   const compileStart = performance.now();
+  // (Christmas mode's pieces are hidden while it's off, and hidden objects aren't compiled)
+  const unprewarm = xmas.prewarm();
   await compileForComposer(renderer, scene, camera);
+  unprewarm();
   console.debug(`[tajmashed] shaders compiled in ${(performance.now() - compileStart).toFixed(0)} ms`);
 
   window.addEventListener('resize', () => quality.resize());
@@ -1185,15 +1246,18 @@ async function boot(): Promise<void> {
     }
     environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
-    // Interactive grass: the pup's paws (and naps) press the lawn down
+    // Christmas mode: weather, snow cover, lights and decorations
+    xmas.update(dt, elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.82), camera);
+    // Interactive grass: the pup's paws (and naps) press the lawn down (in snow: footprints)
     grassDt = dt;
-    dog.forEachGroundContact(stampGrass);
+    dog.forEachGroundContact(stampGrass, xmas.printing);
     environment.trample.update(renderer, dt);
     // While the day cycle runs the sky IBL re-bakes less often (it changes slowly)
     lighting.update(timer.getElapsed(), cycling ? 0.35 : 0.12);
-    fireflies.update(elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.62, 0.86));
+    fireflies.update(elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.62, 0.86) * (1 - xmas.state.weather));
 
     if (sound.enabled) {
+      sound.setSnow(xmas.cover);
       soundFrame.elapsed = elapsed;
       soundFrame.day = 1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.74);
       soundFrame.night = THREE.MathUtils.smoothstep(currentTimeVal, 0.6, 0.85);
@@ -1214,7 +1278,8 @@ async function boot(): Promise<void> {
     dog.updateLod(camera, quality.stats.height || window.innerHeight);
     environment.updateLod(camera);
 
-    quality.render(dt, frameMs);
+    // (while Christmas mode's shaders compile, the last frame stays up)
+    if (!xmas.holding) quality.render(dt, frameMs);
 
     if (settings.showStats) {
       statsAccum += frameMs;
@@ -1273,12 +1338,13 @@ async function boot(): Promise<void> {
       },
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
-      /** Start an idle activity now ('wander' | 'nap' | 'zoomies'), or drop a leaf to chase. */
-      startActivity: (kind: 'wander' | 'nap' | 'zoomies') => dog.startActivity(kind),
+      /** Start an idle activity now ('wander' | 'nap' | 'zoomies' | 'snow' | 'shake'), or drop a leaf to chase. */
+      startActivity: (kind: Parameters<typeof dog.startActivity>[0]) => dog.startActivity(kind),
       dropLeaf: (x?: number, y?: number, z?: number) => environment.leaves.spawn(x === undefined ? undefined : new THREE.Vector3(x, y ?? 3, z ?? 4)),
       setIdle: (on: boolean) => {
+        idleOn = on;
         dog.setIdleActivities(on);
-        environment.leaves.enabled = on;
+        environment.leaves.enabled = on && !xmas.on;
       },
     };
     Object.assign(window, {
@@ -1297,6 +1363,10 @@ async function boot(): Promise<void> {
         photo,
         sound,
         fireflies,
+        xmas,
+        snowState,
+        /** Christmas mode on / off (`instant` skips the transitions; not remembered). */
+        setChristmas: (on: boolean, instant = false) => setChristmas(on, instant, false),
         leaves: environment.leaves,
         trample: environment.trample,
         setCycling,

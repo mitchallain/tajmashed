@@ -103,6 +103,7 @@ body,
 
 /* Only the Show/Hide toggle stays visible while the HUD is hidden */
 .hud-hidden #btn-quality,
+.hud-hidden #btn-xmas,
 .hud-hidden #btn-sound,
 .hud-hidden #btn-photo {
   display: none;

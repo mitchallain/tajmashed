@@ -433,6 +433,24 @@ export class QualityManager {
     const pass = new GTAOPass(this.scene, this.camera, size.x, size.y);
     pass.blendIntensity = 0.85;
     pass.updateGtaoMaterial({ radius: 0.35, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 16 });
+    // Smooth vertex normals on thin 3-sided tree twigs can face slightly away from the camera on
+    // grazing front-facing triangles, making GTAO's hemisphere integral negative (clamped to 0 =
+    // pure black) and stamping 2–4 px dark specks onto the noAO leaf cards in front of them. Keep
+    // viewNormal in the camera-facing hemisphere; surfaces already facing the camera are untouched.
+    pass.gtaoMaterial.fragmentShader = pass.gtaoMaterial.fragmentShader.replace(
+      'vec3 viewNormal = getViewNormal(vUv);',
+      `vec3 viewNormal = getViewNormal(vUv);
+      #if PERSPECTIVE_CAMERA == 1
+        vec3 tjViewDir = normalize(-viewPos.xyz);
+      #else
+        vec3 tjViewDir = vec3(0.0, 0.0, 1.0);
+      #endif
+      float tjNdV = dot(viewNormal, tjViewDir);
+      if (tjNdV < 0.05) {
+        viewNormal = normalize(viewNormal + tjViewDir * (0.25 - tjNdV));
+      }`
+    );
+    pass.gtaoMaterial.needsUpdate = true;
     // (the denoise radius depends on the AO resolution: see setAo)
     pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: 16 });
 
