@@ -5,11 +5,17 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, end of session 8):** `master` at the `docs: refresh handoff …` commit right
-after `4f61891` (session 8's features: more dog behaviours — strolls sniffing about, sunny naps,
-zoomies without the ball, chasing blowing leaves — and interactive grass, from `TODO.md`'s
-Feature Ideas), not pushed. The user asked for the commit but hasn't tried the features in a
-browser yet. See §3 "Session 8 features" and §8.
+**State (2026-12-22, after session 9):** `master` at `9e3fe48` (Christmas mode + GTAO twig-speck
+fix), not pushed, review pending. The user picked Christmas mode from `TODO.md`'s Feature Ideas
+(toggle only, a full blanket of snow, all the decorations with multicolour bulbs, overcast soft
+light, every pup addition; "yes love it" for the outfit, so a Santa hat was built and a plaid scarf
+kept as an option). Rain and golden-hour light shafts come later.
+
+**Resume with:** user review in a browser of Christmas mode (`C` or the `❄ Christmas` button, top
+right, day and night, sounds via `M`, pup snow play & shake-off) plus the pending session 6–8
+reviews below.
+
+Session 8's state below still applies (its features are committed in `4f61891`, review pending).
 
 `TODO.md` is **left uncommitted on purpose**. It holds the user's own edits (six open items, all
 already fixed, see step 1) plus a `## Feature Ideas` section that session 7 added at the user's
@@ -18,10 +24,17 @@ tick them. The user said fireflies and snow don't occur where they live, but to 
 fireflies (already built) and keep snow in the list for a possible **Christmas mode**. Don't
 commit `TODO.md`, tick its boxes or rewrite it without asking.
 
-**Checks (all passing on `master`):**
-- `nix develop --command npm test`: 56/56 (`node --test tests/*.test.ts`).
-- `nix develop --command npm run build`: clean (`tsc --noEmit && vite build`; only the usual
-  chunk-size warning).
+**Checks (all passing on `9e3fe48`):**
+- `nix develop --command npm test`: 59/59 (`node --test tests/*.test.ts`; 3 new snow tests).
+  - Also: 16/16 scripted fetches with the mode off and 16/16 with it on (snowman in the way), a clean
+    console; the node sims bit-identical to `a1c6ff5` with the mode off (`fetchslide.ts`,
+    `idleR.ts` seeds 1–3); `/tmp/tjsim/snow.ts` seeds 1–3 × 300 s: no NaN, never out of the yard or
+    inside the snowman, no paw slide in the shake; dog mesh hashes identical; frozen-wind screenshots
+    with the mode off against `a1c6ff5` differ only on the fixed canopy specks, pup animation and
+    fireflies' timing; GPU with the mode off = base within noise (1.10 ms `cam=front` High); Low
+    preset day/night verified clean (236 → 275 draws day / 199 night).
+- `nix develop --command npm run build`: clean (`tsc --noEmit && vite build`; main chunk ~996 KB /
+  286 KB gzip, only the usual chunk-size warning).
 - `nix develop --command npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: clean.
 
 **First: user review of session 8 (`4f61891`, pending).** Suggested check (plain URL, no `?debug`: idle activities are off under `?debug` unless `?idle=on`):
@@ -131,6 +144,27 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
    - Petting is mouse/touch only (no keyboard equivalent). The eye squint is subtle at normal
      camera distances.
    - The fireflies' point size is capped at 64 px and they fade out within ~2 m of the lens.
+10. **Session 9 (Christmas mode) follow-ups:**
+   - User review in a browser; nobody has heard the new sounds (crunchy steps, snap, shake,
+     "pumf" of the ball, hushed ambience).
+   - Done: deeper snow for the grass (`0.092` in `grass.ts`), larger/brighter falling flakes
+     (`snowfall.ts`, 7–18 mm, alpha 0.94, light ×1.25), Santa hat local-frame clamp (`santaHat.ts`,
+     stops drooping over the face while sniffing), Low quality check (236 → 275 draws day / 199
+     night, clean visuals & console), and `docs/ball-fetch-and-gaits.md` updated for `SNOW_PLAY` /
+     shake / `shakeWeight` / footprints.
+   - Done (pre-existing bug fixed): dark 2–3 px specks in the tree canopies were caused by smooth
+     radial normals on 3-sided tree twigs facing away from the camera (`dot(viewNormal, viewDir) < 0`),
+     driving GTAO's hemisphere integral to `0.0` and stamping onto the `noAO` leaves in front. Fixed
+     in `quality.ts` (`createGtao`) by lifting `viewNormal` into the camera-facing hemisphere when
+     `dot(viewNormal, viewDir) < 0.05`. Frozen-wind A/B confirms zero regressions on shed/yard/dog.
+   - Cost with the mode on: GPU 1.10 → 1.24 ms day / 1.18 night (`cam=front` High), draws
+     344 → ~405 (decor, hat, bulbs, snow, plus their shadow and AO passes). On Low: 236 → 275 day /
+     199 night.
+   - Switching on holds the picture ~0.36 s here while the Christmas shader variant compiles;
+     expect longer on the 2016 MacBook.
+   - Bricks along the drip line are only partly snowy (the ragged edge of `tjSnowOpen`).
+   - Not built: a plaid scarf for the pup, a lit tree, snow on the pup's coat, breath vapour.
+   - A `__tj.snowState` debug export was added for testing (fine to keep).
 9. **Session 8 follow-ups** (none blocking):
    - Trample trails barely read from the front camera (short dormant lawn, 3 cm texels, 7–10 m
      away). Options if the user wants them more visible: wider / stronger stamps, a ground tint
@@ -270,6 +304,55 @@ commit `TODO.md`, tick its boxes or rewrite it without asking.
 - **Shared data:** `FALLEN_BLOOMS` and `SNIFF_SPOTS` live in `yard.ts`; `environment.ts` now reads
   the bloom positions from there (same values).
 
+**Session 9: Christmas mode (`9e3fe48`)**
+- **Switch:** `C` or `#btn-xmas` (top right); `localStorage` `tajmashed.xmas.v1`; `?xmas=on|off`
+  for one visit (not saved). Off by default. `src/christmas.ts` owns it: eased amounts `weather`
+  (4 s), `fall` (2.5 s), `cover` (55 s in / 9 s melt), `lights` (bulbs pop on in order), `decor`.
+- **Zero cost when off:** all snow / glow shader code sits behind the define `TJ_XMAS`
+  (`setXmasShaders(scene, on)` in `snowShader.ts` toggles it on every MeshStandard/Physical
+  material and any flagged `userData.tjXmasAware`). Switching compiles the other variant with
+  `compileAsync` while `xmas.holding` skips `quality.render` (the last frame stays up); the plain
+  variant returns once everything has faded out. Hidden pieces are made visible for the compile
+  (`prewarm()`), since `compile` uses `traverseVisible`.
+- **Snow cover (`src/scene/snowShader.ts`):** patches `lights_pars_begin`,
+  `lights_physical_fragment` (albedo / roughness / metalness / normal → snow on up-facing
+  surfaces, patchy while building) and `lights_fragment_end` (the bulbs' glow). Shared uniform
+  `tjSnow` = `snowState` (`snowUniforms.ts`: cover, lights-on progress, time, glow). No snow under
+  the roof footprint + overhangs (`ROOF_COVER` in `dimensions.ts`, `underRoof()` in `yard.ts`).
+  Opt-out define `TJ_NO_SNOW` (`excludeFromSnow`): dog, ball, grass, decor, roof snow.
+  - `out` is a GLSL keyword (bit me once).
+  - Render-target textures can't live in `ShaderLib` uniforms (`cloneUniforms` nulls them), so
+    footprints are opt-in per material: `enableSnowPrints(material, trample.uniforms)` (lawn
+    ground, bricks, step treads) wraps `onBeforeCompile` and keys the cache on the original key.
+- **Footprints:** the trample field doubles as print depth; in snow (`xmas.printing`) it goes to
+  1024² (`SNOW_RES`), recovers over 75 s (fade steps coarsen so half floats still move), and the
+  pup stamps paw-sized prints on every surface (`forEachGroundContact(fn, snow)`).
+- **Grass:** blades sink by `ENV_UNIFORMS.uSnow` × 9.2 cm (tall stalks poke through, rimed tips).
+- **Lights (`xmasLights.ts`):** C9 bulbs along the front/back rakes and side eaves (`LIGHT_RUNS`,
+  0.25 m spacing) + 22 garland minis; emissive only (the interior mask assumes one PointLight).
+  The same run data generates `tjXmasGlowAt` (nearest few bulbs per run, normal-weighted) used by
+  lit materials and the snowflakes. Colours / twinkle from the bulb index (`tjBulbLevel`).
+- **Sky (`lighting.ts`):** `setOvercast(a)` blends an overcast palette into `setTimeOfDay`, sun ×0.3
+  with softer shadow radius, hemisphere ×2.6, environment ×1.3, fog to 0.03–0.04.
+- **Snow & puffs (`snowfall.ts`):** a 28 × 14 × 28 m wrapped box of flakes (count follows the grass
+  density knob, max 9000), CPU puff pool (paws at speed, landings, the ball, shake spray), and the
+  watched flake in the puff buffer's last slot.
+- **Decor (`xmasDecor.ts`):** wreaths on the door leaves (children of `shed.doorLeaves`, clickable
+  as doors), window garland, snowman at (3.05, 4.45) r 0.34 registered with
+  `setYardExtraObstacles` (pup, ball, router and a sniff spot via `getSniffSpots()`), roof snow caps.
+- **Pup:** `santaHat.ts` on `dog.headAttachment` (the head model), floppy tip as a damped pendulum
+  clamped in hat-local space (`z <= -0.15`, `y >= 0.08`) so it stays out of the face when sniffing.
+  Behaviour: `setSnowing(on)` adds `SNOW_PLAY` (go → watch a flake aimed at the nose → snap
+  (`onSnap`) → savour / sniff → repeat 3–6 → shake) to the idle choices; naps go to the dry bricks
+  (main's `pickNapSpot` returns null in snow) and end in a shake only if out in the open; 45 % of
+  fetches end with a shake on the lawn. Gait: `shakeWeight` rolls head → pelvis at 4.6 Hz with lag,
+  ears flung by the roll rate, tail joins. All RNG use is behind `snowing`, so the old paths are
+  bit-identical. Debug: `fetch.startActivity('snow' | 'shake')`, `__tj.setChristmas(on, instant)`,
+  `__tj.xmas.state`.
+- **Sound:** `setSnow(cover)` hushes wind / leaves / birds and drops the crickets; crunchy footfalls
+  and landings in snow, a snap, a shake (coat flaps + tag), the ball's "pumf".
+- Fireflies × (1 − weather); blowing leaves off in Christmas mode.
+
 **Settings (`src/settings.ts`)**
 - Presets Low / Medium / High / Ultra plus per-knob overrides, stored in `localStorage` under
   `tajmashed.quality.v1` as `{ settings, userChosen }`.
@@ -336,6 +419,9 @@ max clock (`window.__load = 4`):
   1.088–1.101 ms, `cam=pup` 1.137 → 1.134–1.148 ms (noise), draws unchanged (344 / 243). The
   trample pass costs ~0.03 ms GPU and ≤ 0.1 ms CPU per frame while active (outside `gpu.js`'s
   numbers). Bundle 929 → 951 KB.
+- Session 9 (`9e3fe48`): bundle 951 → 996 KB (286 KB gzip). Mode off: GPU / draws unchanged.
+  Mode on (`cam=front`): High 1.10 → 1.24 ms day / 1.18 ms night, 344 → ~405 draws; Low 236 → 275
+  draws day / 199 night.
 - Leaf shadow cost is pure fill. That's why trimming cards to their alpha hull and sorting casters
   toward the light helped (`foliage.ts`), and why a cheaper shader wouldn't.
 - **Measurement caveats:**
@@ -434,6 +520,13 @@ notes):
 - Step files: `pet.json`, `petclose2.json` (kick close-up), `photo*.json`, `attract.json`,
   `selffetch.json`, `sound2.json`, `interact.json` (real-mouse ball drag + dog tap), `pause.json`.
 
+**Session 9 tooling: `/tmp/tjx/`** (local only): step files `s1`–`s8.json` for
+`/tmp/tjnew/run.mjs` (Christmas on/off, night, quarter, pup, snow play, shake, toggle timing),
+`follow.js` (as `PRE`: `__follow(dx, dy, dz)` keeps the camera on the pup), `gpu_x.js` (gpu.js that
+turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for A/B). Node sims:
+`/tmp/tjsim/snow.ts <seed> <secs>` and `/tmp/tjsim/idleR.ts` (idle.ts with `ROOT`). **Careful with
+`pkill -f`:** twice this session the pattern also matched the running shell's own command line.
+
 **Session 8 tooling: `/tmp/tjnew/idle/` and `/tmp/tjnew/lab.mjs`** (local only):
 - `lab.mjs name:query ...`: screenshots of `doglab.html` (waits for its `done` title), e.g.
   `node lab.mjs lie:pose=lie sleep:pose=sleep sniff:pose=sniff` → `/tmp/tjnew/lab/`.
@@ -458,10 +551,10 @@ for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths
 **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`,
 `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`, `cycle=1` (day
 cycle on), `attract=off|<idle seconds>`, `idle=on|off` (idle activities and blowing leaves; off
-with `debug` unless `on`).
+with `debug` unless `on`), `xmas=on|off` (Christmas mode for one visit, not saved).
 
 **Keys:** `H` toggles the HUD; `Q` toggles the Quality panel; `M` sound; `P` photo mode (`P` / `Esc`
-leave it).
+leave it); `C` toggles Christmas mode.
 
 ## 6. Repository map
 
@@ -472,9 +565,15 @@ leave it).
   pipeline, presets and persistence, Quality panel, loading screen.
 - `src/dofPass.ts`, `src/ui/photoMode.ts`: photo-mode depth of field, toolbar, pause and capture.
 - `src/attract.ts`: attract mode (idle cinematic shots, invisible thrower).
+- `src/christmas.ts`: Christmas mode controller (eased snow/weather/lights/decor transitions,
+  shader-variant switching, footprint switching).
 - `src/audio/soundscape.ts`: procedural Web Audio soundscape.
 - `src/scene/fireflies.ts`: night fireflies.
-- `src/scene/trample.ts`: interactive grass (where the lawn is pressed flat).
+- `src/scene/snowUniforms.ts`, `snowShader.ts`, `snowfall.ts`, `xmasLights.ts`, `xmasDecor.ts`,
+  `santaHat.ts`: Christmas snow cover + footprints, falling snow & puffs, C9 & garland lights +
+  surface glow, wreaths / garland / snowman / roof snow, pup Santa hat.
+- `src/scene/trample.ts`: interactive grass and snow footprints (where the lawn is pressed flat or
+  snow is dented).
 - `src/scene/blowingLeaves.ts`: dead leaves blowing across the yard.
 - `src/scene/dimensions.ts`: shed measurements (calibrated from `images/IMG_3781.heic`).
 - `src/scene/shed.ts`: shed structure, bricks, steps, craftsman doors, transom, interior, soffit
@@ -522,6 +621,15 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-22, session 9 (`9e3fe48`, Christmas mode + GTAO twig fix, pending review):** see §1,
+  §2 item 10 and §3 "Session 9". Snow falling from an overcast sky, a blanket on the yard and roof
+  with 1024² footprints, buried rimed grass, multicolour C9 + garland lights with coloured surface
+  glow, wreaths, garland, snowman obstacle, pup Santa hat (clamped against sniffing droop),
+  snowflake snapping (`SNOW_PLAY`) and full-body shake-off, snowy sounds. Zero cost while off.
+  Also fixed pre-existing dark 2–3 px canopy specks in GTAO (back-facing smooth normals on 3-sided
+  tree twigs lifted into the camera-facing hemisphere in `quality.ts`). Verified on High & Low,
+  59/59 tests, clean build & `tsc --noUnusedLocals`.
 
 - **2026-12-22, session 8 (`4f61891`, pending review):** the user reviewed `TODO.md`'s Feature
   Ideas (fireflies and snow don't occur where they live; keep the fireflies, keep snow for a
