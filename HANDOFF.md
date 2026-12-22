@@ -5,18 +5,35 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, end of session 6):** `master` at the `docs: refresh handoff …` commit right
-after `b4bd6ea` (the visual-fidelity fixes), not pushed. The working tree is clean apart from
-`TODO.md`, which has **the user's own uncommitted edits**. Don't commit or rewrite it, or tick its
-boxes, without asking.
+**State (2026-12-22, end of session 7):** `master` at the `docs: refresh handoff …` commit right
+after `e0adb77` (session 7's features: sound, petting / self-fetch, day cycle + fireflies, attract
+and photo modes), not pushed. The user asked for the features ("do 1-4") and for the commit, but
+hasn't tried them in a browser yet.
+
+The working tree is clean apart from `TODO.md`, which is **left uncommitted on purpose**. It holds
+the user's own edits (six open items, all already fixed, see step 1) plus a `## Feature Ideas`
+section that session 7 added at the user's request: the proposals not built (rain, interactive
+grass, more dog behaviours, light shafts, WebXR, path-traced stills, seasons). Don't commit it,
+tick its boxes or rewrite it without asking.
 
 **Checks (all passing on `master`):**
-- `nix develop --command npm test`: 45/45 (`node --test tests/*.test.ts`).
+- `nix develop --command npm test`: 50/50 (`node --test tests/*.test.ts`).
 - `nix develop --command npm run build`: clean (`tsc --noEmit && vite build`; only the usual
   chunk-size warning).
 - `nix develop --command npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: clean.
 
 **Next steps, in order:**
+0. **User review of session 7's features (`e0adb77`, pending).** Suggested check:
+   - Sound: the `Sound off/on` button (top right) or `M`. Off by default; the choice is stored in
+     `localStorage` (`tajmashed.sound.v1`). **Nobody has listened to it yet**: it was only checked
+     with an analyser (levels, no clipping, events firing). Expect tuning requests (§2 item 8).
+   - Petting: press and stroke the sitting pup (`?cam=pup`); rub its side briskly for a second for
+     the scratch-reflex kick; a quick click is still the happy wiggle.
+   - Bringing the ball: leave the page alone ~40 s with the ball on the lawn (`?cam=quarter` or
+     `front`): the pup fetches it, drops it facing you and sits begging.
+   - Day cycle: the ▶ button left of the time slider (or `?cycle=1`); fireflies after dusk.
+   - Attract mode: 45 s idle (or `?attract=5`); any input ends it and flies the camera back.
+   - Photo mode: `P` or the `Photo` button; DOF on the pup or tap to focus, Pause, Save photo.
 1. **User review in the browser (pending)** of both the 2026-12-21 fixes and session 6's
    `b4bd6ea`. Every open item in `TODO.md` except the MacBook test is fixed and committed
    (`2ae47c3`, `0ef46a2`, `2cdb6c3`; "doors wait for the dog" in `51b6f80`). Suggested check:
@@ -33,7 +50,8 @@ boxes, without asking.
    auto-detect in Chrome and Safari; an Intel Mac in Safari should start on **Low**, because there's
    no ASTC. Also check FPS with the stats overlay (`Q` → "Show frame rate") and load time, then
    tune `PRESETS` / `detectGpu` in `src/settings.ts`. Consider committing the profiling harness as
-   `scripts/profile.mjs` first (it lives in `/tmp` today, see §5).
+   `scripts/profile.mjs` first (it lives in `/tmp` today, see §5). Also try photo mode there: the
+   DOF gather is ~60 taps/pixel at 900 px and the 3840 px capture allocates ~2.7× targets.
 3. Optional backlog (§2).
 
 **Working agreements:**
@@ -84,6 +102,19 @@ boxes, without asking.
      sash depth and the transom glass inset from `shed.ts` (add to the `SHED` cleanup in item 3).
 6. Not worth doing now: dog router per-frame allocations, bundle splitting, a bark tube LOD (bark
    costs ~0.3 ms), sorting leaf cards per camera for the main pass.
+8. **Session 7 follow-ups** (none blocking):
+   - Sound was never heard by a person: levels, the bird phrases, the door creak (a synthesised
+     stick-slip buffer) and the paw clicks may need tuning. The knobs are the constants and the
+     `peak` arguments in `src/audio/soundscape.ts` (`MASTER_LEVEL`, `EVENT_REF`, wind / leaf /
+     cricket gains).
+   - Not built from the proposal: a visible moon (the night light comes from behind the front
+     camera, so a disc there would rarely be seen), and barking (a synthesised bark risks
+     sounding fake).
+   - Attract-mode shots are fixed paths (`src/attract.ts`): the pup portrait follows the pup and
+     could clip into a fence or the shed if it's beside one when the shot starts.
+   - Petting is mouse/touch only (no keyboard equivalent). The eye squint is subtle at normal
+     camera distances.
+   - The fireflies' point size is capped at 64 px and they fade out within ~2 m of the lens.
 7. Known limitations (product calls, see `docs/ball-fetch-and-gaits.md`):
    - While dragging, the ball floats ~100–150 px above the cursor from the front camera.
    - Door keep-outs are circles, not the leaves.
@@ -151,6 +182,42 @@ boxes, without asking.
   (`merge.ts`) merges static opaque meshes per material; the shed is still the largest draw
   source.
 
+**Session 7 features**
+- **Sound (`src/audio/soundscape.ts`):** Web Audio only, no sample files. The `AudioContext` is
+  created by `setEnabled(true)`, which must first run inside a user gesture; a stored "on" waits
+  for the first `pointerdown` / `keydown`. Off = `ctx.suspend()` (no CPU). The listener follows
+  the camera; one-shots get their own `PannerNode` (`equalpower`, inverse distance,
+  `EVENT_REF` 3 m). The wind level samples the grass shader's gust field in JS
+  (`valueNoise2`, exported from `noise.ts`). Hooks: `ball.onImpact`, `dog.onFootfall`,
+  `dog.onLand`; panting / rub / doors / day / night come in through `update(dt, SoundFrame)`.
+  Inside the shed shell the yard is low-passed (less with the doors open).
+- **Day cycle (`main.ts`):** `setCycling(on)`; afternoon → night → afternoon in
+  `CYCLE_SECONDS` 150 s (ping-pong, so "dawn" retraces the sunset). The sky IBL re-bakes every
+  0.35 s while cycling (`lighting.update(elapsed, minBakeInterval)`), 0.12 s otherwise. The slider
+  and preset buttons stop the cycle.
+- **Fireflies (`src/scene/fireflies.ts`):** one `Points` draw, all motion and flashing in the vertex
+  shader, HDR colour for bloom, `smoothstep(0.62, 0.86, t)` with the time of day, hidden by day. It is
+  added to the scene before the warm-up compile, so its program is compiled while the loader runs.
+- **Attract mode (`src/attract.ts`):** starts after 45 s with no input (`?attract=off|<seconds>`;
+  off by default with `?debug` so automation stays deterministic). It is blocked by photo mode, a
+  drag, petting, an open Quality panel and `prefers-reduced-motion`. It runs the day cycle and an
+  invisible hand throws the ball in the "fetch" shot. Any input ends it: a window capture-phase
+  listener calls `stopImmediatePropagation` (the waking click does nothing else), the camera flies
+  back to the saved view (`camTween`), and the time eases back (`timeTween`).
+- **Photo mode (`src/ui/photoMode.ts`, `src/dofPass.ts`):** `quality.setDof(on, focus, aperture)`
+  inserts a `DofPass` before bloom. The pass reads the scene depth from the target the RenderPass
+  drew into (`quality.ts` records it, since GTAO's swap can make that target the DOF write buffer)
+  and blurs into its own target before copying out, so the depth texture is never sampled while
+  bound. Depth textures go on the composer targets when half-res AO **or** DOF needs them
+  (`syncSceneDepth`). `quality.capture(maxLongSide, beforeRender)` renders one frame at up to
+  3840 px (MSAA dropped above 6 MP), snapshots with `toBlob` synchronously, restores the size
+  before awaiting the encode, and resets the adaptive-resolution EMA. Pause sets `frozen`: the sim
+  gets `dt = 0` and `elapsed` skips the paused wall time (identical to before when never paused).
+- **Dog interactions:** see `docs/ball-fetch-and-gaits.md` (Fetch behavior: Petting, Attention,
+  Fetching by itself). The new state `BEGGING` is a rest state like `IDLE_STOOP` (sits, can be
+  petted, the ghost thrower may throw from it). Self-fetch is opt-in in `createDogBehavior`, so
+  the old tests and the node sim are unaffected unless they pass `selfFetchAfter`.
+
 **Settings (`src/settings.ts`)**
 - Presets Low / Medium / High / Ultra plus per-knob overrides, stored in `localStorage` under
   `tajmashed.quality.v1` as `{ settings, userChosen }`.
@@ -209,7 +276,10 @@ max clock (`window.__load = 4`):
   `/tmp/tjvis/js/gpu.js`'s units); draw calls unchanged.
 - Load (prod build via `vite preview`): ready ≈ 0.79 s, first paint ≈ 180 ms (inline splash in
   `index.html`).
-- Bundle: ~880 KB main chunk (244 KB gzip) plus a 73 KB fur worker.
+- Bundle: ~929 KB main chunk (262 KB gzip) plus a 73 KB fur worker (session 7 added ~49 KB).
+- Session 7 A/B against `f121345` (`gpu.js`, High): `cam=front` day 1.095 → 1.097 ms, 344 draws
+  both; `cam=quarter&time=night` 0.885 → 0.885 ms, 326 → 327 draws (fireflies). Sound off costs
+  nothing; photo-mode DOF and attract mode only run while on.
 - Leaf shadow cost is pure fill. That's why trimming cards to their alpha hull and sorting casters
   toward the light helped (`foliage.ts`), and why a cheaper shader wouldn't.
 - **Measurement caveats:**
@@ -248,7 +318,9 @@ google-chrome --headless=new --no-sandbox --disable-gpu-sandbox --enable-webgl -
   command line: it kills the shell.
 
 **`?debug` API:** `window.__tj` exposes `renderer`, `scene`, `camera`, `controls`, `quality`,
-`dog`, `environment`, `shed`, `getSettings` and `fetch`:
+`dog`, `environment`, `shed`, `getSettings`, `attract`, `photo`, `sound`, `fireflies`,
+`setCycling(on)`, `setTimeOfDay(t)`, `pickOfferSpot()` and `fetch` (`dog.lastCommand` is the
+current gait command, incl. `petWeight` / `kickWeight`):
 - `fetch.getState()`, `fetch.dropBallAt(x, z)`, `fetch.startDrag(x, z)`, `fetch.moveDrag(x, z)`,
   `fetch.release()`, `fetch.setDebugPose(pose, speed?, phase?)`, `fetch.getDrawCalls()`.
 - GPU stats: `q = __tj.quality; q.apply({ ...q.settings, adaptiveResolution: false });
@@ -290,14 +362,29 @@ notes):
   a surface. `js/gpu.js`: median GPU ms with frames rendered 3× (clock-stable).
 - Reference photos downscaled (EXIF-rotated) in `/tmp/tjref/small/`.
 
+**Session 7 tooling: `/tmp/tjnew/`** (local only):
+- `run.mjs <url> <steps.json>`: CDP step driver. Steps are `{js}`, `{wait}`, `{shot}`,
+  `{move|down|up: [x, y]}` (real mouse input), `{moveJs|downJs|upJs: expr}` (coordinates from
+  the page), `{rub: [cx, cy, r, sec, hz]}` (stroking), `{key}`, `{save: expr, file}` (a data URL to
+  a file). Env `PRE` (a script injected before load), `LOGS=1`, `OUT`, `PORT`, `WIN`. Chrome runs with
+  `--autoplay-policy=no-user-gesture-required`.
+- `audiotap.js` (as `PRE`): taps everything connected to the `AudioContext` destination into an
+  analyser; `await __level(ms)` returns RMS / peak / four band levels.
+- `petloop.js`: strokes the pup every frame via `__tj.dog.setPetting` (`window.__petMode =
+  'head' | 'body' | 'still' | null`).
+- Step files: `pet.json`, `petclose2.json` (kick close-up), `photo*.json`, `attract.json`,
+  `selffetch.json`, `sound2.json`, `interact.json` (real-mouse ball drag + dog tap), `pause.json`.
+
 **Local, git-ignored:** `doglab.html` (excluded via `.git/info/exclude`), a 2×2 dog-only lab:
 `?pose=sit|stand|playBow|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`, or `&phases=a,b,c,d`
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths.
 
 **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`,
-`hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`.
+`hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`, `cycle=1` (day
+cycle on), `attract=off|<idle seconds>`.
 
-**Keys:** `H` toggles the HUD; `Q` toggles the Quality panel.
+**Keys:** `H` toggles the HUD; `Q` toggles the Quality panel; `M` sound; `P` photo mode (`P` / `Esc`
+leave it).
 
 ## 6. Repository map
 
@@ -306,6 +393,10 @@ for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths
   handoff, the dog ↔ ball ↔ doors frame sync, the `?debug` API.
 - `src/quality.ts`, `src/settings.ts`, `src/ui/settingsPanel.ts`, `src/ui/loader.ts`: render
   pipeline, presets and persistence, Quality panel, loading screen.
+- `src/dofPass.ts`, `src/ui/photoMode.ts`: photo-mode depth of field, toolbar, pause and capture.
+- `src/attract.ts`: attract mode (idle cinematic shots, invisible thrower).
+- `src/audio/soundscape.ts`: procedural Web Audio soundscape.
+- `src/scene/fireflies.ts`: night fireflies.
 - `src/scene/dimensions.ts`: shed measurements (calibrated from `images/IMG_3781.heic`).
 - `src/scene/shed.ts`: shed structure, bricks, steps, craftsman doors, transom, interior, soffit
   lights.
@@ -352,6 +443,25 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-22, session 7 (`e0adb77`, new features, pending review):** the user asked for
+  proposals to make the showcase more impressive, picked the top four, and asked for the rest to go
+  into `TODO.md`.
+  - Sound: a procedural soundscape (wind following the grass gusts, leaves, birds by day,
+    crickets at night, positional ball / paw / landing / tag / pant / rub / door sounds,
+    muffled inside the shed).
+  - Petting and reactions: stroke the resting pup (ears back, squint, gaze, tongue out),
+    scratch-reflex kick on brisk body rubs, random blinks, watching the pointer, and fetching the
+    ball by itself after 40 s alone to drop it in front of the camera and beg (`BEGGING`).
+  - Continuous time of day: a play/pause day cycle and fireflies after dusk.
+  - Attract mode (letterboxed idle cinematics with auto-throws) and photo mode (DOF, pause,
+    3840 px PNG capture).
+  - Fixed along the way: the HUD keeps its size with the cycle button (812×79, same as before);
+    the corner buttons hide with the HUD and wrap on phones.
+  - Verified with: 50/50 tests (5 new: self-fetch flow, opt-in, re-grab, petting, ball impacts),
+    16/16 scripted fetches, real-mouse drag / tap / stroke runs, screenshots of every feature,
+    analyser levels for the sound, GPU A/B (no change), a clean prod build and console. The
+    sound was not listened to.
 
 - **2026-12-22, session 6 (visual fidelity vs the reference photos):**
   - `b4bd6ea`: threshold z-fighting (subframe / sill / door-hole bottom coplanar at y = 0.34),
