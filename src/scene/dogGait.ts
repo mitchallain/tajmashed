@@ -268,8 +268,12 @@ interface LegState {
   plant: THREE.Vector3; // world
   lift: THREE.Vector3; // world, where the current swing started
   foot: THREE.Vector3; // world, current paw target
-  idleSwingT: number; // idle re-centering step progress (-1 = none)
-  idleTarget: THREE.Vector3;
+  idleSwingT: number; // time-based swing progress: idle re-centering step or a stride finished after stopping (-1 = none)
+  idleTarget: THREE.Vector3; // world, recomputed each frame from idleTargetM
+  idleTargetM: THREE.Vector3; // model frame (follows the body)
+  idleLift: number; // swing clearance
+  idleQuick: number; // swingPos `quick`
+  idleRate: number; // progress per second
   prevP: number; // leg phase last frame (wrap = touchdown)
   swingFrom: number; // leg phase at which the current swing began
 }
@@ -296,6 +300,10 @@ export function createDogGaitEngine(): DogGaitEngine {
     foot: new THREE.Vector3(),
     idleSwingT: -1,
     idleTarget: new THREE.Vector3(),
+    idleTargetM: new THREE.Vector3(),
+    idleLift: 0.025,
+    idleQuick: 0,
+    idleRate: 1 / 0.24,
     prevP: 0,
     swingFrom: 1,
   }));
@@ -435,6 +443,35 @@ export function createDogGaitEngine(): DogGaitEngine {
     const clearance = lift + Math.max(0, to.y - from.y) * 0.8;
     out.y = lerp(from.y, to.y, smoothstep(0.1, 0.9, u)) + clearance * Math.sin(Math.PI * Math.pow(u, 0.8));
     return out;
+  };
+
+  /** Start a single unhurried re-centring step from the current paw position. */
+  const beginIdleStep = (leg: LegState, c: number): void => {
+    leg.idleSwingT = 0;
+    leg.lift.copy(leg.foot);
+    leg.idleTargetM.copy(neutral[c]);
+    leg.idleLift = 0.025;
+    leg.idleQuick = 0;
+    leg.idleRate = 1 / 0.24;
+    leg.planted = false;
+  };
+
+  /** Advance a time-based swing; returns its progress, or -1 on the frame it lands. */
+  const stepIdleSwing = (leg: LegState, dt: number): number => {
+    leg.idleSwingT += dt * leg.idleRate;
+    toWorld(leg.idleTargetM, leg.idleTarget);
+    leg.idleTarget.y = groundAt(leg.idleTarget.x, leg.idleTarget.z) + PAW_Y;
+    const s = Math.min(1, leg.idleSwingT);
+    swingPos(leg.lift, leg.idleTarget, s, leg.idleLift, leg.foot, leg.idleQuick);
+    leg.planted = false;
+    if (leg.idleSwingT >= 1) {
+      leg.idleSwingT = -1;
+      leg.planted = true;
+      leg.plant.copy(leg.idleTarget);
+      leg.foot.copy(leg.plant);
+      return -1;
+    }
+    return s;
   };
 
   /** Predicted world landing spot for leg c, `tAhead` seconds from now. */
@@ -792,67 +829,76 @@ export function createDogGaitEngine(): DogGaitEngine {
           const p = frac(phase - offsetsS[c]);
           const wrapped = p < leg.prevP - 0.5;
           leg.prevP = p;
-          // Stance runs from touchdown (p = 0) to lift-off at the duty factor, or earlier if the
-          // planted paw is about to leave the leg's reach (short legs shorten their stance
-          // rather than letting the paw slide)
-          let stance = leg.planted ? p < duty : wrapped || (p < duty && leg.swingFrom >= duty && p < 0.05);
-          if (leg.planted && stance && moving && p > duty * 0.3) {
-            toModel(leg.plant, tmp);
-            const parent = BODY_BONES[chain.bones[0]].parent;
-            rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
-            if (tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * 0.985 && tmp.z < rootJoint.z) stance = false;
-          }
-          if (!moving) stance = true;
-          if (stance) {
-            if (!leg.planted) {
-              leg.planted = true;
-              leg.plant.copy(leg.foot);
-              leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
-              if (!hind) scapY[c === 1 ? 0 : 1].v -= 0.25 + 0.35 * gallopness;
+          if (!moving) {
+            // Stopping: planted paws stay put. The stride phase no longer advances, so a paw caught
+            // mid-swing finishes its step in time, along the same arc toward where it was headed,
+            // instead of snapping to the ground.
+            if (!leg.planted && leg.idleSwingT < 0) {
+              const from = Math.min(leg.swingFrom, 0.98);
+              const s = clamp01((p - from) / Math.max(1 - from, 1e-3));
+              const swingTime = (1 - from) / Math.max(freqS, 0.5);
+              predictLanding(c, (1 - s) * swingTime, stanceTime, tmp);
+              toModel(tmp, leg.idleTargetM);
+              leg.idleSwingT = s;
+              leg.idleLift = liftS;
+              leg.idleQuick = hind ? 0.6 * gallopness + 0.3 : 0;
+              leg.idleRate = 1 / clamp(swingTime, 0.12, 0.3);
             }
-            leg.idleSwingT = -1;
+            if (leg.idleSwingT >= 0) swingS = stepIdleSwing(leg, dt);
+            grounded[c] = leg.planted;
           } else {
-            if (leg.planted) {
+            if (leg.idleSwingT >= 0) {
+              // Started moving during a time-based step: carry on as a stride swing from here
+              leg.idleSwingT = -1;
               leg.planted = false;
-              leg.lift.copy(leg.plant);
-              leg.swingFrom = Math.min(p, duty);
+              leg.lift.copy(leg.foot);
+              leg.swingFrom = Math.min(p, 0.98);
             }
-            const from = Math.min(leg.swingFrom, 0.98);
-            const s = clamp01((p - from) / Math.max(1 - from, 1e-3));
-            swingS = s;
-            const tRem = (1 - s) * (1 - from) / Math.max(freqS, 0.5);
-            predictLanding(c, tRem, stanceTime, tmp);
-            swingPos(leg.lift, tmp, s, liftS, leg.foot, hind ? 0.6 * gallopness + 0.3 : 0);
+            // Stance runs from touchdown (p = 0) to lift-off at the duty factor, or earlier if the
+            // planted paw is about to leave the leg's reach (short legs shorten their stance
+            // rather than letting the paw slide)
+            let stance = leg.planted ? p < duty : wrapped || (p < duty && leg.swingFrom >= duty && p < 0.05);
+            if (leg.planted && stance && moving && p > duty * 0.3) {
+              toModel(leg.plant, tmp);
+              const parent = BODY_BONES[chain.bones[0]].parent;
+              rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
+              if (tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * 0.985 && tmp.z < rootJoint.z) stance = false;
+            }
+            if (stance) {
+              if (!leg.planted) {
+                leg.planted = true;
+                leg.plant.copy(leg.foot);
+                leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
+                if (!hind) scapY[c === 1 ? 0 : 1].v -= 0.25 + 0.35 * gallopness;
+              }
+              leg.idleSwingT = -1;
+            } else {
+              if (leg.planted) {
+                leg.planted = false;
+                leg.lift.copy(leg.plant);
+                leg.swingFrom = Math.min(p, duty);
+              }
+              const from = Math.min(leg.swingFrom, 0.98);
+              const s = clamp01((p - from) / Math.max(1 - from, 1e-3));
+              swingS = s;
+              const tRem = (1 - s) * (1 - from) / Math.max(freqS, 0.5);
+              predictLanding(c, tRem, stanceTime, tmp);
+              swingPos(leg.lift, tmp, s, liftS, leg.foot, hind ? 0.6 * gallopness + 0.3 : 0);
+            }
+            grounded[c] = leg.planted;
           }
-          grounded[c] = leg.planted;
         } else {
           // Idle: keep feet planted; re-centre with single unhurried steps when stretched out
-          if (leg.idleSwingT < 0 && !leg.planted) {
-            leg.idleSwingT = 0;
-            leg.lift.copy(leg.foot);
-          }
+          if (leg.idleSwingT < 0 && !leg.planted) beginIdleStep(leg, c);
           if (leg.idleSwingT >= 0) {
-            leg.idleSwingT += dt / 0.24;
-            toWorld(neutral[c], leg.idleTarget);
-            leg.idleTarget.y = groundAt(leg.idleTarget.x, leg.idleTarget.z) + PAW_Y;
-            swingS = Math.min(1, leg.idleSwingT);
-            swingPos(leg.lift, leg.idleTarget, swingS, 0.025, leg.foot);
-            leg.planted = false;
-            if (leg.idleSwingT >= 1) {
-              leg.idleSwingT = -1;
-              leg.planted = true;
-              leg.plant.copy(leg.idleTarget);
-              leg.foot.copy(leg.plant);
-              swingS = -1;
-            }
+            swingS = stepIdleSwing(leg, dt);
           } else if (poseW < 0.05) {
             toWorld(neutral[c], tmp);
             const stretched = Math.hypot(tmp.x - leg.plant.x, tmp.z - leg.plant.z) > 0.045;
             const anyStepping = legs.some((l) => l.idleSwingT >= 0);
             if (stretched && !anyStepping) {
-              leg.idleSwingT = 0;
-              leg.lift.copy(leg.plant);
-              leg.planted = false;
+              leg.foot.copy(leg.plant);
+              beginIdleStep(leg, c);
             }
           }
           grounded[c] = leg.planted;

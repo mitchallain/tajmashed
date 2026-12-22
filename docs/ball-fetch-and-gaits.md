@@ -110,6 +110,10 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
 - Gait regime comes from the commanded speed; landing prediction from measured root velocity.
 - Stance feet are locked in world space; swings follow asymmetric arcs; landing targets are
   clamped to leg reach; pastern/metatarsus pendulum rotation; bounce lowest at mid-stance.
+- Stopping (speed < 0.12 m/s): planted paws stay put; a paw caught mid-swing finishes its step
+  on a timer (same arc, lift and carpal fold, toward its predicted landing) instead of planting
+  in one frame. Idle re-centring steps share that time-based swing; if the dog sets off again
+  mid-step, the step continues as a stride swing from where the paw is.
 - Ballistic jumps from exact `from → to` targets (stoop leaps, step hops, pounces). Springs are
   sub-stepped (≤ 16 ms) and NaN-guarded; everything stays finite at `dt = 0.05` with 180° turns.
 
@@ -158,8 +162,6 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 - Picking the ball up moves it 2–5.5 m along the view ray to the drag plane (on screen it stays
   under the cursor); drag is very sensitive from the low front camera. Spec-prescribed; a grab
   offset or adaptive drag height would need a product decision.
-- A paw mid-swing snaps to the ground in one frame when the dog stops (`dogGait.ts` forced stance
-  below 0.12 m/s).
 - A ball resting inside a door-swing circle is pushed up to ~0.4 m in one step when the doors open.
 - The pup's existing step-aside hop (doors toggled while sitting) clips the opening right leaf.
 - No ball–dog collision; the dog's hit proxy can occlude a ball lying right beside it.

@@ -86,6 +86,41 @@ describe('canine gait biomechanics and analytical IK', () => {
     assert.ok(pos.distanceTo(jumpTo) < 0.03);
   });
 
+  it('finishes mid-swing steps when stopping instead of snapping paws to the ground', () => {
+    // Stop at 12 different points in the stride; no paw may drop faster than a swing does while moving
+    for (const speed of [0.6, 1.5]) {
+      let stopDrop = 0;
+      let runDrop = 0;
+      for (let k = 0; k < 12; k++) {
+        const skel = createDogSkeleton();
+        const gait = createDogGaitEngine();
+        const root = new THREE.Vector3(0, 0, 3.0);
+        gait.resetFeetToWorld(root, 0);
+        let v = 0;
+        let prev: THREE.Vector3[] | null = null;
+        const stopAt = 60 + k * 3;
+        for (let i = 0; i < stopAt + 40; i++) {
+          const dt = 1 / 60;
+          const cmd = i < stopAt ? speed : 0;
+          v += (cmd - v) * (1 - Math.exp(-8 * dt));
+          root.z += v * dt;
+          const d = gait.update(dt, i * dt, root, 0, baseCmd({ speed: cmd }), skel);
+          const cur = d.footWorldPos.map((p) => p.clone());
+          if (prev && i > 30) {
+            for (let c = 0; c < 4; c++) {
+              const drop = prev[c].y - cur[c].y;
+              if (i >= stopAt) stopDrop = Math.max(stopDrop, drop);
+              else runDrop = Math.max(runDrop, drop);
+            }
+          }
+          prev = cur;
+        }
+      }
+      // The old one-frame plant dropped ~3 cm; a regular swing descends < 1 cm per frame here
+      assert.ok(stopDrop < Math.max(0.015, runDrop * 1.5), `speed ${speed}: paw dropped ${stopDrop} m in one frame (moving: ${runDrop})`);
+    }
+  });
+
   it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed (Review Focus #5)', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();
