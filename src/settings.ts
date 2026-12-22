@@ -153,7 +153,29 @@ export interface GpuInfo {
   tier: QualityPresetId;
 }
 
-export function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext): GpuInfo {
+/** Browser facts used by the heuristic (injectable for tests). */
+export interface GpuEnv {
+  /** Touch-first device (phones, tablets incl. iPads that report a desktop UA). */
+  touch: boolean;
+  /** Shorter screen side below 820 CSS px. */
+  smallScreen: boolean;
+}
+
+function browserEnv(): GpuEnv {
+  const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1;
+  const smallScreen = typeof screen !== 'undefined' && Math.min(screen.width, screen.height) < 820;
+  return { touch, smallScreen };
+}
+
+function hasExtension(gl: WebGLRenderingContext | WebGL2RenderingContext, name: string): boolean {
+  try {
+    return (gl.getSupportedExtensions() ?? []).includes(name);
+  } catch {
+    return false;
+  }
+}
+
+export function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext, env: GpuEnv = browserEnv()): GpuInfo {
   let renderer = '';
   try {
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
@@ -162,13 +184,16 @@ export function detectGpu(gl: WebGLRenderingContext | WebGL2RenderingContext): G
     renderer = '';
   }
   const r = renderer.toLowerCase();
-  const touch = typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1;
-  const smallScreen = Math.min(screen.width, screen.height) < 820;
+  const { touch, smallScreen } = env;
 
   let tier: QualityPresetId = 'medium';
   if (/swiftshader|llvmpipe|software|basic render|microsoft basic/.test(r)) tier = 'low';
   else if (/mali|adreno|powervr|apple a\d|videocore/.test(r) || (touch && smallScreen)) tier = 'low';
-  else if (/apple m\d|apple gpu/.test(r)) tier = touch ? 'low' : 'high';
+  else if (/apple m\d/.test(r)) tier = touch ? 'low' : 'high';
+  // Safari masks every Mac GPU (Intel Iris and Radeon Pro included) as "Apple GPU". Metal only exposes
+  // ASTC on Apple Silicon, so without it this is an Intel-era Mac: start low (the 13" Iris models
+  // can't hold Medium; the user can raise it, while auto-adjust only ever steps down).
+  else if (/apple gpu/.test(r)) tier = touch ? 'low' : hasExtension(gl, 'WEBGL_compressed_texture_astc') ? 'high' : 'low';
   else if (/rtx|radeon rx [5-9]\d{3}|radeon pro w|rx 6\d{2}0|rx 7\d{2}0|quadro|titan|arc a[57]/.test(r)) tier = 'high';
   else if (/gtx (9[6-8]0|10[6-8]0|16\d0)/.test(r)) tier = 'high';
   else if (/iris\(r\) xe|iris xe|radeon pro 5\d{3}|radeon pro vega|gtx/.test(r)) tier = 'medium';
