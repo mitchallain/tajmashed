@@ -440,8 +440,145 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
   return { material, depthMaterial, prepassMaterial };
 }
 
-/** Two crossed quads with the pivot at the bottom-centre of the card. */
-export function createCardGeometry(width: number, height: number, crossed = true): THREE.BufferGeometry {
+type UV = [number, number];
+
+const hullCache = new WeakMap<THREE.Texture, UV[] | null>();
+
+/**
+ * Convex polygon (CCW, in UV space) enclosing every texel of `map` with alpha above the
+ * dilation cut-off, grown by `marginPx` texels and simplified to at most `maxVerts` vertices by
+ * extending neighbouring edges (the polygon only ever grows, and stays inside the unit square).
+ * Cards cut to this outline skip the fully transparent part of the quad, which every pass
+ * (depth pre-pass, colour, shadow map) would otherwise rasterize only to discard. Returns null
+ * when the texture has no CPU-side data.
+ */
+export function alphaHullUV(map: THREE.Texture, maxVerts = 8, marginPx = 4): UV[] | null {
+  if (hullCache.has(map)) return hullCache.get(map)!;
+  const img = map.image as { data?: ArrayLike<number>; width?: number; height?: number } | undefined;
+  let result: UV[] | null = null;
+  if (img?.data && img.width && img.height) {
+    const { data, width: w, height: h } = img as { data: ArrayLike<number>; width: number; height: number };
+    result = computeAlphaHull(data, w, h, maxVerts, marginPx);
+  }
+  hullCache.set(map, result);
+  return result;
+}
+
+/** RGBA8 rows bottom-up (row 0 = v 0); see alphaHullUV. */
+export function computeAlphaHull(data: ArrayLike<number>, w: number, h: number, maxVerts: number, marginPx: number): UV[] | null {
+  const m = marginPx;
+  const pts: UV[] = [];
+  const cx = (x: number): number => Math.min(w, Math.max(0, x));
+  const cy = (y: number): number => Math.min(h, Math.max(0, y));
+  for (let y = 0; y < h; y++) {
+    let lo = -1;
+    let hi = -1;
+    for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > 8) {
+        if (lo < 0) lo = x;
+        hi = x;
+      }
+    }
+    if (lo < 0) continue;
+    pts.push([cx(lo - m), cy(y - m)], [cx(lo - m), cy(y + 1 + m)], [cx(hi + 1 + m), cy(y - m)], [cx(hi + 1 + m), cy(y + 1 + m)]);
+  }
+  if (pts.length < 3) return null;
+
+  // Andrew's monotone chain (CCW)
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o: UV, a: UV, b: UV): number => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: UV[] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: UV[] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  lower.pop();
+  upper.pop();
+  const poly = lower.concat(upper);
+
+  // Greedy simplification: remove the edge whose neighbours' extension adds the least area
+  const eps = 1e-6;
+  while (poly.length > maxVerts) {
+    const n = poly.length;
+    let best = -1;
+    let bestArea = Infinity;
+    let bestP: UV | null = null;
+    for (let i = 0; i < n; i++) {
+      const a0 = poly[(i - 1 + n) % n];
+      const a1 = poly[i];
+      const b0 = poly[(i + 1) % n];
+      const b1 = poly[(i + 2) % n];
+      // Intersect line a0→a1 (extended past a1) with line b1→b0 (extended past b0)
+      const d1x = a1[0] - a0[0];
+      const d1y = a1[1] - a0[1];
+      const d2x = b0[0] - b1[0];
+      const d2y = b0[1] - b1[1];
+      const den = d1x * d2y - d1y * d2x;
+      if (Math.abs(den) < 1e-12) continue;
+      const t = ((b1[0] - a0[0]) * d2y - (b1[1] - a0[1]) * d2x) / den;
+      const s = ((b1[0] - a0[0]) * d1y - (b1[1] - a0[1]) * d1x) / den;
+      if (t < 1 - eps || s < 1 - eps) continue;
+      const p: UV = [a0[0] + d1x * t, a0[1] + d1y * t];
+      if (p[0] < -eps || p[0] > w + eps || p[1] < -eps || p[1] > h + eps) continue;
+      const area = Math.abs(cross(a1, p, b0)) / 2;
+      if (area < bestArea) {
+        bestArea = area;
+        best = i;
+        bestP = p;
+      }
+    }
+    if (best < 0 || !bestP) break;
+    const j = (best + 1) % n;
+    poly[best] = [Math.min(w, Math.max(0, bestP[0])), Math.min(h, Math.max(0, bestP[1]))];
+    poly.splice(j, 1);
+  }
+  return poly.map(([x, y]) => [x / w, y / h] as UV);
+}
+
+/**
+ * Card geometry cut to a UV outline (see alphaHullUV), lying on the same plane as the bent
+ * PlaneGeometry quad it replaces (that quad only has vertices at x = ±width/2, so its surface is
+ * the plane z = -width/10 + 0.06·y).
+ */
+function createOutlineCard(width: number, height: number, outline: UV[]): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const nor: number[] = [];
+  for (const [u, v] of outline) {
+    const y = v * height;
+    pos.push((u - 0.5) * width, y, -width / 10 + 0.06 * y);
+    uv.push(u, v);
+    nor.push(0, 0, 1);
+  }
+  const idx: number[] = [];
+  for (let i = 1; i < outline.length - 1; i++) idx.push(0, i, i + 1);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
+/**
+ * Two crossed quads with the pivot at the bottom-centre of the card. With `outline` (UV polygon,
+ * see alphaHullUV) each quad is trimmed to it.
+ */
+export function createCardGeometry(width: number, height: number, crossed = true, outline: UV[] | null = null): THREE.BufferGeometry {
+  if (outline && outline.length >= 3) {
+    const a = createOutlineCard(width, height, outline);
+    if (!crossed) {
+      a.computeVertexNormals();
+      return a;
+    }
+    return mergeGeos([a, a.clone().rotateY(Math.PI / 2)]);
+  }
   const a = new THREE.PlaneGeometry(width, height, 1, 2);
   a.translate(0, height / 2, 0);
   // gentle cup so cards are not perfectly flat
@@ -498,6 +635,36 @@ export interface CardInstance {
   color: THREE.Color;
   canopyN: THREE.Vector3;
   spin?: number;
+}
+
+/**
+ * Reorder a card mesh's instances front-to-back as seen from a light shining along -`towardLight`
+ * (instances nearest the light first). Alpha-tested cards drawn in that order let the GPU's
+ * coarse depth test reject most of the hidden crown when rendering the shadow map; the result is
+ * identical in any order. Permutes the matrices, colours and every per-instance attribute together.
+ */
+export function sortInstancesToward(mesh: THREE.InstancedMesh, towardLight: THREE.Vector3): void {
+  const n = mesh.count;
+  if (n < 2) return;
+  const m = mesh.instanceMatrix.array as Float32Array;
+  const keys = new Float32Array(n);
+  for (let i = 0; i < n; i++) keys[i] = m[i * 16 + 12] * towardLight.x + m[i * 16 + 13] * towardLight.y + m[i * 16 + 14] * towardLight.z;
+  const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => keys[b] - keys[a]);
+  const permute = (attr: THREE.BufferAttribute | THREE.InstancedBufferAttribute): void => {
+    const size = attr.itemSize;
+    const src = attr.array as Float32Array;
+    const copy = src.slice(0, n * size);
+    for (let k = 0; k < n; k++) {
+      const from = order[k] * size;
+      for (let c = 0; c < size; c++) src[k * size + c] = copy[from + c];
+    }
+    attr.needsUpdate = true;
+  };
+  permute(mesh.instanceMatrix);
+  if (mesh.instanceColor) permute(mesh.instanceColor);
+  for (const attr of Object.values(mesh.geometry.attributes)) {
+    if ((attr as THREE.InstancedBufferAttribute).isInstancedBufferAttribute) permute(attr as THREE.InstancedBufferAttribute);
+  }
 }
 
 /** Build an InstancedMesh of foliage cards. */

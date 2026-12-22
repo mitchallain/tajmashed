@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mulberry32 } from './noise';
 import {
+  alphaHullUV,
   buildCardMesh,
   createCardGeometry,
   createFoliageMaterial,
@@ -379,7 +380,7 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
       });
     }
   }
-  group.add(buildCardMesh(createCardGeometry(1, 0.6), fernMats, fernCards, rng));
+  group.add(buildCardMesh(createCardGeometry(1, 0.6, true, alphaHullUV(fernTex)), fernMats, fernCards, rng));
 
   // --- Ball moss clumps in the twigs (the dark tufts in IMG_3781) ---
   const hangers = terminals.filter((t) => t.depth <= 3 && t.pos.y > 5 && t.pos.y < 12);
@@ -399,7 +400,7 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
       });
     }
   }
-  group.add(buildCardMesh(createCardGeometry(1, 1), ballMats, ballCards, rng));
+  group.add(buildCardMesh(createCardGeometry(1, 1, true, alphaHullUV(ballTex)), ballMats, ballCards, rng));
 
   return group;
 }
@@ -552,7 +553,7 @@ export function createLeafyTree(o: LeafyTreeOptions): LeafyTree {
       });
     }
   }
-  const geo = createCardGeometry(1, 1, true);
+  const geo = createCardGeometry(1, 1, true, mats.material.map ? alphaHullUV(mats.material.map) : null);
   group.add(buildCardMesh(geo, mats, cards, rng, o.castShadow ?? true));
   return { group, terminals };
 }
@@ -605,6 +606,6 @@ export function createPine(base: THREE.Vector3, height: number, seed: number, ba
     color: new THREE.Color().setHSL(0.24 + rng() * 0.03, 0.32, 0.22 + rng() * 0.06),
     canopyN: t.pos.clone().sub(top).add(new THREE.Vector3(0, 1.5, 0)).normalize(),
   }));
-  g.add(buildCardMesh(createCardGeometry(1, 1), needles, cards, rng, false));
+  g.add(buildCardMesh(createCardGeometry(1, 1, true, needles.material.map ? alphaHullUV(needles.material.map) : null), needles, cards, rng, false));
   return g;
 }

@@ -5,7 +5,7 @@ import { createBall, type BallController } from './ball';
 import { ENV_UNIFORMS, mulberry32 } from './noise';
 import { createLawn, type GroundRect } from './grass';
 import { createFence } from './fence';
-import { createFoliageMaterial, createFoliageTexture } from './foliage';
+import { createFoliageMaterial, createFoliageTexture, sortInstancesToward } from './foliage';
 import { createBarkMaterial, createHeroPecan, createLeafyTree, createPine, type Terminal } from './trees';
 
 export interface EnvironmentController {
@@ -421,6 +421,14 @@ export async function createEnvironment(
 
   group.add(treesGroup);
 
+  // Leaf cards that cast sun shadows: kept sorted front-to-back toward the light (see syncSun)
+  const leafCasters: THREE.InstancedMesh[] = [];
+  treesGroup.traverse((o) => {
+    if (o instanceof THREE.InstancedMesh && o.castShadow && o.customDepthMaterial && o.renderOrder >= 0) leafCasters.push(o);
+  });
+  const leafSortDir = new THREE.Vector3();
+  let leafSortValid = false;
+
   // F. Distant tree-line backdrop ring so the horizon beyond the fence isn't empty
   const backdropMat = (() => {
     const W = 2048;
@@ -574,6 +582,12 @@ export async function createEnvironment(
     },
     syncSun(sun: THREE.DirectionalLight) {
       ENV_UNIFORMS.uSunDir.value.copy(sun.position).sub(sun.target.position).normalize();
+      // Re-sort the leaf casters once the light has swung more than ~6° (time-of-day changes)
+      if (!leafSortValid || leafSortDir.dot(ENV_UNIFORMS.uSunDir.value) < 0.995) {
+        leafSortDir.copy(ENV_UNIFORMS.uSunDir.value);
+        leafSortValid = true;
+        for (const mesh of leafCasters) sortInstancesToward(mesh, leafSortDir);
+      }
       ENV_UNIFORMS.uSunColor.value.copy(sun.color).multiplyScalar(sun.intensity * 0.33);
       const day = THREE.MathUtils.clamp(sun.intensity / 3.0, 0.08, 1);
       backdropMat.color.copy(backdropBase).multiplyScalar(day);
