@@ -57,7 +57,19 @@ export interface DogBehaviorController {
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
   onBallDragCancelled(): void;
-  update(dt: number, elapsed: number, ball: BallSnapshot, isJumping: boolean, cameraPos: THREE.Vector3, cb: BehaviorCallbacks): GaitCommand;
+  /**
+   * `poseWeight` is the gait's current sit / play-bow weight: while the body is still folded into
+   * a pose the pup doesn't turn or walk (it gets up first), so its paws never skate.
+   */
+  update(
+    dt: number,
+    elapsed: number,
+    ball: BallSnapshot,
+    isJumping: boolean,
+    cameraPos: THREE.Vector3,
+    cb: BehaviorCallbacks,
+    poseWeight?: number
+  ): GaitCommand;
 }
 
 const DOG_RADIUS = 0.22;
@@ -67,7 +79,18 @@ const MOUTH_UP = 0.26;
 const CATCH_DIST = 0.28;
 const REST_YAW_STEP = -0.82;
 const REST_YAW_ASIDE = -1.27;
+/** Angular acceleration limit for turning (rad/s²). */
+const YAW_ACCEL = 30;
 export const JAW_CARRY = 0.6;
+/**
+ * Climbing back onto the steps (doors closed): from the bricks off the steps' right-hand end, a
+ * diagonal hop onto the low step, then onto the top step. The treads are shallower than the pup is
+ * long, so hopping up head-on left its front paws in the air over the next riser; on the diagonal
+ * all four land on the tread, and it ends up facing along the top step, close to its resting heading.
+ */
+const CLIMB_FROM: XZ = { x: SHED.steps.centerX + 0.78, z: SHED.halfD + 0.72 };
+/** Landing spot of the first hop, on the low step, between CLIMB_FROM and STEP_POS. */
+const CLIMB_MID = { x: SHED.steps.centerX + 0.3, y: SHED.steps.midY, z: SHED.halfD + 0.46 } as const;
 
 type Personality = 'tippyTaps' | 'playBow' | 'bouncyShift' | 'stepDownHop';
 type Maneuver = 'arcSprint' | 'juke' | 'proudTrot' | 'joyHop' | 'playBowTease';
@@ -82,6 +105,11 @@ function wrapAngle(a: number): number {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function smoothstep(e0: number, e1: number, x: number): number {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
 }
 
 function onStep(p: THREE.Vector3): boolean {
@@ -105,6 +133,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
 
   // Jump bookkeeping (own timer, independent of the caller's isJumping flag)
   let jumpLeft = 0;
+  let jumpDur = 1;
   const jumpTo = new THREE.Vector3();
   let jumpYaw = 0;
   let afterLand: (() => void) | null = null;
@@ -139,6 +168,17 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   /** Time spent perched on the steps reaching for a ball resting there. */
   let perchTime = 0;
   let eagerness = 1;
+  /** Pause on the low step between the two hops back up onto the top step. */
+  let climbPause = 0;
+  /** Settled into the sit on the step (hysteresis on the heading error). */
+  let sitting = true;
+  /** Holding a play bow / tippy taps while waiting for the throw (hysteresis). */
+  let posing = false;
+  /** 0 while the body is folded into a sit / play bow, 1 once it is up (see update's poseWeight). */
+  let mobility = 1;
+  /** Turning speed (rad/s) carried between frames for the angular acceleration limit. */
+  let turnVel = 0;
+  let turnedThisFrame = false;
 
   const cmd: GaitCommand = {
     speed: 0,
@@ -157,6 +197,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   const enter = (s: DogBehaviorState): void => {
     state = s;
     stateTime = 0;
+    if (s === 'ANTICIPATING') posing = false;
   };
 
   const home = (): { x: number; y: number; z: number } => (doorsOpen ? ASIDE_POS : STEP_POS);
@@ -168,6 +209,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     const from = position.clone();
     jumpTo.copy(to);
     jumpLeft = duration;
+    jumpDur = duration;
     const dx = to.x - from.x;
     const dz = to.z - from.z;
     jumpYaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : yaw;
@@ -181,12 +223,23 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     return out.set(r.x, getYardSurface(r.x, r.z).y, r.z);
   };
 
-  /** Turn toward a heading with a speed-dependent turn-rate limit. Returns |heading error|. */
+  /**
+   * Turn toward a heading with a turn-rate limit. The turn spins up and slows into the heading at
+   * a finite angular acceleration (the paws step round with it; an instant 4.5 rad/s spin left
+   * them behind). Returns |heading error|.
+   */
   const turnToward = (targetYaw: number, maxRate: number, dt: number): number => {
     const err = wrapAngle(targetYaw - yaw);
-    const step = clamp(err, -maxRate * dt, maxRate * dt);
+    turnedThisFrame = true;
+    if (dt <= 0) return Math.abs(err);
+    const vMax = Math.min(maxRate * mobility, Math.sqrt(2 * YAW_ACCEL * Math.abs(err)));
+    const want = clamp(err / dt, -vMax, vMax);
+    turnVel += clamp(want - turnVel, -YAW_ACCEL * dt, YAW_ACCEL * dt);
+    let step = turnVel * dt;
+    if (Math.sign(step) === Math.sign(err) && Math.abs(step) > Math.abs(err)) step = err;
+    turnVel = step / dt;
     yaw = wrapAngle(yaw + step);
-    yawRate = dt > 0 ? step / dt : 0;
+    yawRate = step / dt;
     return Math.abs(err - step);
   };
 
@@ -203,7 +256,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     const maxRate = lerp(6.5, 3.4, clamp(speed / 4.5, 0, 1)) * (1 + burstTimer * 0.2);
     const err = Math.abs(wrapAngle(desiredYaw - yaw));
     turnToward(desiredYaw, maxRate, dt);
-    let want = topSpeed * (1 + Math.min(burstTimer, 1) * 0.15);
+    let want = topSpeed * (1 + Math.min(burstTimer, 1) * 0.15) * mobility;
     // Slow into sharp turns, and brake for the arrival point
     want = Math.min(want, lerp(want, 0.35, clamp((err - 0.5) / 1.8, 0, 1)));
     if (arrive >= 0) want = Math.min(want, Math.sqrt(2 * 3.2 * Math.max(0, dist - arrive)) + 0.05);
@@ -330,6 +383,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   const settle = (): void => {
     enter('IDLE_STOOP');
     speed = 0;
+    sitting = false;
     if (!relocating) pantTimer = 4 + rng() * 4;
     relocating = false;
     glanceTimer = 1 + rng() * 2;
@@ -378,6 +432,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     onBallDragStart(ballPos: THREE.Vector3) {
       if (carrying) return;
       pendingRelease = false;
+      posing = false;
       enter('ANTICIPATING');
       pickPersonality(ballPos);
       excitement = 1;
@@ -404,13 +459,25 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       if (onStep(position) && Math.hypot(position.x - home().x, position.z - home().z) < 0.1) settle();
       else beginReturn(true);
     },
-    update(dtIn: number, elapsed: number, ball: BallSnapshot, isJumping: boolean, cameraPos: THREE.Vector3, cb: BehaviorCallbacks): GaitCommand {
+    update(
+      dtIn: number,
+      elapsed: number,
+      ball: BallSnapshot,
+      isJumping: boolean,
+      cameraPos: THREE.Vector3,
+      cb: BehaviorCallbacks,
+      poseWeight = 0
+    ): GaitCommand {
       const dt = clamp(Number.isFinite(dtIn) ? dtIn : 0, 0, 0.05);
+      // A sitting / bowing pup gets up before it turns or walks off: pivoting the root under a
+      // folded pose drags the paws, which are pinned to the pose, across the ground
+      mobility = 1 - smoothstep(0.03, 0.3, Number.isFinite(poseWeight) ? poseWeight : 0);
       stateTime += dt;
       happyTimer = Math.max(0, happyTimer - dt);
       burstTimer = Math.max(0, burstTimer - dt);
       pantTimer = Math.max(0, pantTimer - dt);
       yawRate *= Math.exp(-6 * dt);
+      turnedThisFrame = false;
 
       // Reset command
       cmd.sitWeight = 0;
@@ -424,7 +491,10 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       if (jumpLeft > 0 || isJumping) {
         if (jumpLeft > 0) {
           jumpLeft = Math.max(0, jumpLeft - dt);
-          turnToward(jumpYaw, 7, dt);
+          mobility = 1;
+          // Finish lining up with the hop once the paws have left the ground (turning during the
+          // crouch twisted the body over its planted paws)
+          if (jumpLeft < jumpDur * 0.76) turnToward(jumpYaw, 7, dt);
           if (jumpLeft === 0) {
             position.copy(jumpTo);
             speed = Math.min(speed, 2.2);
@@ -453,14 +523,16 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
         case 'IDLE_STOOP': {
           brake(dt);
           excitement = lerp(excitement, happyTimer > 0 ? 1 : 0.25, 1 - Math.exp(-2 * dt));
-          // Pivot standing up, then fold into the sit once facing the resting heading
+          // Pivot standing up (stepping round), then fold into the sit once facing the resting
+          // heading; a sitting pup only gets up again if it's turned well off it
           const restErr = turnToward(restYaw(), 2.8, dt);
-          cmd.sitWeight = restErr > 0.2 ? 0 : 1;
+          if (sitting ? restErr > 0.35 : restErr < 0.04) sitting = !sitting;
+          cmd.sitWeight = sitting ? 1 : 0;
           if (happyTimer > 0) {
             if (happyKind === 'wiggle') {
               cmd.sitWeight = 0;
               cmd.tippyTapWeight = 1;
-            } else if (happyKind === 'bow' && happyTimer > 1.4) {
+            } else if (happyKind === 'bow' && happyTimer > 1.4 && restErr < 0.2) {
               cmd.sitWeight = 0;
               cmd.playBowWeight = 1;
             } else if (happyKind === 'hop' && happyTimer > 3.0 && jumpLeft <= 0) {
@@ -508,10 +580,16 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             brake(dt);
             turnToward(ballYaw, 4.5, dt);
           }
-          if (personality === 'playBow') cmd.playBowWeight = 1;
-          else if (personality === 'bouncyShift') cmd.tippyTapWeight = 0.45 + 0.35 * Math.max(0, Math.sin(elapsed * 4.2));
-          else cmd.tippyTapWeight = 1;
-          if (speed > 0.2) cmd.tippyTapWeight = 0;
+          // Bow / tippy-tap only once stopped and facing the ball. Holding the pose while turning
+          // or walking would drag the posed paws over the ground; if the ball swings well off to
+          // the side the pup gets up, steps round to face it, then poses again.
+          const ballErr = Math.abs(wrapAngle(ballYaw - yaw));
+          posing = posing ? ballErr < 0.9 && speed < 0.3 : ballErr < 0.12 && speed < 0.1 && Math.abs(turnVel) < 0.15;
+          if (posing) {
+            if (personality === 'playBow') cmd.playBowWeight = 1;
+            else if (personality === 'bouncyShift') cmd.tippyTapWeight = 0.45 + 0.35 * Math.max(0, Math.sin(elapsed * 4.2));
+            else cmd.tippyTapWeight = 1;
+          }
           cmd.headLookWorld = look.copy(ball.pos);
           cmd.pantAmount = Math.max(cmd.pantAmount, 0.55);
           break;
@@ -653,8 +731,8 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             case 'playBowTease': {
               brake(dt);
               const cy = Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z);
-              turnToward(cy + 0.35, 5, dt);
-              if (speed < 0.3) cmd.playBowWeight = 1;
+              const err = turnToward(cy + 0.35, 5, dt);
+              if (speed < 0.3 && err < 0.3) cmd.playBowWeight = 1;
               cmd.headLookWorld = look.copy(cameraPos);
               if (maneuverLeft <= 0) {
                 maneuver = 'arcSprint';
@@ -722,25 +800,33 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
               settle();
               break;
             }
-            // Hop off toward home (doors opened while sitting, or a re-grab left us on the low step).
-            // Stepping aside for the doors is brisk: they wait for the pup to clear their swing.
+            // Second hop of the climb (from the low step) or, doors open / a re-grab left us up
+            // here, hop off toward home. Stepping aside for the doors is brisk: they wait for the
+            // pup to clear their swing.
+            brake(dt);
+            climbPause = Math.max(0, climbPause - dt);
             const target = toStep ? new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z) : groundSpot(h.x, h.z, new THREE.Vector3());
             const err = turnToward(Math.atan2(target.x - position.x, target.z - position.z), toStep ? 6 : 9, dt);
-            if (err < 0.6 || stateTime > (toStep ? 0.5 : 0.3)) {
-              startJump(cb, target, Math.max(position.y, target.y) + (toStep ? 0.1 : 0.16), toStep ? 0.34 : 0.42, null);
+            if (climbPause <= 0 && (err < 0.6 || stateTime > (toStep ? 0.5 : 0.3))) {
+              const lowStep = position.y < SHED.steps.topY - 0.05;
+              startJump(cb, target, Math.max(position.y, target.y) + (toStep ? (lowStep ? 0.07 : 0.1) : 0.16), toStep ? (lowStep ? 0.3 : 0.34) : 0.42, null);
             }
             break;
           }
           if (toStep) {
-            const front = getStepFrontApproach();
-            const fd = Math.hypot(front.x - position.x, front.z - position.z);
-            if (fd >= 0.14) steerTo(front, fd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.6), dt, 0.0);
+            // Climb the two steps like a short-legged dog: a diagonal hop onto the low step, a beat,
+            // then up onto the top step already angled toward the resting heading (it then steps
+            // round on the spot and sits)
+            const fd = Math.hypot(CLIMB_FROM.x - position.x, CLIMB_FROM.z - position.z);
+            if (fd >= 0.14) steerTo(CLIMB_FROM, fd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.6), dt, 0.0);
             else {
               brake(dt);
-              const jy = Math.atan2(STEP_POS.x - position.x, STEP_POS.z - position.z);
+              const jy = Math.atan2(CLIMB_MID.x - position.x, CLIMB_MID.z - position.z);
               const err = turnToward(jy, 6, dt);
               if (err < 0.35 && speed < 0.6) {
-                startJump(cb, new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z), SHED.steps.topY + 0.18, 0.44, null);
+                startJump(cb, new THREE.Vector3(CLIMB_MID.x, CLIMB_MID.y, CLIMB_MID.z), CLIMB_MID.y + 0.1, 0.36, () => {
+                  climbPause = 0.14;
+                });
               }
             }
           } else {
@@ -755,6 +841,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
         }
       }
 
+      if (!turnedThisFrame) turnVel = 0;
       if (burstTimer > 0) excitement = 1;
       cmd.speed = speed;
       cmd.yawRate = yawRate;

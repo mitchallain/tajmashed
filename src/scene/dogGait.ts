@@ -76,6 +76,8 @@ export type DebugPoseName = 'sit' | 'stand' | 'playBow' | 'walk' | 'trot' | 'can
 export interface DogGaitEngine {
   startJump(spec: JumpSpec): void;
   readonly isJumping: boolean;
+  /** Current (smoothed) sit / play-bow weight, 0..1: the body is folded into a pose. */
+  readonly poseWeight: number;
   resetFeetToWorld(rootPos: THREE.Vector3, rootYaw: number): void;
   forceDebugPose(pose: DebugPoseName, speed?: number, phase?: number): void;
   clearDebugPose(): void;
@@ -233,6 +235,14 @@ const FORE_REACH = FORELIMB_LENGTHS[0] + FORELIMB_LENGTHS[1] + FORELIMB_LENGTHS[
 const HIND_REACH = HINDLIMB_LENGTHS[0] + HINDLIMB_LENGTHS[1] + HINDLIMB_LENGTHS[2];
 const TORSO_BONES = [BONE.PELVIS, BONE.LUMBAR, BONE.THORAX, BONE.NECK, BONE.HEAD_ANCHOR, BONE.TAIL0, BONE.TAIL1, BONE.TAIL2, BONE.TAIL3] as const;
 const DEFAULT_DEBUG_SPEED: Record<string, number> = { walk: 0.6, trot: 1.5, canter: 2.6, gallop: 4.0 };
+/**
+ * Turning on the spot counts as moving at |yaw rate| × this radius (m) for the stride cycle, so the
+ * paws step around with the body instead of staying planted while it pivots over them. Set a bit
+ * larger than the paws' real radius (~0.17 m) so stepping starts at ~0.4 rad/s.
+ */
+const TURN_STEP_RADIUS = 0.3;
+/** Fastest a planted paw shuffles over to its sit / play-bow spot (m/s). */
+const POSE_GLIDE_SPEED = 0.3;
 
 interface PoseData {
   quats: THREE.Quaternion[];
@@ -275,6 +285,9 @@ interface LegState {
   idleQuick: number; // swingPos `quick`
   idleRate: number; // progress per second
   prevP: number; // leg phase last frame (wrap = touchdown)
+  jumpLiftU: number; // jump progress at which this paw left the ground (-1 = still down / no jump)
+  poseStep: number; // length (m) of the current shuffle onto a sit / play-bow spot (0 = none)
+  jumpFromAir: boolean; // the paw was mid-step when the jump began (it doesn't push off)
   swingFrom: number; // leg phase at which the current swing began
 }
 
@@ -306,6 +319,9 @@ export function createDogGaitEngine(): DogGaitEngine {
     idleRate: 1 / 0.24,
     prevP: 0,
     swingFrom: 1,
+    jumpLiftU: -1,
+    poseStep: 0,
+    jumpFromAir: false,
   }));
 
   // Oscillator state
@@ -476,7 +492,9 @@ export function createDogGaitEngine(): DogGaitEngine {
 
   /** Predicted world landing spot for leg c, `tAhead` seconds from now. */
   const predictLanding = (c: number, tAhead: number, stanceTime: number, out: THREE.Vector3): THREE.Vector3 => {
-    const yawAhead = Math.atan2(sinY, cosY) + clamp(yawRateS * tAhead, -0.9, 0.9);
+    // Turning: land half a stance ahead of the turn too, so the planted paw sweeps evenly either
+    // side of its neutral spot while the body keeps rotating over it
+    const yawAhead = Math.atan2(sinY, cosY) + clamp(yawRateS * (tAhead + 0.5 * stanceTime), -0.9, 0.9);
     const cy = Math.cos(yawAhead);
     const sy = Math.sin(yawAhead);
     const n = strideNeutral[c];
@@ -502,6 +520,12 @@ export function createDogGaitEngine(): DogGaitEngine {
       if (![from.x, from.y, from.z, to.x, to.y, to.z].every(Number.isFinite)) return;
       const dx = to.x - from.x;
       const dz = to.z - from.z;
+      for (const leg of legs) {
+        leg.jumpLiftU = -1;
+        // A paw caught mid-stride stays up for the hop rather than snapping back to where it
+        // last pushed off
+        leg.jumpFromAir = !leg.planted || leg.idleSwingT >= 0;
+      }
       jump = {
         from,
         to,
@@ -513,6 +537,9 @@ export function createDogGaitEngine(): DogGaitEngine {
     },
     get isJumping() {
       return jump !== null;
+    },
+    get poseWeight() {
+      return Math.max(sitW, bowW);
     },
     resetFeetToWorld,
     forceDebugPose(pose: DebugPoseName, speed?: number, ph?: number) {
@@ -551,7 +578,13 @@ export function createDogGaitEngine(): DogGaitEngine {
           jump = null;
           jumpU = -1;
           setRoot(rootPos, rootYaw);
-          plantAllAtNeutral();
+          // Keep the touchdown spots (idle re-centring steps tidy up any stretched paw)
+          for (const leg of legs) {
+            leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
+            leg.foot.copy(leg.plant);
+            leg.planted = true;
+            leg.idleSwingT = -1;
+          }
           prevRoot.copy(rootPos);
           vel.set(0, 0, 0);
         }
@@ -583,7 +616,9 @@ export function createDogGaitEngine(): DogGaitEngine {
       const yawCmd = fin(cmd.yawRate);
       if (yawCmd > 0.35) pendingLead = -1;
       else if (yawCmd < -0.35) pendingLead = 1;
-      const params = computeGaitParameters(speedS, lead);
+      // Stride speed: ground speed, or the paws' speed around a turn on the spot
+      const stepSpeed = debugGait ? speedS : Math.max(speedS, Math.abs(yawRateS) * TURN_STEP_RADIUS);
+      const params = computeGaitParameters(stepSpeed, lead);
       gaitName = params.gait;
       const pa = 1 - Math.exp(-(debugGait ? 60 : 6) * dt);
       freqS += (params.strideFreq * jitter - freqS) * pa;
@@ -596,7 +631,7 @@ export function createDogGaitEngine(): DogGaitEngine {
         const d = frac(params.offsets[c] - offsetsS[c] + 0.5) - 0.5;
         offsetsS[c] = frac(offsetsS[c] + d * oa);
       }
-      const moving = speedS > 0.12 && jumpU < 0;
+      const moving = stepSpeed > 0.12 && jumpU < 0;
       locoWeight += ((moving ? 1 : 0) - locoWeight) * (1 - Math.exp(-6 * dt));
 
       if (debugGait && debug!.phase !== undefined) {
@@ -638,7 +673,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       const flex = Math.cos(TAU * (phase - 0.94));
       const spineAmp = spineS * runW;
       // Vertical bounce: lowest at mid-stance of each footfall pair, highest in the suspensions
-      const dutyFore = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP_FORE * freqS) / Math.max(speedS, 1e-3)));
+      const dutyFore = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP_FORE * freqS) / Math.max(stepSpeed, 1e-3)));
       const bounceWave = lerp(-Math.cos(TAU * 2 * (phase - dutyFore * 0.5)), Math.cos(TAU * 2 * (phase - 0.43)), gallopness + smoothstep(2.1, 2.4, speedS) * (1 - gallopness));
       let bodyY = bounceS * runW * bounceWave - (0.022 * gallopness + 0.008 * trotness) * runW;
       // Terrain: average ground under the four feet relative to the root
@@ -771,7 +806,7 @@ export function createDogGaitEngine(): DogGaitEngine {
         const chain = LEG_CHAINS[c];
         const hind = chain.hind;
         const sweep = hind ? MAX_STANCE_SWEEP_HIND : MAX_STANCE_SWEEP_FORE;
-        const duty = Math.max(0.12, Math.min(dutyS, (sweep * freqS) / Math.max(speedS, 1e-3)));
+        const duty = Math.max(0.12, Math.min(dutyS, (sweep * freqS) / Math.max(stepSpeed, 1e-3)));
         const stanceTime = duty / Math.max(freqS, 0.5);
         let fold = 0;
         let swingS = -1;
@@ -779,10 +814,14 @@ export function createDogGaitEngine(): DogGaitEngine {
           // Airborne leg shaping in the model frame
           const n = neutral[c];
           const tuck = smoothstep(0.2, 0.4, jumpU) * (1 - smoothstep(0.62, 0.82, jumpU));
-          const reachF = smoothstep(0.6, 0.82, jumpU) * (1 - smoothstep(0.84, 0.95, jumpU));
+          // Reach / tuck settle back over the standing spots by touchdown (u = 0.84): the paws are
+          // then pinned where they land, so landing reached-out left them out of the legs' reach
+          const reachF = smoothstep(0.58, 0.72, jumpU) * (1 - smoothstep(0.74, 0.84, jumpU));
           const trail = smoothstep(0.22, 0.36, jumpU) * (1 - smoothstep(0.5, 0.7, jumpU));
-          const htuck = smoothstep(0.55, 0.75, jumpU) * (1 - smoothstep(0.84, 0.95, jumpU));
-          const hindPlanted = jumpU < 0.3 || jumpU > 0.84;
+          const htuck = smoothstep(0.55, 0.7, jumpU) * (1 - smoothstep(0.74, 0.84, jumpU));
+          // Hind paws push off as the body starts to travel (u = 0.18); holding them down until 0.3
+          // stretched the legs past their reach and dragged the paws
+          const hindPlanted = jumpU < 0.25 || jumpU > 0.84;
           const forePlanted = jumpU < 0.2 || jumpU > 0.84;
           if (hind) {
             pawM[c].set(n.x, PAW_Y + 0.05 * htuck + 0.02 * trail, n.z - 0.09 * trail + 0.04 * htuck);
@@ -793,6 +832,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             grounded[c] = forePlanted;
             fold = tuck;
           }
+          if (jump && jumpU < 0.5 && leg.jumpFromAir) grounded[c] = false;
           if (grounded[c]) {
             // Planted feet stay on the take-off / landing surface
             pawM[c].y = (jumpU < 0.5 ? jump?.from.y ?? rootY : rootY) - rootY + PAW_Y;
@@ -800,11 +840,28 @@ export function createDogGaitEngine(): DogGaitEngine {
               // Push-off: hind feet stay where they were
               toModel(leg.plant, pawM[c]);
             }
+          } else if (jump) {
+            // Airborne: ease from where the paw left the ground into the flight shaping (it used
+            // to jump straight to it at lift-off)
+            if (leg.jumpLiftU < 0) {
+              leg.lift.copy(leg.foot);
+              leg.jumpLiftU = jumpU;
+            }
+            toModel(leg.lift, tmp);
+            pawM[c].lerpVectors(tmp, pawM[c], smoothstep(leg.jumpLiftU, leg.jumpLiftU + 0.14, jumpU));
           }
           toWorld(pawM[c], leg.foot);
+          const wasPlanted = leg.planted;
           leg.planted = grounded[c];
-          if (grounded[c] && jumpU < 0.5 && jump) leg.foot.copy(leg.plant);
-          else leg.plant.copy(leg.foot);
+          if (grounded[c] && jump && (jumpU < 0.5 || wasPlanted)) {
+            // Push-off: the paws stay where they were. Landing: each paw stays where it touched
+            // down while the body settles (they used to ride the model frame and skid back ~7 cm
+            // as the reach faded, then snap to the standing spots when the jump ended).
+            leg.foot.copy(leg.plant);
+          } else {
+            leg.plant.copy(leg.foot);
+            if (grounded[c]) leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
+          }
         } else if (debugGait) {
           // Treadmill: analytic foot cycle in the model frame (deterministic for screenshots)
           const p = frac(phase - offsetsS[c]);
@@ -864,6 +921,18 @@ export function createDogGaitEngine(): DogGaitEngine {
               rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
               if (tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * 0.985 && tmp.z < rootJoint.z) stance = false;
             }
+            if (leg.planted && stance) {
+              // A paw left far off its stride spot (e.g. tucked under a sit the pup is getting up
+              // from, or behind a sharp turn) steps out of it instead of being dragged by the slip
+              // clamp below, as long as another paw holds the ground
+              toModel(leg.plant, tmp);
+              const n = locoWeight > 0.5 ? strideNeutral[c] : neutral[c];
+              if (Math.hypot(tmp.x - n.x, tmp.z - n.z) > (hind ? 0.13 : 0.12) * 0.85) {
+                let others = 0;
+                for (let k = 0; k < 4; k++) if (k !== c && legs[k].planted) others++;
+                if (others >= 1) stance = false;
+              }
+            }
             if (stance) {
               if (!leg.planted) {
                 leg.planted = true;
@@ -895,8 +964,9 @@ export function createDogGaitEngine(): DogGaitEngine {
           } else if (poseW < 0.05) {
             toWorld(neutral[c], tmp);
             const stretched = Math.hypot(tmp.x - leg.plant.x, tmp.z - leg.plant.z) > 0.045;
-            const anyStepping = legs.some((l) => l.idleSwingT >= 0);
-            if (stretched && !anyStepping) {
+            // One leg at a time, or a diagonal pair ([LH, LF, RH, RF]: 0+3, 1+2)
+            const blocked = legs.some((l, k) => k !== c && k !== 3 - c && l.idleSwingT >= 0);
+            if (stretched && !blocked) {
               leg.foot.copy(leg.plant);
               beginIdleStep(leg, c);
             }
@@ -904,8 +974,11 @@ export function createDogGaitEngine(): DogGaitEngine {
           grounded[c] = leg.planted;
         }
 
-        // Safety slip clamp: a planted paw may never be left beyond the leg's reach
-        if (leg.planted && jumpU < 0 && !debugGait) {
+        // Safety slip clamp: a planted paw may never be left beyond the leg's reach. Not while
+        // standing in (or getting up from) a sit / play bow: the posed paws are meant to be away
+        // from the standing spots, and the clamp would drag them back over the ground as the pose
+        // fades; the idle re-centring steps bring them back instead.
+        if (leg.planted && jumpU < 0 && !debugGait && (moving || poseW < 0.05)) {
           toModel(leg.plant, tmp);
           const n = locoWeight > 0.5 ? strideNeutral[c] : neutral[c];
           const dx = tmp.x - n.x;
@@ -952,19 +1025,40 @@ export function createDogGaitEngine(): DogGaitEngine {
           toeM[c].set(0, -0.08, 1).lerp(tmp2.set(0, -1, -0.25), fold).normalize();
         }
 
-        // Tippy taps: alternate quick front paw lifts on the spot
-        if (!hind && tapW > 1e-3 && !moving) {
-          const ph = c === 1 ? tapPhase : tapPhase + Math.PI;
-          const up = Math.max(0, Math.sin(ph));
-          pawM[c].y += tapW * 0.032 * up;
-          toeM[c].lerp(tmp2.set(0, -0.8, 0.6), tapW * up * 0.7).normalize();
-        }
-
         // Pose blending (sit / play bow) in the model frame
+        let poseLift = 0;
         if (poseW > 1e-3) {
           const tw = bowW / Math.max(1e-3, sitW + bowW);
           tmp.copy(sit.paw[c]).lerp(bow.paw[c], tw);
-          pawM[c].lerp(tmp, poseW);
+          if (!moving && jumpU < 0 && leg.idleSwingT >= 0) {
+            // A paw still finishing a step lands on its posed spot (lerping the swing itself
+            // toward the pose, then pinning the paw on landing, made it skid the rest of the way)
+            leg.idleTargetM.x += (tmp.x - leg.idleTargetM.x) * poseW;
+            leg.idleTargetM.z += (tmp.z - leg.idleTargetM.z) * poseW;
+          } else if (moving || jumpU >= 0) {
+            // While walking the stride owns the paws: a fading pose barely pulls them
+            pawM[c].lerp(tmp, poseW * (moving ? 1 - locoWeight : 1));
+          } else {
+            // Standing: the planted paw shuffles over to its posed spot at a bounded speed (a pose
+            // that began blending in while the last steps finished used to snap the paws ~6 cm)
+            const px = pawM[c].x;
+            const pz = pawM[c].z;
+            pawM[c].lerp(tmp, poseW);
+            const dx = pawM[c].x - px;
+            const dz = pawM[c].z - pz;
+            const d = Math.hypot(dx, dz);
+            const maxD = POSE_GLIDE_SPEED * dt;
+            if (d > maxD) {
+              pawM[c].x = px + (dx * maxD) / d;
+              pawM[c].z = pz + (dz * maxD) / d;
+            }
+            // Shuffling over a few cm (sit: hind paws tuck ~7 cm forward; bow: fore paws reach
+            // ~10 cm) is a small step: track its length so the paw can lift along the way
+            const left = Math.hypot(tmp.x - pawM[c].x, tmp.z - pawM[c].z);
+            if (left < 0.004) leg.poseStep = 0;
+            else if (d > 1e-4) leg.poseStep = Math.max(leg.poseStep, left + Math.min(d, maxD));
+            poseLift = leg.poseStep > 0.02 ? 0.022 * Math.sin(Math.PI * clamp01(1 - left / leg.poseStep)) : 0;
+          }
           tmp.copy(sit.distal[c]).lerp(bow.distal[c], tw);
           distalM[c].lerp(tmp, poseW).normalize();
           tmp.copy(sit.toe[c]).lerp(bow.toe[c], tw);
@@ -975,6 +1069,22 @@ export function createDogGaitEngine(): DogGaitEngine {
             leg.planted = true;
             grounded[c] = true;
           }
+        }
+
+        // The shuffle's lift rides on top of the planted spot (never written back into it)
+        if (poseLift > 0) {
+          pawM[c].y += poseLift;
+          grounded[c] = false;
+        }
+
+        // Tippy taps: alternate quick front paw lifts on the spot. Applied after the pose blend so
+        // the lift is never written back into the planted paw (it used to ratchet the paws, and
+        // with them the whole body, upward each frame: the pup levitated).
+        if (!hind && tapW > 1e-3 && !moving) {
+          const ph = c === 1 ? tapPhase : tapPhase + Math.PI;
+          const up = Math.max(0, Math.sin(ph));
+          pawM[c].y += tapW * 0.032 * up;
+          toeM[c].lerp(tmp2.set(0, -0.8, 0.6), tapW * up * 0.7).normalize();
         }
 
         solveLeg(skel, c, { paw: pawM[c], distalDir: distalM[c], toeDir: toeM[c], forward: FWD, lateral: LAT }, achieved);
@@ -1042,7 +1152,7 @@ export function createDogGaitEngine(): DogGaitEngine {
 
       diag.gait = jumpU >= 0 ? diag.gait : debugGait ? (debug!.pose as GaitName) : moving ? gaitName : 'idle';
       diag.phase = phase;
-      diag.dutyFactor = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP_FORE * freqS) / Math.max(speedS, 1e-3)));
+      diag.dutyFactor = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP_FORE * freqS) / Math.max(stepSpeed, 1e-3)));
       diag.strideFreq = freqS;
       for (let c = 0; c < 4; c++) {
         diag.footOffsets[c] = offsetsS[c];

@@ -2575,7 +2575,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   // Settle the springs / sit blend so the very first frame shows the familiar seated pup
   gait.resetFeetToWorld(behavior.position, behavior.yaw);
   for (let i = 0; i < 40; i++) {
-    const cmd = behavior.update(0.05, i * 0.05, idleBall, gait.isJumping, defaultCam, behaviorCb);
+    const cmd = behavior.update(0.05, i * 0.05, idleBall, gait.isJumping, defaultCam, behaviorCb, gait.poseWeight);
     syncRig(cmd, 0.05, i * 0.05);
   }
 
@@ -2654,7 +2654,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
         debugCmd.headLookWorld = null;
         cmd = debugCmd;
       } else {
-        cmd = behavior.update(dt, elapsed, ball ?? idleBall, gait.isJumping, cameraPos ?? defaultCam, behaviorCb);
+        cmd = behavior.update(dt, elapsed, ball ?? idleBall, gait.isJumping, cameraPos ?? defaultCam, behaviorCb, gait.poseWeight);
       }
       syncRig(cmd, dt, elapsed);
     },

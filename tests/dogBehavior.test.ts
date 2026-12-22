@@ -295,4 +295,75 @@ describe('stochastic fetch AI state machine', () => {
     assert.ok(!inDoorSweep(beh.position.x, beh.position.z, 0.16));
     assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.1);
   });
+
+  it('gets up out of the sit before turning to a grabbed ball, and only poses once facing it', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    // Ball held up off to the right of the seated pup (too far for the hop down a step): a big turn
+    const ball: BallSnapshot = { state: 'dragging', pos: new THREE.Vector3(2.9, 0.9, 1.1), vel: new THREE.Vector3() };
+    const cb = { onCatchBall() {}, onDropBall() {}, onStartJump() {} };
+    for (const seed of [3, 9, 21, 40]) {
+      const beh = createDogBehavior(makeRng(seed));
+      for (let i = 0; i < 30; i++) beh.update(1 / 60, i / 60, { ...ball, state: 'free' }, false, cam, cb, 1);
+      const yaw0 = beh.yaw;
+      beh.onBallDragStart(ball.pos);
+      // Still folded into the sit (the gait reports its pose weight): no turning yet
+      for (let i = 0; i < 20; i++) beh.update(1 / 60, 1 + i / 60, ball, false, cam, cb, 1);
+      assert.ok(Math.abs(beh.yaw - yaw0) < 1e-6, `seed ${seed}: turned ${beh.yaw - yaw0} rad while sitting`);
+      // Up: it turns, and never bows / tippy-taps while it does
+      let prevYaw = beh.yaw;
+      let turned = 0;
+      for (let i = 0; i < 180; i++) {
+        const cmd = beh.update(1 / 60, 2 + i / 60, ball, false, cam, cb, 0);
+        const rate = Math.abs(beh.yaw - prevYaw) * 60;
+        prevYaw = beh.yaw;
+        turned += rate / 60;
+        if (rate > 0.5) assert.ok(cmd.playBowWeight === 0 && cmd.tippyTapWeight === 0, `seed ${seed}: posing while turning at ${rate.toFixed(2)} rad/s`);
+      }
+      assert.ok(turned > 1, `seed ${seed}: only turned ${turned.toFixed(2)} rad`);
+    }
+  });
+
+  it('climbs back onto the steps in two hops and sits down facing out', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    for (const start of [
+      { x: 1.5, z: 4.5 },
+      { x: -3, z: 5 },
+      { x: -0.6, z: 6 },
+    ]) {
+      const beh = createDogBehavior(makeRng(5));
+      const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(3, 0.068, 6), vel: new THREE.Vector3() };
+      const jumps: JumpSpec[] = [];
+      let jumpRemain = 0;
+      const jumpTarget = new THREE.Vector3();
+      const cb = {
+        onCatchBall() {},
+        onDropBall() {},
+        onStartJump(spec: JumpSpec) {
+          jumps.push(spec);
+          jumpRemain = spec.duration;
+          jumpTarget.copy(spec.to);
+        },
+      };
+      beh.position.set(start.x, 0, start.z);
+      beh.onBallDragCancelled();
+      assert.equal(beh.state, 'RETURNING');
+      for (let i = 0; i < 60 * 15 && beh.state !== 'IDLE_STOOP'; i++) {
+        if (jumpRemain > 0) {
+          jumpRemain = Math.max(0, jumpRemain - 1 / 60);
+          if (jumpRemain === 0) beh.position.copy(jumpTarget);
+        }
+        beh.update(1 / 60, i / 60, ball, jumpRemain > 0, cam, cb);
+      }
+      assert.equal(beh.state, 'IDLE_STOOP', `from ${start.x},${start.z}`);
+      assert.equal(jumps.length, 2, `from ${start.x},${start.z}: ${jumps.length} hops`);
+      assert.equal(getYardSurface(jumps[0].to.x, jumps[0].to.z).surface, 'stepLow');
+      assert.ok(Math.abs(jumps[0].to.y - SHED.steps.midY) < 1e-6);
+      assert.ok(jumps[1].to.distanceTo(new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z)) < 1e-6);
+      // Steps round on the spot (no sit until facing the resting heading), then sits
+      let cmd = beh.update(1 / 60, 20, ball, false, cam, cb);
+      for (let i = 0; i < 180; i++) cmd = beh.update(1 / 60, 20 + i / 60, ball, false, cam, cb, cmd.sitWeight);
+      assert.equal(cmd.sitWeight, 1);
+      assert.ok(Math.abs(beh.yaw - -0.82) < 0.05, `rest yaw ${beh.yaw}`);
+    }
+  });
 });

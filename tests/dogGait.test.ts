@@ -121,6 +121,86 @@ describe('canine gait biomechanics and analytical IK', () => {
     }
   });
 
+  it('steps round with a turn on the spot instead of pivoting over planted paws', () => {
+    for (const rate of [0.6, 2.8, 4.5]) {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      const root = new THREE.Vector3(0, 0, 4);
+      let yaw = 0;
+      gait.resetFeetToWorld(root, yaw);
+      const dt = 1 / 60;
+      for (let i = 0; i < 30; i++) gait.update(dt, i * dt, root, yaw, baseCmd(), skel);
+      let prev: THREE.Vector3[] | null = null;
+      let prevGrounded: boolean[] = [];
+      let slip = 0;
+      let lifted = 0;
+      for (let i = 0; i < 150; i++) {
+        // Spin up and down at 30 rad/s² like the behaviour does
+        const r = i < 100 ? Math.min(rate, (i + 1) * dt * 30) : Math.max(0, rate - (i - 99) * dt * 30);
+        yaw += r * dt;
+        const d = gait.update(dt, (30 + i) * dt, root, yaw, baseCmd({ yawRate: r }), skel);
+        for (let c = 0; c < 4; c++) {
+          if (prev && d.groundedFeet[c] && prevGrounded[c]) slip += Math.hypot(d.footWorldPos[c].x - prev[c].x, d.footWorldPos[c].z - prev[c].z);
+          if (!d.groundedFeet[c]) lifted++;
+        }
+        prev = d.footWorldPos.map((p) => p.clone());
+        prevGrounded = [...d.groundedFeet];
+      }
+      assert.ok(lifted > 0, `rate ${rate}: the paws never stepped`);
+      assert.ok(slip < 0.01, `rate ${rate}: planted paws slid ${slip.toFixed(3)} m over the turn`);
+    }
+  });
+
+  it('keeps tippy taps on the ground: the lift never ratchets the paws or the body upward', () => {
+    const skel = createDogSkeleton();
+    const gait = createDogGaitEngine();
+    const root = new THREE.Vector3(-0.65, 0.3, 1.99);
+    gait.resetFeetToWorld(root, -0.82);
+    const dt = 1 / 60;
+    // Seated first, so the sit pose is still fading out while the taps start (the old bug)
+    for (let i = 0; i < 120; i++) gait.update(dt, i * dt, root, -0.82, baseCmd({ sitWeight: 1 }), skel);
+    let maxPaw = 0;
+    let maxPelvis = 0;
+    const pelvis = new THREE.Vector3();
+    for (let i = 0; i < 240; i++) {
+      const d = gait.update(dt, (120 + i) * dt, root, -0.82, baseCmd({ tippyTapWeight: 1, excitement: 1 }), skel);
+      for (const p of d.footWorldPos) maxPaw = Math.max(maxPaw, p.y - root.y);
+      maxPelvis = Math.max(maxPelvis, skel.getBoneWorldPos(BONE.PELVIS, pelvis).y);
+    }
+    // A tap lifts a fore paw ~3 cm; the old ratchet floated the pup ~20 cm off the step
+    assert.ok(maxPaw < 0.06, `paw rose ${maxPaw.toFixed(3)} m above the step`);
+    assert.ok(maxPelvis < 0.22, `pelvis rose to ${maxPelvis.toFixed(3)} m above the root`);
+  });
+
+  it('lands a hop with the paws where they touch down (no skid or snap when it ends)', () => {
+    const skel = createDogSkeleton();
+    const gait = createDogGaitEngine();
+    const from = new THREE.Vector3(0.18, 0.045, 2.5);
+    const to = new THREE.Vector3(-0.3, 0.16, 2.24);
+    const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+    const pos = from.clone();
+    gait.resetFeetToWorld(pos, yaw);
+    const dt = 1 / 60;
+    for (let i = 0; i < 20; i++) gait.update(dt, i * dt, pos, yaw, baseCmd(), skel);
+    gait.startJump({ from, to, apexHeight: to.y + 0.1, duration: 0.36 });
+    let prev: THREE.Vector3[] | null = null;
+    let prevGrounded: boolean[] = [];
+    let landingSlip = 0;
+    for (let i = 0; i < 50; i++) {
+      const d = gait.update(dt, (20 + i) * dt, pos, yaw, baseCmd(), skel);
+      // From touchdown on (the body is over the landing spot), grounded paws must stay put
+      if (prev && pos.distanceTo(to) < 1e-6) {
+        for (let c = 0; c < 4; c++) {
+          if (d.groundedFeet[c] && prevGrounded[c]) landingSlip = Math.max(landingSlip, Math.hypot(d.footWorldPos[c].x - prev[c].x, d.footWorldPos[c].z - prev[c].z));
+        }
+      }
+      prev = d.footWorldPos.map((p) => p.clone());
+      prevGrounded = [...d.groundedFeet];
+    }
+    assert.equal(gait.isJumping, false);
+    assert.ok(landingSlip < 0.004, `a landed paw moved ${landingSlip.toFixed(3)} m in one frame`);
+  });
+
   it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed (Review Focus #5)', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();
