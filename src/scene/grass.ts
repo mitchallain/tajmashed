@@ -101,6 +101,10 @@ function buildPatchGeometry(blades: number, size: number, seed: number, widthMul
 const LOD_START = 6.5;
 const LOD_MIN = 0.3;
 const INDICES_PER_BLADE = 15;
+/** Distance beyond the grass rectangle (m) over which the bare ground fades into tree-line shade. */
+const FAR_START = 2;
+const FAR_END = 20;
+const glslFloat = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : String(v));
 
 interface GrassUniforms {
   uGrassDensity: { value: number };
@@ -279,6 +283,10 @@ export function createLawn(opts: LawnOptions): LawnController {
   group.name = 'Lawn';
 
   // ---------- Ground: soil/thatch detail modulated by the shared lawn albedo ----------
+  const yardCx = (opts.outer.minX + opts.outer.maxX) / 2;
+  const yardCz = (opts.outer.minZ + opts.outer.maxZ) / 2;
+  const yardHx = (opts.outer.maxX - opts.outer.minX) / 2;
+  const yardHz = (opts.outer.maxZ - opts.outer.minZ) / 2;
   const detail = makeGroundDetailTexture();
   const groundMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -309,7 +317,12 @@ export function createLawn(opts: LawnOptions): LawnController {
         float d1 = texture2D(uDetail, vGroundXZ * 0.9).r;
         float d2 = texture2D(uDetail, vGroundXZ * 0.23 + 0.37).r;
         vec3 lawnG = tjLawnAlbedo(vGroundXZ);
-        diffuseColor.rgb *= lawnG * (0.42 + d1 * 0.62) * (0.75 + d2 * 0.45);`
+        diffuseColor.rgb *= lawnG * (0.42 + d1 * 0.62) * (0.75 + d2 * 0.45);
+        // Beyond the yard the ground darkens into the shaded foot of the distant tree line, so no
+        // bare band of lawn shows between the fence and the backdrop ring
+        vec2 yardQ = abs(vGroundXZ - vec2(${glslFloat(yardCx)}, ${glslFloat(yardCz)})) - vec2(${glslFloat(yardHx)}, ${glslFloat(yardHz)});
+        float yardFar = smoothstep(${glslFloat(FAR_START)}, ${glslFloat(FAR_END)}, length(max(yardQ, 0.0)));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.045, 0.022) * (0.7 + d2 * 0.6), yardFar);`
       );
   };
   groundMat.customProgramCacheKey = () => 'tj-ground';
