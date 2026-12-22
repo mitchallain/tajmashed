@@ -10,16 +10,10 @@ import { DOOR_MAX_ANGLE } from './yard';
 export interface ShedController {
   group: THREE.Group;
   doorHitTargets: THREE.Object3D[];
-  soffitSpotLights: THREE.SpotLight[];
-  soffitLensMats: THREE.MeshStandardMaterial[];
-  interiorLight: THREE.PointLight;
-  interiorBulbMat: THREE.MeshStandardMaterial;
   doorsOpen: boolean;
-  doorOpenProgress: number;
   /** Eased leaf angle as a fraction of fully open (0..1). */
   doorSwing: number;
   setDoorsOpen: (open: boolean) => void;
-  toggleDoors: () => boolean;
   setSoffitLightsIntensity: (factor: number) => void;
   setInteriorLightIntensity: (factor: number) => void;
   update: (dt: number) => void;
@@ -341,7 +335,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const pebbleCount = 900;
   const pebbleMesh = new THREE.InstancedMesh(
     pebbleGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62, flatShading: false }),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62 }),
     pebbleCount
   );
   {
@@ -1074,11 +1068,9 @@ export function createShed(textures: TextureBundle): ShedController {
     }
 
     setShadow(leafBody, true, true);
-    leafBody.userData.interactive = 'door';
     leafBody.traverse((c) => {
       c.userData.interactive = 'door';
     });
-    doorHitTargets.push(leafBody);
 
     leafPivot.add(leafBody);
     return leafPivot;
@@ -1658,7 +1650,7 @@ export function createShed(textures: TextureBundle): ShedController {
     raftersGroup.add(tp);
   }
 
-  // Angled 2x6 rafters spaced ~24" OC + horizontal collar ties / rafter ties
+  // Angled 2x6 rafters spaced ~20" OC + horizontal collar ties / rafter ties
   const rafterCount = 7;
   const innerSlopeSpan = (innerHalfW + 0.02) / Math.cos(roofAngle);
   const rafterGeo = new THREE.BoxGeometry(innerSlopeSpan, 0.135, 0.044);
@@ -1958,7 +1950,6 @@ export function createShed(textures: TextureBundle): ShedController {
   mergeStaticMeshes(rightDoorPivot);
   mergeStaticMeshes(group, { skip: [leftDoorPivot, rightDoorPivot] });
   // Merged door meshes keep userData.interactive = 'door'; raycast the pivots recursively.
-  doorHitTargets.length = 0;
   doorHitTargets.push(leftDoorPivot, rightDoorPivot);
 
   // Interior props only receive sun through the doorway (walls, roof and window glass all cast
@@ -1988,25 +1979,14 @@ export function createShed(textures: TextureBundle): ShedController {
   const controller: ShedController = {
     group,
     doorHitTargets,
-    soffitSpotLights,
-    soffitLensMats,
-    interiorLight,
-    interiorBulbMat,
     get doorsOpen() {
       return doorsOpen;
     },
-    get doorOpenProgress() {
-      return doorOpenProgress;
-    },
     get doorSwing() {
-      return doorOpenProgress * doorOpenProgress * (3 - 2 * doorOpenProgress);
+      return THREE.MathUtils.smoothstep(doorOpenProgress, 0, 1);
     },
     setDoorsOpen(open: boolean) {
       doorsOpen = open;
-    },
-    toggleDoors() {
-      doorsOpen = !doorsOpen;
-      return doorsOpen;
     },
     setSoffitLightsIntensity(factor: number) {
       const clamped = THREE.MathUtils.clamp(factor, 0, 1);

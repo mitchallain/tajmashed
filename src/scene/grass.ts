@@ -36,10 +36,16 @@ float tjExclDist(vec2 p) {
 }
 `;
 
+/** Segments per blade: two quads per segment below the tip, one tip triangle. */
+const SEGS = 3;
+const INDICES_PER_BLADE = (SEGS - 1) * 6 + 3;
+/** Blades per 1 m patch (dense near field / sparse outer lawn). */
+const DENSE_BLADES = 950;
+const SPARSE_BLADES = 420;
+
 /** One square patch of blades. All blade shaping happens in the vertex shader. */
 function buildPatchGeometry(blades: number, size: number, seed: number, widthMul: number): THREE.BufferGeometry {
   const rng = mulberry32(seed);
-  const SEGS = 3;
   const vertsPerBlade = SEGS * 2 + 1;
   const pos = new Float32Array(blades * vertsPerBlade * 3);
   const aRoot = new Float32Array(blades * vertsPerBlade * 4);
@@ -100,7 +106,6 @@ function buildPatchGeometry(blades: number, size: number, seed: number, widthMul
 // down to LOD_MIN. Thinned blades are widened (1/sqrt(fraction)) so lawn coverage is preserved.
 const LOD_START = 6.5;
 const LOD_MIN = 0.3;
-const INDICES_PER_BLADE = 15;
 /** Distance beyond the grass rectangle (m) over which the bare ground fades into tree-line shade. */
 const FAR_START = 2;
 const FAR_END = 20;
@@ -267,12 +272,9 @@ export interface LawnController {
   setDensity: (density: number) => void;
   /** Per-chunk distance LOD; call once per frame. */
   updateLod: (camera: THREE.Camera) => void;
-  /** Distance (m) where blade thinning starts (debug / A-B comparisons). */
-  setLodDistance: (metres: number) => void;
 }
 
 interface GrassChunk {
-  mesh: THREE.InstancedMesh;
   geometry: THREE.BufferGeometry;
   blades: number;
   box: THREE.Box3;
@@ -343,8 +345,8 @@ export function createLawn(opts: LawnOptions): LawnController {
   const lodUniforms: GrassUniforms = { uGrassDensity: { value: 1 }, uGrassLodStart: { value: LOD_START } };
   const grassMat = makeGrassMaterial(opts.exclusions, lodUniforms);
   const PATCH = 1.0;
-  const denseGeo = buildPatchGeometry(950, PATCH, 77, 1.05);
-  const sparseGeo = buildPatchGeometry(420, PATCH, 91, 1.5);
+  const denseGeo = buildPatchGeometry(DENSE_BLADES, PATCH, 77, 1.05);
+  const sparseGeo = buildPatchGeometry(SPARSE_BLADES, PATCH, 91, 1.5);
 
   const fullyExcluded = (x0: number, z0: number): boolean =>
     opts.exclusions.some(
@@ -378,8 +380,8 @@ export function createLawn(opts: LawnOptions): LawnController {
   const chunks: GrassChunk[] = [];
   const tmpPos = new THREE.Vector3();
   for (const [geo, list, name, blades] of [
-    [denseGeo, dense, 'GrassDense', 950],
-    [sparseGeo, sparse, 'GrassSparse', 420],
+    [denseGeo, dense, 'GrassDense', DENSE_BLADES],
+    [sparseGeo, sparse, 'GrassSparse', SPARSE_BLADES],
   ] as const) {
     const byChunk = new Map<string, THREE.Matrix4[]>();
     for (const m of list) {
@@ -405,7 +407,7 @@ export function createLawn(opts: LawnOptions): LawnController {
       mesh.userData.noAO = true;
       mesh.name = name;
       group.add(mesh);
-      chunks.push({ mesh, geometry: view, blades, box: mesh.boundingBox!.clone() });
+      chunks.push({ geometry: view, blades, box: mesh.boundingBox!.clone() });
     }
   }
 
@@ -416,9 +418,6 @@ export function createLawn(opts: LawnOptions): LawnController {
     setDensity(d: number) {
       density = THREE.MathUtils.clamp(d, 0.1, 1);
       lodUniforms.uGrassDensity.value = density;
-    },
-    setLodDistance(metres: number) {
-      lodUniforms.uGrassLodStart.value = metres;
     },
     updateLod(camera: THREE.Camera) {
       camera.getWorldPosition(camPos);

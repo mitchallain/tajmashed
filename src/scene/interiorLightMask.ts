@@ -72,7 +72,7 @@ float tjInteriorLightVisibility( vec3 posView, vec3 lightView ) {
   float glass = tjRect( e, vec4( ${f(w.leftX)}, ${f(w.bottomY)}, ${f(w.rightX)}, ${f(w.topY)} ) );
   glass += tjRect( e, vec4( ${f(d.leftX + hinge + liteX0)}, ${f(liteBot)}, ${f(d.leftX + hinge + liteX1)}, ${f(liteTop)} ) );
   glass += tjRect( e, vec4( ${f(d.rightX - hinge - liteX1)}, ${f(liteBot)}, ${f(d.rightX - hinge - liteX0)}, ${f(liteTop)} ) );
-  float transomTop = ${f(gw.baseY)} + ( ${f(gw.innerHalfW)} - abs( e.x - ${f(gw.centerX)} ) ) * ${f(SHED.roofPitch)};
+  float transomTop = ${f(gw.baseY)} + ( ${f(gw.innerHalfW)} - abs( e.x ) ) * ${f(SHED.roofPitch)};
   glass += smoothstep( ${f(gw.baseY - 0.012)}, ${f(gw.baseY + 0.012)}, e.y ) * ( 1.0 - smoothstep( transomTop - 0.012, transomTop + 0.012, e.y ) );
   float doorway = tjRect( e, vec4( ${f(d.leftX)}, ${f(d.bottomY)}, ${f(d.rightX)}, ${f(d.topY)} ) ) * tjInteriorLight.x;
   // The tinted glass passes most of it

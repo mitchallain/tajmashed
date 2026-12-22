@@ -18,6 +18,7 @@ export function mulberry32(seed: number): () => number {
 /** Uniforms shared by every wind-animated / sun-aware vegetation shader. */
 export const ENV_UNIFORMS = {
   uTime: { value: 0 },
+  /** Global wind-strength scale for grass and foliage sway; nothing in the app changes it (constant 1), kept as a hook for tuning/profiling. */
   uWind: { value: 1 },
   uSunDir: { value: new THREE.Vector3(-0.6, 0.6, 0.5).normalize() },
   uSunColor: { value: new THREE.Color(1, 0.95, 0.85) },
@@ -26,7 +27,7 @@ export const ENV_UNIFORMS = {
 const fract = (x: number): number => x - Math.floor(x);
 
 /** Dave Hoskins' hash12, mirrored in GLSL below. */
-export function hash12(x: number, y: number): number {
+function hash12(x: number, y: number): number {
   let p3x = fract(x * 0.1031);
   let p3y = fract(y * 0.1031);
   let p3z = fract(x * 0.1031);
@@ -37,7 +38,7 @@ export function hash12(x: number, y: number): number {
   return fract((p3x + p3y) * p3z);
 }
 
-export function valueNoise2(x: number, y: number): number {
+function valueNoise2(x: number, y: number): number {
   const ix = Math.floor(x);
   const iy = Math.floor(y);
   const fx = x - ix;

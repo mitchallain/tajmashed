@@ -137,7 +137,6 @@ export class QualityManager {
   // stats
   private statFrames = 0;
   private statTime = 0;
-  private statWorst = 0;
 
   // GPU timer queries (EXT_disjoint_timer_query_webgl2), only while stats are shown
   private gl: WebGL2RenderingContext;
@@ -275,13 +274,11 @@ export class QualityManager {
 
     this.statFrames++;
     this.statTime += ms;
-    this.statWorst = Math.max(this.statWorst, ms);
     if (this.statTime >= 500) {
       this.stats.fps = (this.statFrames * 1000) / this.statTime;
       this.stats.frameMs = this.statTime / this.statFrames;
       this.statFrames = 0;
       this.statTime = 0;
-      this.statWorst = 0;
     }
 
     this.frameEma += (ms - this.frameEma) * 0.06;
@@ -355,7 +352,7 @@ export class QualityManager {
     pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: 16 });
 
     // Half-resolution AO: the normal/depth pre-pass, AO and denoise run at aoScale and the blend
-    // pass upsamples bilinearly into the full-resolution frame.
+    // pass upsamples into the full-resolution frame (depth-aware, see the `pass.render` wrapper below).
     const baseSetSize = pass.setSize.bind(pass);
     pass.setSize = (w: number, h: number) =>
       baseSetSize(Math.max(1, Math.round(w * this.aoScale)), Math.max(1, Math.round(h * this.aoScale)));

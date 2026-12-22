@@ -482,16 +482,13 @@ async function boot(): Promise<void> {
   // ===========================================================================
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
-  const interactiveRoots: THREE.Object3D[] = [...shed.doorHitTargets, dog.hitTarget, environment.ballHitTarget];
+  const interactiveRoots: THREE.Object3D[] = [...shed.doorHitTargets, dog.hitTarget, environment.ball.hitTarget];
 
   /** A ball hit this far (m) behind the dog's hit box still counts as clicking the ball. */
   const BALL_OVER_DOG_PICK = 0.3;
 
   function hitInteractive(clientX: number, clientY: number): string | null {
-    const rect = canvas.getBoundingClientRect();
-    pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointer, camera);
+    rayAt(clientX, clientY);
     const hits = raycaster.intersectObjects(interactiveRoots, true);
     let first: { tag: string; distance: number } | null = null;
     for (const h of hits) {
@@ -747,7 +744,7 @@ async function boot(): Promise<void> {
   // ?debug exposes internals for profiling from the console / automation
   if (urlParams.has('debug')) {
     const down = new THREE.Vector3(0, -1, 0);
-    const fetch = {
+    const fetchApi = {
       getState: () => ({
         behavior: dog.behaviorState,
         carrying: dog.carryingBall,
@@ -780,7 +777,7 @@ async function boot(): Promise<void> {
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
     };
-    Object.assign(window, { __tj: { renderer, scene, camera, controls, quality, dog, environment, shed, fetch, getSettings: () => settings } });
+    Object.assign(window, { __tj: { renderer, scene, camera, controls, quality, dog, environment, shed, fetch: fetchApi, getSettings: () => settings } });
   }
   await loader.finish();
 }

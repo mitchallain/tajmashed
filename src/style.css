@@ -237,21 +237,6 @@ body,
   cursor: pointer;
 }
 
-@media (max-width: 900px) {
-  .hud-panel {
-    flex-wrap: wrap;
-    gap: 10px;
-    padding: 9px 12px;
-    bottom: 10px;
-  }
-  .hud-title h1 {
-    font-size: 1.1rem;
-  }
-  .hud-title .subtitle {
-    display: none;
-  }
-}
-
 .fatal-error {
   position: fixed;
   inset: 0;
@@ -297,7 +282,6 @@ body,
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34);
-  user-select: none;
 }
 
 .quality-panel[hidden] {
@@ -349,10 +333,6 @@ body,
   min-height: 42px;
   padding: 6px 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-}
-
-.qp-row-slider {
-  align-items: center;
 }
 
 .qp-label {
@@ -556,7 +536,20 @@ body,
   display: none;
 }
 
+/* Narrow screens (all small-viewport overrides live here, after the rules they override) */
 @media (max-width: 900px) {
+  .hud-panel {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 9px 12px;
+    bottom: 10px;
+  }
+  .hud-title h1 {
+    font-size: 1.1rem;
+  }
+  .hud-title .subtitle {
+    display: none;
+  }
   .quality-panel {
     top: 56px;
     right: 12px;

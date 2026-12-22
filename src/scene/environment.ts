@@ -13,15 +13,12 @@ export interface EnvironmentController {
   group: THREE.Group;
   /** Draggable fetch ball. */
   ball: BallController;
-  ballHitTarget: THREE.Object3D;
   /** Feed the current sun so foliage translucency follows time of day. */
   syncSun: (sun: THREE.DirectionalLight) => void;
   /** Fraction of grass blades drawn (quality setting). */
   setGrassDensity: (density: number) => void;
   /** Camera-dependent level of detail (grass chunks); call once per frame. */
   updateLod: (camera: THREE.Camera) => void;
-  /** Debug: distance where grass thinning starts. */
-  setGrassLodDistance: (metres: number) => void;
   /** `doors`: open/closed or the eased door swing; `ballBlockers`: moving bodies the ball bounces off. */
   update: (dt: number, elapsed: number, doors?: DoorState, ballBlockers?: readonly BallBlocker[]) => void;
 }
@@ -572,15 +569,11 @@ export async function createEnvironment(
   return {
     group,
     ball,
-    ballHitTarget: ball.hitTarget,
     setGrassDensity(density: number) {
       lawn.setDensity(density);
     },
     updateLod(camera: THREE.Camera) {
       lawn.updateLod(camera);
-    },
-    setGrassLodDistance(metres: number) {
-      lawn.setLodDistance(metres);
     },
     syncSun(sun: THREE.DirectionalLight) {
       ENV_UNIFORMS.uSunDir.value.copy(sun.position).sub(sun.target.position).normalize();

@@ -119,6 +119,10 @@ function sidesFor(r: number): number {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+/** Golden angle (rad) for phyllotactic branch placement. */
+const GOLDEN_ANGLE = 2.39996;
+/** Branch radius at the tip as a fraction of its base radius. */
+const END_RADIUS_FRAC = 0.18;
 
 function anyPerp(dir: THREE.Vector3): THREE.Vector3 {
   const ref = Math.abs(dir.y) < 0.9 ? UP : new THREE.Vector3(1, 0, 0);
@@ -133,7 +137,7 @@ function randomPerp(dir: THREE.Vector3, rng: () => number): THREE.Vector3 {
 }
 
 /** Recursively grow a branch, adding its tube to `tb` and leaf terminals to `out`. */
-export function growBranch(
+function growBranch(
   tb: TubeBuilder,
   start: THREE.Vector3,
   dir0: THREE.Vector3,
@@ -142,8 +146,7 @@ export function growBranch(
   depth: number,
   p: GrowParams,
   rng: () => number,
-  out: Terminal[],
-  endRadiusFrac = 0.18
+  out: Terminal[]
 ): void {
   const segLen = p.segLen[Math.min(depth, p.segLen.length - 1)];
   const nSeg = Math.max(2, Math.ceil(length / segLen));
@@ -161,7 +164,7 @@ export function growBranch(
     dir.normalize();
     cur.addScaledVector(dir, step);
     pts.push(cur.clone());
-    radii.push(Math.max(p.minRadius * 0.5, radius * (1 - t * (1 - endRadiusFrac))));
+    radii.push(Math.max(p.minRadius * 0.5, radius * (1 - t * (1 - END_RADIUS_FRAC))));
     dirs.push(dir.clone());
   }
   tb.addBranch(pts, radii, sidesFor(radius), radius > 0.05 ? 1 : 0.5);
@@ -174,7 +177,6 @@ export function growBranch(
   if (depth >= p.maxDepth) return;
 
   const nChildren = p.children[Math.min(depth, p.children.length - 1)];
-  const golden = 2.39996;
   let phi = rng() * Math.PI * 2;
   for (let c = 0; c < nChildren; c++) {
     const t = p.spawnStart + (1 - p.spawnStart) * ((c + 0.5 + (rng() - 0.5) * 0.6) / nChildren);
@@ -184,7 +186,7 @@ export function growBranch(
     const sp = pts[i0].clone().lerp(pts[i0 + 1], f);
     const pd = dirs[i0].clone().lerp(dirs[i0 + 1], f).normalize();
     const pr = radii[i0] + (radii[i0 + 1] - radii[i0]) * f;
-    phi += golden;
+    phi += GOLDEN_ANGLE;
     // axis perpendicular to the parent, rotated around it by phi
     const perp = anyPerp(pd);
     perp.applyAxisAngle(pd, phi);
@@ -215,7 +217,7 @@ export function createBarkMaterial(map: THREE.Texture, tint: number): THREE.Mesh
 // ---------------------------------------------------------------------------
 // HERO: bare pecan behind the shed (IMG_3781): two trunks forking into tall
 // leaders, a dense haze of fine twigs, resurrection fern along the big left
-// limb and a few clumps of ball moss / Spanish moss.
+// limb and a few dark clumps of ball moss.
 // ---------------------------------------------------------------------------
 export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
   const group = new THREE.Group();
@@ -256,7 +258,6 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
     const radii = sp.map((_, i) => r0 + (r1 - r0) * Math.pow(i / n, 0.85));
     tb.addBranch(sp, radii, sidesFor(r0), 1);
     limbs.push({ pts: sp, radii });
-    if (branchDepth < 0) return;
     // laterals
     const len = curve.getLength();
     const activeLen = len * (1 - branchMinT);
@@ -380,11 +381,10 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
       });
     }
   }
-  group.add(buildCardMesh(createCardGeometry(1, 0.6, true, alphaHullUV(fernTex)), fernMats, fernCards, rng));
+  group.add(buildCardMesh(createCardGeometry(1, 0.6, alphaHullUV(fernTex)), fernMats, fernCards, rng));
 
   // --- Ball moss clumps in the twigs (the dark tufts in IMG_3781) ---
   const hangers = terminals.filter((t) => t.depth <= 3 && t.pos.y > 5 && t.pos.y < 12);
-  // dark ball-moss clumps (look like the dark tufts in the photo)
   const ballTex = createFoliageTexture('pine', 9);
   const ballMats = createFoliageMaterial(ballTex, { sway: 0.01, translucency: 0.2 });
   const ballCards: CardInstance[] = [];
@@ -400,7 +400,7 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
       });
     }
   }
-  group.add(buildCardMesh(createCardGeometry(1, 1, true, alphaHullUV(ballTex)), ballMats, ballCards, rng));
+  group.add(buildCardMesh(createCardGeometry(1, 1, alphaHullUV(ballTex)), ballMats, ballCards, rng));
 
   return group;
 }
@@ -483,13 +483,12 @@ export function createLeafyTree(o: LeafyTreeOptions): LeafyTree {
   tb.addBranch(trunkPts, trunkR, sidesFor(o.trunkRadius), 1);
 
   // scaffold limbs radiating from the upper trunk
-  const golden = 2.39996;
   let phi = rng() * 6.28;
   for (let l = 0; l < o.limbs; l++) {
     const t = 0.45 + 0.55 * ((l + rng() * 0.6) / o.limbs);
     const idx = Math.min(nT - 1, Math.floor(t * nT));
     const sp = trunkPts[idx].clone();
-    phi += golden;
+    phi += GOLDEN_ANGLE;
     const spread = o.limbSpread * (0.7 + rng() * 0.5) * (1.15 - t * 0.4);
     const d = new THREE.Vector3(Math.cos(phi) * Math.sin(spread), Math.cos(spread), Math.sin(phi) * Math.sin(spread));
     // bias limbs toward the crown centre
@@ -553,7 +552,7 @@ export function createLeafyTree(o: LeafyTreeOptions): LeafyTree {
       });
     }
   }
-  const geo = createCardGeometry(1, 1, true, mats.material.map ? alphaHullUV(mats.material.map) : null);
+  const geo = createCardGeometry(1, 1, mats.material.map ? alphaHullUV(mats.material.map) : null);
   group.add(buildCardMesh(geo, mats, cards, rng, o.castShadow ?? true));
   return { group, terminals };
 }
@@ -606,6 +605,6 @@ export function createPine(base: THREE.Vector3, height: number, seed: number, ba
     color: new THREE.Color().setHSL(0.24 + rng() * 0.03, 0.32, 0.22 + rng() * 0.06),
     canopyN: t.pos.clone().sub(top).add(new THREE.Vector3(0, 1.5, 0)).normalize(),
   }));
-  g.add(buildCardMesh(createCardGeometry(1, 1, true, needles.material.map ? alphaHullUV(needles.material.map) : null), needles, cards, rng, false));
+  g.add(buildCardMesh(createCardGeometry(1, 1, needles.material.map ? alphaHullUV(needles.material.map) : null), needles, cards, rng, false));
   return g;
 }

@@ -38,7 +38,7 @@ describe('stochastic fetch AI state machine', () => {
     };
     const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
     let jumpRemain = 0;
-    let jumpTarget = new THREE.Vector3();
+    const jumpTarget = new THREE.Vector3();
     let dropped = false;
 
     const cb = {
@@ -74,13 +74,13 @@ describe('stochastic fetch AI state machine', () => {
     assert.ok(Math.hypot(beh.position.x - STEP_POS.x, beh.position.z - STEP_POS.z) < 0.15);
   });
 
-  it('routes behind the shed with doors open and returns to asidePos (Review Focus #3)', () => {
+  it('routes behind the shed with doors open and returns to asidePos', () => {
     const beh = createDogBehavior(makeRng(99));
     beh.setDoorsOpen(true);
     const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(0.0, 0.068, -3.4), vel: new THREE.Vector3() };
     const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
     let jumpRemain = 0;
-    let jumpTarget = new THREE.Vector3();
+    const jumpTarget = new THREE.Vector3();
     let dropped = false;
     const cb = {
       onCatchBall() { ball.state = 'carried'; },
@@ -104,12 +104,12 @@ describe('stochastic fetch AI state machine', () => {
     assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.2);
   });
 
-  it('handles rapid re-grab spam mid-chase and mid-leap without getting stuck (Review Focus #4)', () => {
+  it('handles rapid re-grab spam mid-chase and mid-leap without getting stuck', () => {
     const beh = createDogBehavior(makeRng(314));
     const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-2.5, 0.068, 6.0), vel: new THREE.Vector3() };
     const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
     let jumpRemain = 0;
-    let jumpTarget = new THREE.Vector3();
+    const jumpTarget = new THREE.Vector3();
     const cb = {
       onCatchBall() { ball.state = 'carried'; },
       onDropBall(p: THREE.Vector3) { ball.state = 'free'; ball.pos.copy(p); },

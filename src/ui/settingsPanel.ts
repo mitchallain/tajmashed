@@ -158,7 +158,6 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     hint?: string
   ) {
     const r = row(labelText, hint);
-    r.classList.add('qp-row-slider');
     const wrap = el('div', 'qp-slider');
     const input = el('input');
     input.type = 'range';

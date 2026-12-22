@@ -231,7 +231,7 @@ export function stepBallPhysics(phys: BallPhysics, dt: number, doors: DoorState,
       }
     }
 
-    // Shed walls, trees, liriope, open doors and yard bounds
+    // Shed walls, liriope, open doors and yard bounds
     const res = resolveYardCollision(p.x, p.z, BALL_RADIUS, swing, true);
     if (res.hit) {
       p.x = res.x;

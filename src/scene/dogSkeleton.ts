@@ -154,7 +154,6 @@ export interface DogSkeletonRuntime {
   updateBodyMatrices(): void;
   updateHeadMatrices(jawOpenRad: number): void;
   getBoneWorldPos(boneId: number, out: THREE.Vector3): THREE.Vector3;
-  getBoneWorldMatrix(boneId: number, out: THREE.Matrix4): THREE.Matrix4;
 }
 
 /** Jaw hinge in the head-local frame (origin at the top of the neck, +Z nose). */
@@ -215,9 +214,6 @@ export function createDogSkeleton(): DogSkeletonRuntime {
     },
     getBoneWorldPos(boneId: number, out: THREE.Vector3) {
       return out.setFromMatrixPosition(worldMat[boneId]);
-    },
-    getBoneWorldMatrix(boneId: number, out: THREE.Matrix4) {
-      return out.copy(worldMat[boneId]);
     },
   };
   skel.updateBodyMatrices();
@@ -343,8 +339,6 @@ const _pts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new
 const _root = new THREE.Vector3();
 const _distal = new THREE.Vector3();
 const _bendV = new THREE.Vector3();
-const _latV = new THREE.Vector3();
-const _toe = new THREE.Vector3();
 
 export interface LegSolveSpec {
   /** Paw joint (pad) target in the model frame. */
@@ -367,7 +361,7 @@ export interface LegSolveSpec {
 export function solveLeg(skel: DogSkeletonRuntime, chainIndex: number, spec: LegSolveSpec, outPaw?: THREE.Vector3): void {
   const chain = LEG_CHAINS[chainIndex];
   const lens = chain.hind ? HIND_LEN : FORE_LEN;
-  const [b0, b1, b2, b3] = chain.bones;
+  const b0 = chain.bones[0];
   // Joint 0 position follows from the parent only (its own rotation doesn't move it)
   const parent = BODY_BONES[b0].parent;
   _root.copy(skel.localPos[b0]).applyMatrix4(skel.worldMat[parent]);
@@ -377,10 +371,8 @@ export function solveLeg(skel: DogSkeletonRuntime, chainIndex: number, spec: Leg
   _pts[0].copy(_root);
   // If the distal joint was clamped (unreachable), slide the paw with it
   _pts[3].copy(_pts[2]).addScaledVector(spec.distalDir, -lens[2]);
-  _toe.copy(_pts[3]).addScaledVector(spec.toeDir, lens[3]);
-  _pts[4].copy(_toe);
-  _latV.copy(spec.lateral);
-  aimChain(skel, [b0, b1, b2, b3], _pts, _latV);
+  _pts[4].copy(_pts[3]).addScaledVector(spec.toeDir, lens[3]);
+  aimChain(skel, chain.bones, _pts, spec.lateral);
   if (outPaw) outPaw.copy(_pts[3]);
 }
 
@@ -439,6 +431,14 @@ function topFour(raw: Float64Array | number[]): SkinResult {
 const _raw = new Float64Array(BODY_BONE_COUNT);
 
 /**
+ * How much a standing-rest body point belongs to the tail (behind the rump near the tail axis).
+ * Gates the tail skin weights and blends in the tail's own coat bake (dog.ts).
+ */
+export function tailZone(x: number, y: number, z: number): number {
+  return smoothstep(-0.2, -0.226, z) * smoothstep(0.05, 0.03, Math.abs(x)) * smoothstep(0.09, 0.12, y);
+}
+
+/**
  * Smooth 4-bone weights for a rest-pose (standing) body vertex from Gaussian bone-capsule
  * distances with anatomical region gating: limbs never pull on the opposite leg or ribcage,
  * tail skin only follows the tail + pelvis, and harness straps ride the thorax/neck only.
@@ -465,15 +465,14 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
   const foreZone = smoothstep(0.172, 0.138, y) * smoothstep(-0.01, 0.015, z) * lateral;
   const hindZone = smoothstep(0.182, 0.146, y) * smoothstep(-0.06, -0.085, z) * smoothstep(-0.25, -0.222, z) * lateral;
   const legZone = Math.max(foreZone, hindZone);
-  // Tail: behind the rump near the tail axis
-  const tailZone = smoothstep(-0.2, -0.226, z) * smoothstep(0.05, 0.03, ax) * smoothstep(0.09, 0.12, y);
+  const tail = tailZone(x, y, z);
 
   for (let i = 0; i < BODY_BONE_COUNT; i++) {
     const b = BODY_BONES[i];
     let aff = 1;
     switch (b.region) {
       case 'torso':
-        aff = (1 - legZone) * (1 - tailZone * (i === BONE.PELVIS ? 0.75 : 1));
+        aff = (1 - legZone) * (1 - tail * (i === BONE.PELVIS ? 0.75 : 1));
         if (i === BONE.THORAX) aff *= smoothstep(-0.13, -0.06, z);
         if (i === BONE.PELVIS) aff *= smoothstep(0.05, -0.02, z);
         break;
@@ -482,7 +481,7 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
         if (i === BONE.HEAD_ANCHOR) aff *= smoothstep(0.255, 0.285, y);
         break;
       case 'tail':
-        aff = tailZone;
+        aff = tail;
         break;
       case 'FL':
       case 'FR':
@@ -497,7 +496,7 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
         aff = fore ? smoothstep(-0.04, -0.005, z) : smoothstep(-0.03, -0.065, z);
         // Upper leg bones blend into the trunk; distal bones only below the trunk
         aff *= fore ? Math.max(foreZone, smoothstep(0.215, 0.17, y) * lateral * 0.6) : Math.max(hindZone, smoothstep(0.215, 0.17, y) * lateral * 0.6);
-        aff *= 1 - tailZone;
+        aff *= 1 - tail;
         break;
       }
     }

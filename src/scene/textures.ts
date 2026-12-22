@@ -397,7 +397,7 @@ export function createTextures(): TextureBundle {
     }
   }
 
-  // 14. Concrete cinderblock
+  // 12. Concrete cinderblock
   const [cinC, cinCtx] = makeCanvas(256, 256);
   const [cinB, cinBCtx] = makeCanvas(256, 256);
   {
@@ -418,7 +418,7 @@ export function createTextures(): TextureBundle {
     }
   }
 
-  // 15. Bright yellow-green textured dog ball (IMG_3781.heic foreground!)
+  // 13. Bright yellow-green textured dog ball (IMG_3781.heic foreground!)
   const [balC, balCtx] = makeCanvas(256, 256);
   const [balB, balBCtx] = makeCanvas(256, 256);
   {

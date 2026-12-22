@@ -18,11 +18,12 @@ import {
   computeHeadSkinWeights,
   createDogSkeleton,
   createSitPose,
+  tailZone,
 } from './dogSkeleton';
 import { createDogGaitEngine, type DebugPoseName, type GaitCommand } from './dogGait';
 import { createDogBehavior, type BallSnapshot, type DogBehaviorState } from './dogBehavior';
 import type { BallBlocker } from './ball';
-import { inDoorSweep } from './yard';
+import { inDoorSweep as pointInDoorSweep } from './yard';
 
 export interface DogFetchCallbacks {
   onCatchBall(): void;
@@ -328,7 +329,7 @@ function furMeshGeometry(d: FurMeshData): THREE.BufferGeometry {
 /**
  * Polygonize an SDF and bake fur attributes per vertex. `strides` selects levels of detail
  * extracted from the same field: 1 = full resolution, 2 = every other lattice node (1/4 of the
- * triangles, used for distant fur shells).
+ * triangles, used for distant views (skin and shells)).
  */
 function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake, strides: number[]): FurMeshData[] {
   const nx = Math.ceil((max[0] - min[0]) / cell) + 1;
@@ -601,6 +602,19 @@ function attachSkinAttributes(geometry: THREE.BufferGeometry, weightFn: WeightFn
   geometry.setAttribute('skinWeight', new THREE.BufferAttribute(wts, 4));
 }
 
+/** CPU linear-blend skinning matrix: the weighted sum of up to 4 bone matrices, written to `out`. */
+function blendBoneMatrices(mats: readonly THREE.Matrix4[], w: { indices: readonly number[]; weights: readonly number[] }, out: THREE.Matrix4): THREE.Matrix4 {
+  const e = out.elements;
+  e.fill(0);
+  for (let k = 0; k < 4; k++) {
+    const wk = w.weights[k];
+    if (wk <= 0) continue;
+    const b = mats[w.indices[k]].elements;
+    for (let i = 0; i < 16; i++) e[i] += b[i] * wk;
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Fur shell materials (28 tightly spaced shells => seamless soft coat, zero slicing)
 // ---------------------------------------------------------------------------
@@ -767,24 +781,19 @@ function createFurredPart(
   }
   const skin = new THREE.Mesh(geometry, skinMaterial);
   skin.name = `${name}Skin`;
-  skin.castShadow = true;
-  skin.receiveShadow = true;
   if (rig) {
     skin.customDepthMaterial = rig.depth;
     // Skinned bounds change every frame; the dog is a handful of draws, so skip culling
     skin.frustumCulled = false;
     // GTAO's normal pre-pass draws everything with one unskinned override material, which would
-    // see the unposed rest mesh (a ghost); it draws this skinned copy instead. Leaving the dog out
-    // of the pre-pass (as before) made the AO of whatever is behind it show through it.
+    // see the unposed rest mesh (a ghost); it draws this skinned copy instead (excluding it would
+    // let the AO behind the dog show through).
     skin.userData.aoMaterial = rig.ao;
   }
   parent.add(skin);
 
   const shells = new THREE.InstancedMesh(geometry, shellMaterial, FUR_SHELL_COUNT);
   shells.name = `${name}FurShells`;
-  const identity = new THREE.Matrix4();
-  for (let i = 0; i < FUR_SHELL_COUNT; i++) shells.setMatrixAt(i, identity);
-  shells.instanceMatrix.needsUpdate = true;
   shells.computeBoundingSphere();
   if (shells.boundingSphere) shells.boundingSphere.radius += 0.03;
   shells.castShadow = false;
@@ -1225,6 +1234,8 @@ function createHarnessTexture(): THREE.Texture {
 // Head-local landmarks (origin at the top of the neck = HEAD_ANCHOR bone)
 const EYE_RADIUS = 0.0081;
 const EAR_ROOT: Vec3 = [0.041, 0.071, -0.006];
+/** Ear pivot yaw: the drop ears turn slightly forward to frame the face. */
+const EAR_YAW = 0.38;
 
 const TAIL_RADII = [0.019, 0.021, 0.02, 0.017, 0.012];
 
@@ -1336,11 +1347,6 @@ function tailParam(x: number, y: number, z: number, outDir?: Vec3): number {
   return bestT;
 }
 
-/** How much a standing-rest body point belongs to the tail (matches the skin-weight tail zone). */
-function tailness(x: number, y: number, z: number): number {
-  return smoothstep(-0.2, -0.226, z) * smoothstep(0.05, 0.03, Math.abs(x)) * smoothstep(0.09, 0.12, y);
-}
-
 function noseSdf(x: number, y: number, z: number): number {
   const ax = Math.abs(x);
   const c = NOSE_CENTER;
@@ -1361,7 +1367,7 @@ function noseSdf(x: number, y: number, z: number): number {
  * back, flanks, rump and back of the neck; white chest, legs and belly with grey roan ticking.
  * Evaluated in SEATED coordinates; createStandingBodyBake maps standing-rest vertices into it.
  */
-function createSeatedBodyBake(strapPoints: THREE.Vector3[]): FurBake {
+function createSeatedBodyBake(): FurBake {
   return (x, y, z, _nx, _ny, nz, out) => {
     const ax = Math.abs(x);
     const n = fbmSigned(x * 42 + 4.1, y * 42, z * 42) * 0.016;
@@ -1397,13 +1403,6 @@ function createSeatedBodyBake(strapPoints: THREE.Vector3[]): FurBake {
     const onPaws = smoothstep(0.034, 0.012, y);
     len *= mix(1.0, 0.7, onPaws);
     len *= 0.82 + 0.36 * valueNoise3(x * 105, y * 105, z * 105);
-
-    let strapDist = 1;
-    for (const p of strapPoints) {
-      const d2 = (x - p.x) ** 2 + (y - p.y) ** 2 + (z - p.z) ** 2;
-      if (d2 < strapDist) strapDist = d2;
-    }
-    len *= mix(0.15, 1.0, smoothstep(0.01, 0.018, Math.sqrt(strapDist)));
     out.length = len;
 
     const back = smoothstep(0.12, 0.2, y) * smoothstep(0.03, -0.05, z);
@@ -1419,7 +1418,7 @@ function createSeatedBodyBake(strapPoints: THREE.Vector3[]): FurBake {
  * the harness straps.
  */
 function createStandingBodyBake(strapPoints: THREE.Vector3[]): FurBake {
-  const seated = createSeatedBodyBake([]);
+  const seated = createSeatedBodyBake();
   const tail = createTailBake();
   const sitSkel = createDogSkeleton();
   applyPoseToSkeleton(sitSkel, createSitPose());
@@ -1430,14 +1429,7 @@ function createStandingBodyBake(strapPoints: THREE.Vector3[]): FurBake {
   const n = new THREE.Vector3();
   const tailS: FurSample = { r: 1, g: 1, b: 1, length: 0, combX: 0, combY: -1, combZ: 0, grizzle: 0 };
   return (x, y, z, nx, ny, nz, out) => {
-    const w = computeBodySkinWeights(x, y, z);
-    const e = m.elements;
-    e.fill(0);
-    for (let k = 0; k < 4; k++) {
-      if (w.weights[k] <= 0) continue;
-      const b = sitMats[w.indices[k]].elements;
-      for (let i = 0; i < 16; i++) e[i] += b[i] * w.weights[k];
-    }
+    blendBoneMatrices(sitMats, computeBodySkinWeights(x, y, z), m);
     p.set(x, y, z).applyMatrix4(m);
     lin.setFromMatrix4(m);
     n.set(nx, ny, nz).applyMatrix3(lin).normalize();
@@ -1448,7 +1440,7 @@ function createStandingBodyBake(strapPoints: THREE.Vector3[]): FurBake {
     out.combY = n.y;
     out.combZ = n.z;
 
-    const tw = tailness(x, y, z);
+    const tw = tailZone(x, y, z);
     if (tw > 0) {
       tail(x, y, z, nx, ny, nz, tailS);
       out.r = mix(out.r, tailS.r, tw);
@@ -2023,9 +2015,6 @@ function buildTailTuftCards(): TuftCardSpec[] {
 }
 
 // ---------------------------------------------------------------------------
-// Dog assembly
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // Harness layout + fur bake (DOM-free: also runs in the bake worker, dogFur.worker.ts)
 // ---------------------------------------------------------------------------
 interface HarnessLayout {
@@ -2041,17 +2030,8 @@ function computeHarnessLayout(): HarnessLayout {
   // Map the seated harness layout onto the standing rest body
   const sitSkel = createDogSkeleton();
   applyPoseToSkeleton(sitSkel, createSitPose());
-  const blendSit = (x: number, y: number, z: number, out: THREE.Matrix4): THREE.Matrix4 => {
-    const w = computeBodySkinWeights(x, y, z);
-    const e = out.elements;
-    e.fill(0);
-    for (let k = 0; k < 4; k++) {
-      if (w.weights[k] <= 0) continue;
-      const b = sitSkel.boneMatrices[w.indices[k]].elements;
-      for (let i = 0; i < 16; i++) e[i] += b[i] * w.weights[k];
-    }
-    return out;
-  };
+  const blendSit = (x: number, y: number, z: number, out: THREE.Matrix4): THREE.Matrix4 =>
+    blendBoneMatrices(sitSkel.boneMatrices, computeBodySkinWeights(x, y, z), out);
   const mTmp = new THREE.Matrix4();
   /** Standing-rest point whose sit-pose image is the given seated point. */
   const seatedToStanding = (sp: Vec3): THREE.Vector3 => {
@@ -2221,6 +2201,9 @@ function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Dog assembly
+// ---------------------------------------------------------------------------
 /**
  * Build the dog. `fur` is the marching-cubes bake, normally started early with startDogFurBake()
  * so it runs in a worker while the rest of the scene is built.
@@ -2259,7 +2242,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const furBake = await fur;
 
   // --- BODY (torso, legs and tail in one GPU-skinned mesh) ---
-  const bodyWeights: WeightFn = (x, y, z) => computeBodySkinWeights(x, y, z);
+  const bodyWeights: WeightFn = computeBodySkinWeights;
   const bodyBake = specs.body.bake;
   const bodyLods = furBake.body.map(furMeshGeometry);
   const bodyGeometry = bodyLods[0];
@@ -2333,7 +2316,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const headModel = new THREE.Group();
   headPivot.add(headModel);
 
-  const headWeights: WeightFn = (x, y, z) => computeHeadSkinWeights(x, y, z);
+  const headWeights: WeightFn = computeHeadSkinWeights;
   const headBake = specs.head.bake;
   const headLods = furBake.head.map(furMeshGeometry);
   const headGeometry = headLods[0];
@@ -2446,7 +2429,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   for (const side of [-1, 1]) {
     const earPivot = new THREE.Group();
     earPivot.position.set(side * EAR_ROOT[0], EAR_ROOT[1], EAR_ROOT[2]);
-    earPivot.rotation.y = -side * 0.38;
+    earPivot.rotation.y = -side * EAR_YAW;
     headModel.add(earPivot);
     const earId: DogFurPartId = side > 0 ? 'earL' : 'earR';
     const earBake = specs[earId].bake;
@@ -2470,7 +2453,6 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const hitProxy = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.36, 0.62), new THREE.MeshBasicMaterial({ visible: false }));
   hitProxy.name = 'DogHitProxy';
   hitProxy.matrixAutoUpdate = false;
-  hitProxy.userData.noAO = true;
   hitProxy.userData.interactive = 'dog';
   const hitRest = new THREE.Matrix4().makeTranslation(0, 0.18, -0.03);
   bodyRig.add(hitProxy);
@@ -2510,7 +2492,6 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     jawOpenRad: 0,
     pantAmount: 0,
   };
-  const tagMat = new THREE.Matrix4();
   const mouthPos = new THREE.Vector3();
   let fetchCb: DogFetchCallbacks | undefined;
   const behaviorCb = {
@@ -2566,16 +2547,9 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     headPivot.matrix.copy(skeleton.worldMat[BONE.HEAD_ANCHOR]);
     const jm = skeleton.headBoneMatrices[1].elements;
     jawPivot.rotation.x = Math.atan2(jm[6], jm[5]);
-    leftEarPivot.rotation.set(diag.earRotL.x, -0.38, diag.earRotL.z);
-    rightEarPivot.rotation.set(diag.earRotR.x, 0.38, diag.earRotR.z);
-    const te = tagMat.elements;
-    te.fill(0);
-    for (let k = 0; k < 4; k++) {
-      if (tagWeights.weights[k] <= 0) continue;
-      const b = skeleton.boneMatrices[tagWeights.indices[k]].elements;
-      for (let i = 0; i < 16; i++) te[i] += b[i] * tagWeights.weights[k];
-    }
-    tagAnchor.matrix.copy(tagMat);
+    leftEarPivot.rotation.set(diag.earRotL.x, -EAR_YAW, diag.earRotL.z);
+    rightEarPivot.rotation.set(diag.earRotR.x, EAR_YAW, diag.earRotR.z);
+    blendBoneMatrices(skeleton.boneMatrices, tagWeights, tagAnchor.matrix);
     tagPivot.rotation.set(diag.tagRot.x, 0, diag.tagRot.z);
     tongue.visible = cmd.pantAmount > 0.12 && !behavior.carryingBall;
     hitProxy.matrix.multiplyMatrices(skeleton.boneMatrices[BONE.LUMBAR], hitRest);
@@ -2604,7 +2578,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     },
     inDoorSweep() {
       const m = 0.16;
-      return inDoorSweep(bodyPelvis.x, bodyPelvis.z, m) || inDoorSweep(bodyNeck.x, bodyNeck.z, m) || inDoorSweep(bodyHead.x, bodyHead.z, m);
+      return pointInDoorSweep(bodyPelvis.x, bodyPelvis.z, m) || pointInDoorSweep(bodyNeck.x, bodyNeck.z, m) || pointInDoorSweep(bodyHead.x, bodyHead.z, m);
     },
     ballBlocker,
     setMaxFurShells(count: number) {
@@ -2662,7 +2636,6 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       fetchCb = cb;
       let cmd: GaitCommand;
       if (debugPose) {
-        debugCmd.headLookWorld = null;
         cmd = debugCmd;
       } else {
         cmd = behavior.update(dt, elapsed, ball ?? idleBall, gait.isJumping, cameraPos ?? defaultCam, behaviorCb, gait.poseWeight);

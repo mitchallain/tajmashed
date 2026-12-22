@@ -3,7 +3,6 @@ import { mulberry32 } from './noise';
 
 export interface LightingController {
   sunLight: THREE.DirectionalLight;
-  hemiLight: THREE.HemisphereLight;
   setTimeOfDay: (t: number) => void; // 0 = bright day, 0.55 = golden hour, 1.0 = deep night
   getRecommendedNightFactor: () => number;
   /** Suggested scene.environmentIntensity for the current time of day */
@@ -81,8 +80,8 @@ export function createLighting(
   renderer: THREE.WebGLRenderer
 ): LightingController {
   // Primary directional sun/moon light with crisp high-res shadows focused on the yard
+  // (position set by setTimeOfDay below)
   const sunLight = new THREE.DirectionalLight(0xfff6e5, 3.0);
-  sunLight.position.set(-11, 11, 9.5);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(4096, 4096);
   sunLight.shadow.camera.near = 1;
@@ -108,15 +107,15 @@ export function createLighting(
   const hemiLight = new THREE.HemisphereLight(0x9bc8f5, 0x5c6d42, 0.3);
   scene.add(hemiLight);
 
-  // Procedural gradient sky dome
+  // Procedural gradient sky dome (colours, sun direction, glow and disc set by setTimeOfDay below)
   const skyUniforms = {
-    uZenithColor: { value: new THREE.Color(0x2c66c8) },
-    uHorizonColor: { value: new THREE.Color(0xb9daf2) },
-    uGroundColor: { value: new THREE.Color(0x4c5a33) },
-    uSunDir: { value: new THREE.Vector3(-0.62, 0.58, 0.52).normalize() },
-    uSunColor: { value: new THREE.Color(0xfff2cf) },
-    uSunGlow: { value: 1.0 },
-    uSunDisc: { value: 1.0 },
+    uZenithColor: { value: new THREE.Color() },
+    uHorizonColor: { value: new THREE.Color() },
+    uGroundColor: { value: new THREE.Color() },
+    uSunDir: { value: new THREE.Vector3() },
+    uSunColor: { value: new THREE.Color() },
+    uSunGlow: { value: 0 },
+    uSunDisc: { value: 0 },
   };
   const skyMat = new THREE.ShaderMaterial({
     vertexShader: SKY_VERT,
@@ -132,7 +131,7 @@ export function createLighting(
   scene.add(skyDome);
 
   // --- Sky-derived image-based lighting (replaces the indoor RoomEnvironment) ---
-  // Same gradient, but with a dimmer sun disc so specular highlights aren't doubled.
+  // Same gradient, but without the sun disc (glow ×0.6) so specular highlights aren't doubled.
   const envUniforms = THREE.UniformsUtils.clone(skyUniforms);
   const envSkyMat = new THREE.ShaderMaterial({
     vertexShader: SKY_VERT,
@@ -288,7 +287,6 @@ export function createLighting(
 
   return {
     sunLight,
-    hemiLight,
     setTimeOfDay,
     getRecommendedNightFactor() {
       return THREE.MathUtils.smoothstep(currentT, 0.52, 0.78);

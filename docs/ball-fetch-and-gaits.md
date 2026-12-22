@@ -38,7 +38,7 @@ steps, draw-call regressions or static T-pose shadows.
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
 explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
-(`nix develop --command node --test tests/*.test.ts`, 39 tests across all suites).
+(`nix develop --command npm test`, 44 tests across all suites).
 
 ## World facts (Y-up, metres)
 
@@ -104,8 +104,12 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   harness only thorax + neck, tufts weighted at their root).
 - Skinning is injected into skin, fur-shell, tuft, harness and depth materials. **`vFurRest` stays
   the unskinned rest position** so the Worley fur pattern never swims. Every skinned caster has a
-  skinned `customDepthMaterial`. Skinned meshes set `userData.noAO` (GTAO's normal pass can't
-  skin and drew a rest-pose ghost).
+  skinned `customDepthMaterial`. GTAO's normal pre-pass draws the scene with one override
+  material that can't skin (it drew a rest-pose ghost), so the skin and harness meshes carry a
+  skinned `MeshNormalMaterial` as `userData.aoMaterial` (`allowOverride = false`); `quality.ts`
+  swaps it in around GTAO's `_overrideVisibility` / `_restoreVisibility`. Leaving them out of the
+  pre-pass (`noAO`, as before) let the AO of whatever is behind the dog show through it. Fur
+  shells and tufts stay `noAO`.
 - Coat markings are baked by carrying each standing vertex through the sit-pose skinning into the
   original seated bake, so the page-load sit matches the photo-tuned coat exactly.
 - **Ball carry:** `BALL_SOCKET = (0, -0.026, 0.132)` head-local with the jaw at `JAW_CARRY = 0.6`
@@ -133,8 +137,21 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   clamped to leg reach; pastern/metatarsus pendulum rotation; bounce lowest at mid-stance.
 - Stopping (speed < 0.12 m/s): planted paws stay put; a paw caught mid-swing finishes its step
   on a timer (same arc, lift and carpal fold, toward its predicted landing) instead of planting
-  in one frame. Idle re-centring steps share that time-based swing; if the dog sets off again
-  mid-step, the step continues as a stride swing from where the paw is.
+  in one frame. Idle re-centring steps share that time-based swing (a diagonal pair may step
+  together); if the dog sets off again mid-step, the step continues as a stride swing from where
+  the paw is. A planted paw stretched past its reach steps out instead of being dragged.
+- **Turning on the spot steps:** the stride cycle, `moving` and the duty factor are driven by
+  `stepSpeed = max(speed, |yaw rate| × TURN_STEP_RADIUS 0.3 m)`, and landing prediction leads the
+  yaw by half a stance, so a pivot is walked round instead of dragging planted paws.
+- **Poses (sit / play bow):** `gait.poseWeight` reports how folded the body is. While posed and
+  standing, paws are not slip-clamped; they glide toward their posed spots at most
+  `POSE_GLIDE_SPEED` (0.3 m/s) with a small lift arc, and a paw finishing a step lands on its
+  posed spot. Tippy-tap lifts are applied after the pose blend and never written back to the
+  planted paws (writing them back ratcheted the body upward, ~20 cm).
+- **Jumps:** hind push-off ends at u = 0.25; airborne paws ease out from where each left the
+  ground (`jumpLiftU`); paws that were mid-step when the jump began stay up (`jumpFromAir`);
+  reach and tuck settle by touchdown (u = 0.84) and paws stay where they touch down (no skid back
+  along the model frame).
 - Ballistic jumps from exact `from → to` targets (stoop leaps, step hops, pounces). Springs are
   sub-stepped (≤ 16 ms) and NaN-guarded; everything stays finite at `dt = 0.05` with 180° turns.
 
@@ -148,8 +165,16 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 
 - Grabbing a free ball during IDLE, CHASING or RETURNING goes straight to ANTICIPATING; a release
   mid-jump is deferred until touchdown.
+- **Turning and getting up:** `turnToward` is acceleration-limited (`YAW_ACCEL` 30 rad/s²,
+  decelerating into the target heading). `update(..., poseWeight)` (7th argument, from
+  `gait.poseWeight`) sets `mobility = 1 − smoothstep(0.03, 0.3, poseWeight)`, which scales turning
+  and speed, so a sitting or bowing pup gets up before it moves (forced to 1 in flight). The idle
+  sit has hysteresis: it sits once within 0.04 rad of the resting heading and gets up past 0.35.
 - **ANTICIPATING:** per-grab personality (tippy-taps, play bow, bouncy weight shifts, hop down to
-  the lower step); trots toward a far-away ball's shadow but keeps ~2.6 m off.
+  the lower step); trots toward a far-away ball's shadow but keeps ~2.6 m off. Bows and taps
+  happen only once stopped and facing the ball (`posing`: starts at heading error < 0.12 with
+  turn rate < 0.15, holds until error > 0.9 or speed > 0.3); the zoomies bow tease and the idle
+  happy bow are gated on heading the same way.
 - **CHASING:** lead-predicts a rolling ball; catch when the mouth point (0.24 m ahead, 0.26 m up)
   is within 0.28 m and the ball is < 0.42 m above the ground under the dog. Mini-pounces at a
   still-bouncing ball.
@@ -162,8 +187,10 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 - **ZOOMIES:** arc sprints, jukes, proud trots, joy hops, play-bow teases; clicking the dog adds a
   hop / speed burst.
 - **DROP_BALL:** random visible-yard spot ≥ 1.5 m from the steps; slows, dips head, releases.
-- **RETURNING:** gallop or bouncy trot home; with doors closed approaches from the front and hops
-  onto the top step; pivots standing before folding into the sit.
+- **RETURNING:** gallop or bouncy trot home. With the doors closed it steers to `CLIMB_FROM` on
+  the bricks off the steps' right end, hops diagonally onto the low step (`CLIMB_MID`), pauses
+  0.14 s, hops up to `STEP_POS` (landing heading ≈ −2.2), steps round on the spot to the resting
+  heading −0.82, then sits. In flight the behaviour only turns after take-off (24 % of the hop).
 - **Doors opening while the pup is in a leaf's way** (e.g. sitting on the top step, under the
   right leaf): `main.ts` holds the doors (`doorOpenWait`) until `dog.inDoorSweep()` is false for
   the pelvis, neck and head bones (0.16 m margin), or 1.2 s at most. The step-aside hop to
@@ -176,7 +203,8 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 
 ## Debug & verification
 
-- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`)
+- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`,
+  `getSettings()`)
   and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`, `startDrag(x, z)`, `moveDrag(x, z)`,
   `release()`, `setDebugPose(pose, speed?, phase?)` (`sit|stand|playBow|walk|trot|canter|gallop|jump`),
   `getDrawCalls()`.
@@ -195,5 +223,7 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 - Doors wait for the pup only when opening; closing doesn't check (the pup heads for the step
   and arrives after the leaves have closed).
 - Only the dog's body blocks the ball (no legs / head / tail colliders).
+- The skinned AO pre-pass materials compile two extra programs on the first frame (like GTAO's
+  own normal programs).
 - The 2016 MacBook Pro experience is unmeasured. Rig + AI CPU cost (`dog.update`, target
   < 0.4 ms/frame) measured 0.14–0.17 ms/frame on the RTX/ANGLE box at quality=high.

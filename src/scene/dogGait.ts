@@ -27,6 +27,7 @@ import {
   restLocalOffset,
   type DogPose,
   type DogSkeletonRuntime,
+  type LegSolveSpec,
 } from './dogSkeleton.ts';
 import { getYardSurface } from './yard.ts';
 
@@ -97,6 +98,9 @@ function mirrorLead(o: Quad<number>): Quad<number> {
   return [o[2], o[3], o[0], o[1]];
 }
 
+const CANTER_LEFT = mirrorLead(CANTER_RIGHT);
+const GALLOP_LEFT = mirrorLead(GALLOP_RIGHT);
+
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
@@ -116,6 +120,10 @@ function smoothstep(e0: number, e1: number, x: number): number {
 
 function fin(v: number, fallback = 0): number {
   return Number.isFinite(v) ? v : fallback;
+}
+
+function finite3(v: THREE.Vector3): boolean {
+  return Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
 }
 
 function frac(v: number): number {
@@ -161,31 +169,31 @@ function regimeValues(r: Regime, speed: number): { f: number; d: number; spine: 
 export function computeGaitParameters(
   speed: number,
   leadSide: -1 | 1
-): { gait: GaitName; strideFreq: number; dutyFactor: number; offsets: Quad<number>; spineFlexAmp: number; bounceAmp: number; pawLift: number } {
+): { gait: GaitName; strideFreq: number; dutyFactor: number; offsets: Readonly<Quad<number>>; spineFlexAmp: number; bounceAmp: number; pawLift: number } {
   const v = Math.max(0, fin(speed));
   let gait: GaitName;
-  let offsets: Quad<number>;
+  let offsets: Readonly<Quad<number>>;
   let r: Regime;
   if (v < REGIMES.walk.v0) {
     gait = 'idle';
     r = REGIMES.walk;
-    offsets = [...WALK_OFFSETS];
+    offsets = WALK_OFFSETS;
   } else if (v < REGIMES.walk.v1) {
     gait = 'walk';
     r = REGIMES.walk;
-    offsets = [...WALK_OFFSETS];
+    offsets = WALK_OFFSETS;
   } else if (v < REGIMES.trot.v1) {
     gait = 'trot';
     r = REGIMES.trot;
-    offsets = [...TROT_OFFSETS];
+    offsets = TROT_OFFSETS;
   } else if (v < REGIMES.canter.v1) {
     gait = 'canter';
     r = REGIMES.canter;
-    offsets = leadSide === 1 ? [...CANTER_RIGHT] : mirrorLead(CANTER_RIGHT);
+    offsets = leadSide === 1 ? CANTER_RIGHT : CANTER_LEFT;
   } else {
     gait = 'gallop';
     r = REGIMES.gallop;
-    offsets = leadSide === 1 ? [...GALLOP_RIGHT] : mirrorLead(GALLOP_RIGHT);
+    offsets = leadSide === 1 ? GALLOP_RIGHT : GALLOP_LEFT;
   }
   const p = regimeValues(r, v);
   return { gait, strideFreq: p.f, dutyFactor: gait === 'idle' ? 1 : p.d, offsets, spineFlexAmp: p.spine, bounceAmp: p.bounce, pawLift: p.lift };
@@ -352,7 +360,7 @@ export function createDogGaitEngine(): DogGaitEngine {
   let jawS = 0;
 
   // Jump
-  let jump: { from: THREE.Vector3; to: THREE.Vector3; apex: number; duration: number; t: number; yaw: number } | null = null;
+  let jump: { from: THREE.Vector3; to: THREE.Vector3; apex: number; duration: number; t: number } | null = null;
 
   // Secondary dynamics
   const tailYaw: Spring[] = [0, 1, 2, 3].map(() => ({ x: 0, v: 0 }));
@@ -388,8 +396,10 @@ export function createDogGaitEngine(): DogGaitEngine {
   const toeM: Quad<THREE.Vector3> = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
   const achieved = new THREE.Vector3();
   const rootJoint = new THREE.Vector3();
+  const chestW = new THREE.Vector3();
   const FWD = new THREE.Vector3(0, 0, 1);
   const LAT = new THREE.Vector3(1, 0, 0);
+  const legSpec: LegSolveSpec = { paw: pawM[0], distalDir: distalM[0], toeDir: toeM[0], forward: FWD, lateral: LAT };
   const diag: GaitDiagnostics = {
     gait: 'idle',
     phase: 0,
@@ -427,6 +437,9 @@ export function createDogGaitEngine(): DogGaitEngine {
     return out.set(dx * cosY - dz * sinY, w.y - rootY, dx * sinY + dz * cosY);
   };
   const groundAt = (x: number, z: number): number => getYardSurface(x, z).y;
+  /** Model-frame position of a leg chain's root joint (shoulder / hip); its parent's world matrix must be current. */
+  const limbRootM = (skel: DogSkeletonRuntime, rootBone: number, out: THREE.Vector3): THREE.Vector3 =>
+    out.copy(skel.localPos[rootBone]).applyMatrix4(skel.worldMat[BODY_BONES[rootBone].parent]);
 
   const plantAllAtNeutral = (): void => {
     for (let c = 0; c < 4; c++) {
@@ -501,8 +514,8 @@ export function createDogGaitEngine(): DogGaitEngine {
     const n = strideNeutral[c];
     const px = rootX + vel.x * tAhead;
     const pz = rootZ + vel.z * tAhead;
-    const lead = 0.5 * stanceTime;
-    out.set(px + n.x * cy + n.z * sy + vel.x * lead, 0, pz - n.x * sy + n.z * cy + vel.z * lead);
+    const leadT = 0.5 * stanceTime;
+    out.set(px + n.x * cy + n.z * sy + vel.x * leadT, 0, pz - n.x * sy + n.z * cy + vel.z * leadT);
     // Never reach beyond what the leg can hold through stance (relative to the body now)
     toModel(out, _land);
     const hind = LEG_CHAINS[c].hind;
@@ -519,8 +532,6 @@ export function createDogGaitEngine(): DogGaitEngine {
       const from = spec.from.clone();
       const to = spec.to.clone();
       if (![from.x, from.y, from.z, to.x, to.y, to.z].every(Number.isFinite)) return;
-      const dx = to.x - from.x;
-      const dz = to.z - from.z;
       for (const leg of legs) {
         leg.jumpLiftU = -1;
         // A paw caught mid-stride stays up for the hop rather than snapping back to where it
@@ -533,7 +544,6 @@ export function createDogGaitEngine(): DogGaitEngine {
         apex: Math.max(fin(spec.apexHeight, Math.max(from.y, to.y) + 0.2), Math.max(from.y, to.y) + 0.02),
         duration: clamp(fin(spec.duration, 0.45), 0.15, 2),
         t: 0,
-        yaw: Math.hypot(dx, dz) > 1e-4 ? Math.atan2(dx, dz) : 0,
       };
     },
     get isJumping() {
@@ -554,7 +564,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       const dt = clamp(fin(dtIn), 0, 0.05);
       const time = fin(elapsed);
       const rootYaw = fin(rootYawIn);
-      if (![rootPos.x, rootPos.y, rootPos.z].every(Number.isFinite)) rootPos.set(prevRoot.x, prevRoot.y, prevRoot.z);
+      if (!finite3(rootPos)) rootPos.set(prevRoot.x, prevRoot.y, prevRoot.z);
       if (!initialized) resetFeetToWorld(rootPos, rootYaw);
 
       // ---------------- Ballistic jump drives the root ----------------
@@ -575,10 +585,8 @@ export function createDogGaitEngine(): DogGaitEngine {
         rootPos.y = y0 + b * s + a * s * s;
         if (u >= 0.84) rootPos.copy(jump.to);
         if (u >= 1) {
-          rootPos.copy(jump.to);
           jump = null;
           jumpU = -1;
-          setRoot(rootPos, rootYaw);
           // Keep the touchdown spots (idle re-centring steps tidy up any stretched paw)
           for (const leg of legs) {
             leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
@@ -733,7 +741,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       const neckCarriage = 0.38 * gallopness * runW - 0.1 * trotness * runW + headBob + jumpStretch * 0.2;
       let lookYaw = 0;
       let lookPitch = 0;
-      if (cmd.headLookWorld && [cmd.headLookWorld.x, cmd.headLookWorld.y, cmd.headLookWorld.z].every(Number.isFinite)) {
+      if (cmd.headLookWorld && finite3(cmd.headLookWorld)) {
         toModel(cmd.headLookWorld, tmp);
         skel.getBoneWorldPos(BONE.HEAD_ANCHOR, tmp2);
         tmp.sub(tmp2);
@@ -801,7 +809,8 @@ export function createDogGaitEngine(): DogGaitEngine {
       // ---------------- Feet ----------------
       // Short corgi legs can't hold a stance longer than their reach: the duty factor gives
       // way (stance ends sooner) instead of letting planted paws slide.
-      const grounded: Quad<boolean> = [true, true, true, true];
+      const grounded = diag.groundedFeet;
+      grounded.fill(true);
       for (let c = 0; c < 4; c++) {
         const leg = legs[c];
         const chain = LEG_CHAINS[c];
@@ -918,8 +927,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             let stance = leg.planted ? p < duty : wrapped || (p < duty && leg.swingFrom >= duty && p < 0.05);
             if (leg.planted && stance && moving && p > duty * 0.3) {
               toModel(leg.plant, tmp);
-              const parent = BODY_BONES[chain.bones[0]].parent;
-              rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
+              limbRootM(skel, chain.bones[0], rootJoint);
               if (tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * 0.985 && tmp.z < rootJoint.z) stance = false;
             }
             if (leg.planted && stance) {
@@ -966,7 +974,8 @@ export function createDogGaitEngine(): DogGaitEngine {
             toWorld(neutral[c], tmp);
             const stretched = Math.hypot(tmp.x - leg.plant.x, tmp.z - leg.plant.z) > 0.045;
             // One leg at a time, or a diagonal pair ([LH, LF, RH, RF]: 0+3, 1+2)
-            const blocked = legs.some((l, k) => k !== c && k !== 3 - c && l.idleSwingT >= 0);
+            let blocked = false;
+            for (let k = 0; k < 4; k++) if (k !== c && k !== 3 - c && legs[k].idleSwingT >= 0) blocked = true;
             if (stretched && !blocked) {
               leg.foot.copy(leg.plant);
               beginIdleStep(leg, c);
@@ -1000,8 +1009,7 @@ export function createDogGaitEngine(): DogGaitEngine {
         const restDistal = hind ? tmp.set(0, 0.934, -0.356) : tmp.set(0, 0.906, -0.423);
         distalM[c].copy(restDistal);
         {
-          const parent = BODY_BONES[chain.bones[0]].parent;
-          rootJoint.copy(skel.localPos[chain.bones[0]]).applyMatrix4(skel.worldMat[parent]);
+          limbRootM(skel, chain.bones[0], rootJoint);
           tmp2.subVectors(rootJoint, pawM[c]);
           // Pendulum: as the paw reaches forward of the hip/shoulder the whole limb swings with it,
           // so the hock/carpus trail behind the paw instead of the stifle jutting forward
@@ -1091,7 +1099,10 @@ export function createDogGaitEngine(): DogGaitEngine {
           toeM[c].lerp(tmp2.set(0, -0.8, 0.6), tapW * up * 0.7).normalize();
         }
 
-        solveLeg(skel, c, { paw: pawM[c], distalDir: distalM[c], toeDir: toeM[c], forward: FWD, lateral: LAT }, achieved);
+        legSpec.paw = pawM[c];
+        legSpec.distalDir = distalM[c];
+        legSpec.toeDir = toeM[c];
+        solveLeg(skel, c, legSpec, achieved);
         toWorld(achieved, diag.footWorldPos[c]);
       }
       skel.updateBodyMatrices();
@@ -1106,7 +1117,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       skel.getBoneWorldPos(BONE.HEAD_ANCHOR, tmp);
       toWorld(tmp, tmp2);
       skel.getBoneWorldPos(BONE.THORAX, tmp);
-      const chestW = toWorld(tmp, new THREE.Vector3());
+      toWorld(tmp, chestW);
       const headYawW = rootYaw + yawL;
       if (!secondaryInit || dt <= 1e-5) {
         prevHeadW.copy(tmp2);
@@ -1138,10 +1149,10 @@ export function createDogGaitEngine(): DogGaitEngine {
       prevChestW.copy(chestW);
       prevHeadYawW = headYawW;
       const airspeed = Math.hypot(headVel.x, headVel.z);
+      const sweep = clamp(airspeed * 0.12, 0, 0.55);
+      const perk = excitement * 0.12 * (1 - runW) * (cmd.headLookWorld ? 1 : 0);
       for (let e = 0; e < 2; e++) {
         const side = e === 0 ? 1 : -1;
-        const sweep = clamp(airspeed * 0.12, 0, 0.55);
-        const perk = clamp01(fin(cmd.excitement)) * 0.12 * (1 - runW) * (cmd.headLookWorld ? 1 : 0);
         stepSpring(earX[e], sweep - perk, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25), -0.6, 1.0);
         stepSpring(earZ[e], 0.04 * excitement, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5, -40, 40), -0.25, 0.9);
       }
@@ -1156,12 +1167,9 @@ export function createDogGaitEngine(): DogGaitEngine {
 
       diag.gait = jumpU >= 0 ? diag.gait : debugGait ? (debug!.pose as GaitName) : moving ? gaitName : 'idle';
       diag.phase = phase;
-      diag.dutyFactor = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP_FORE * freqS) / Math.max(stepSpeed, 1e-3)));
+      diag.dutyFactor = dutyFore;
       diag.strideFreq = freqS;
-      for (let c = 0; c < 4; c++) {
-        diag.footOffsets[c] = offsetsS[c];
-        diag.groundedFeet[c] = grounded[c];
-      }
+      for (let c = 0; c < 4; c++) diag.footOffsets[c] = offsetsS[c];
       diag.leadSide = lead;
       diag.jumping = jump !== null || debug?.pose === 'jump';
       return diag;

@@ -66,7 +66,7 @@ function canvas(size: number): [HTMLCanvasElement, Ctx] {
   return [c, c.getContext('2d')!];
 }
 
-/** Draw a single shaded leaf with its base at (0,0) pointing along +y (canvas space, y down => we pass negative). */
+/** Shaded leaf, base at (x, y), tip toward local −y (up on the canvas), rotated by `angle`. */
 function drawLeaf(
   ctx: Ctx,
   x: number,
@@ -114,7 +114,7 @@ function drawTwig(ctx: Ctx, pts: [number, number][], w: number, color: string): 
   ctx.stroke();
 }
 
-export type FoliageKind = 'oak' | 'camellia' | 'broad' | 'pine' | 'moss' | 'fern' | 'deadleaf';
+export type FoliageKind = 'oak' | 'camellia' | 'broad' | 'pine' | 'fern' | 'deadleaf';
 
 /**
  * Leaf-cluster card: a twig rising from bottom-centre with leaves around it.
@@ -198,25 +198,6 @@ export function createFoliageTexture(kind: FoliageKind, seed = 1): THREE.DataTex
         ctx.lineTo(cx + Math.cos(a) * l, cy + Math.sin(a) * l * 0.8 - 10);
         ctx.stroke();
       }
-    }
-  } else if (kind === 'moss') {
-    // Spanish moss: fine tangled gray-green strands hanging from the top
-    for (let i = 0; i < 220; i++) {
-      let x = S * (0.3 + (rng() + rng() - 1) * 0.28);
-      let y = rng() * S * 0.06;
-      const len = S * (0.25 + Math.pow(rng(), 0.7) * 0.7);
-      const g = 135 + rng() * 55;
-      ctx.strokeStyle = `rgba(${g * 0.93},${g},${g * 0.86},${0.75 + rng() * 0.25})`;
-      ctx.lineWidth = 0.8 + rng() * 1.1;
-      ctx.beginPath();
-      ctx.moveTo(x + S * 0.2, y);
-      const steps = 30;
-      for (let s = 0; s < steps; s++) {
-        x += (rng() - 0.5) * 9;
-        y += len / steps;
-        ctx.lineTo(x + S * 0.2, y);
-      }
-      ctx.stroke();
     }
   } else if (kind === 'fern') {
     // Resurrection fern mat (green fronds lying along a limb)
@@ -326,9 +307,10 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
   const sway = { value: opts.sway ?? 0.03 };
   const transl = { value: opts.translucency ?? 0.6 };
   const canopyMix = opts.canopyNormal ?? 0.7;
+  const alphaTest = opts.alphaTest ?? 0.4;
   const material = new THREE.MeshStandardMaterial({
     map,
-    alphaTest: opts.alphaTest ?? 0.4,
+    alphaTest,
     side: THREE.DoubleSide,
     roughness: opts.roughness ?? 0.62,
     metalness: 0,
@@ -383,13 +365,8 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
   };
   material.customProgramCacheKey = () => 'tj-foliage-' + canopyMix.toFixed(2);
 
-  const depthMaterial = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
-    map,
-    alphaTest: opts.alphaTest ?? 0.4,
-    side: THREE.DoubleSide,
-  });
-  depthMaterial.onBeforeCompile = (shader) => {
+  /** Sway-only vertex injection shared by the shadow-depth and pre-pass materials. */
+  const injectSway = (shader: THREE.WebGLProgramParametersWithUniforms): void => {
     shader.uniforms.uTime = ENV_UNIFORMS.uTime;
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
     shader.uniforms.uSway = sway;
@@ -403,6 +380,14 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
       )
       .replace('#include <begin_vertex>', foliageSway);
   };
+
+  const depthMaterial = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map,
+    alphaTest,
+    side: THREE.DoubleSide,
+  });
+  depthMaterial.onBeforeCompile = injectSway;
   depthMaterial.customProgramCacheKey = () => 'tj-foliage-depth';
 
   // Depth pre-pass: alpha-tested leaf cards use `discard`, which defeats early-Z, so overlapping
@@ -412,7 +397,7 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
   // pass, which computes the same swayed positions, always passes the LessEqual depth test.
   const prepassMaterial = new THREE.MeshBasicMaterial({
     map,
-    alphaTest: opts.alphaTest ?? 0.4,
+    alphaTest,
     side: THREE.DoubleSide,
     colorWrite: false,
     polygonOffset: true,
@@ -421,20 +406,7 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
     fog: false,
     toneMapped: false,
   });
-  prepassMaterial.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = ENV_UNIFORMS.uTime;
-    shader.uniforms.uWind = ENV_UNIFORMS.uWind;
-    shader.uniforms.uSway = sway;
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uTime;
-        uniform float uWind;
-        uniform float uSway;`
-      )
-      .replace('#include <begin_vertex>', foliageSway);
-  };
+  prepassMaterial.onBeforeCompile = injectSway;
   prepassMaterial.customProgramCacheKey = () => 'tj-foliage-prepass';
 
   return { material, depthMaterial, prepassMaterial };
@@ -465,7 +437,7 @@ export function alphaHullUV(map: THREE.Texture, maxVerts = 8, marginPx = 4): UV[
 }
 
 /** RGBA8 rows bottom-up (row 0 = v 0); see alphaHullUV. */
-export function computeAlphaHull(data: ArrayLike<number>, w: number, h: number, maxVerts: number, marginPx: number): UV[] | null {
+function computeAlphaHull(data: ArrayLike<number>, w: number, h: number, maxVerts: number, marginPx: number): UV[] | null {
   const m = marginPx;
   const pts: UV[] = [];
   const cx = (x: number): number => Math.min(w, Math.max(0, x));
@@ -570,13 +542,9 @@ function createOutlineCard(width: number, height: number, outline: UV[]): THREE.
  * Two crossed quads with the pivot at the bottom-centre of the card. With `outline` (UV polygon,
  * see alphaHullUV) each quad is trimmed to it.
  */
-export function createCardGeometry(width: number, height: number, crossed = true, outline: UV[] | null = null): THREE.BufferGeometry {
+export function createCardGeometry(width: number, height: number, outline: UV[] | null = null): THREE.BufferGeometry {
   if (outline && outline.length >= 3) {
     const a = createOutlineCard(width, height, outline);
-    if (!crossed) {
-      a.computeVertexNormals();
-      return a;
-    }
     return mergeGeos([a, a.clone().rotateY(Math.PI / 2)]);
   }
   const a = new THREE.PlaneGeometry(width, height, 1, 2);
@@ -591,16 +559,12 @@ export function createCardGeometry(width: number, height: number, crossed = true
     }
   };
   bend(a);
-  if (!crossed) {
-    a.computeVertexNormals();
-    return a;
-  }
   const b = a.clone().rotateY(Math.PI / 2);
   const merged = mergeGeos([a, b]);
   return merged;
 }
 
-export function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
+function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const pos: number[] = [];
   const nor: number[] = [];
   const uv: number[] = [];
@@ -634,7 +598,6 @@ export interface CardInstance {
   scale: number;
   color: THREE.Color;
   canopyN: THREE.Vector3;
-  spin?: number;
 }
 
 /**
@@ -687,7 +650,7 @@ export function buildCardMesh(
   const s = new THREE.Vector3();
   cards.forEach((c, i) => {
     q.setFromUnitVectors(up, c.dir.clone().normalize());
-    q2.setFromAxisAngle(up, c.spin ?? rng() * Math.PI * 2);
+    q2.setFromAxisAngle(up, rng() * Math.PI * 2);
     q.multiply(q2);
     s.setScalar(c.scale);
     m.compose(c.pos, q, s);

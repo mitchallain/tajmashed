@@ -10,7 +10,8 @@
 //
 // The controller owns the dog's root (world position on the walkable surface + yaw) and emits
 // a GaitCommand per frame. While a ballistic jump is in flight the gait engine moves the root;
-// the behavior only waits and snaps to the landing target when its own jump timer elapses.
+// the behavior lines up with the hop's heading once airborne and snaps to the landing target when
+// its own jump timer elapses.
 
 import * as THREE from 'three';
 import type { BallState } from './ball.ts';
@@ -193,6 +194,10 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   };
   const look = new THREE.Vector3();
   const tmp = new THREE.Vector3();
+  /** Scratch landing / perch spot (startJump copies its target). */
+  const spot = new THREE.Vector3();
+  /** Scratch steering target (steerTo reads it synchronously). */
+  const aim = { x: 0, z: 0 };
 
   const enter = (s: DogBehaviorState): void => {
     state = s;
@@ -578,7 +583,9 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           }
           if (!onStep(position) && bDist > 4.2) {
             // Trot over toward the ball's shadow, but stay a few metres off
-            steerTo({ x: ball.pos.x, z: ball.pos.z }, 1.2, dt, 2.6);
+            aim.x = ball.pos.x;
+            aim.z = ball.pos.z;
+            steerTo(aim, 1.2, dt, 2.6);
           } else {
             brake(dt);
             turnToward(ballYaw, 4.5, dt);
@@ -609,7 +616,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           const bdz = ball.pos.z - front.z;
           const bl = Math.hypot(bdx, bdz) || 1;
           // Land on the clear apron/lawn in front of the steps, biased toward the ball
-          const to = groundSpot(front.x + (bdx / bl) * 0.35, front.z + Math.max(0.05, (bdz / bl) * 0.35), new THREE.Vector3());
+          const to = groundSpot(front.x + (bdx / bl) * 0.35, front.z + Math.max(0.05, (bdz / bl) * 0.35), spot);
           const jy = Math.atan2(to.x - position.x, to.z - position.z);
           const err = turnToward(jy, 9, dt);
           if (err < 1.2 || stateTime > 0.3) {
@@ -637,7 +644,8 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           }
           const dist = Math.hypot(ball.pos.x - position.x, ball.pos.z - position.z);
           const lead = clamp(dist / 3.8, 0, 0.45);
-          const target = { x: ball.pos.x + ball.vel.x * lead, z: ball.pos.z + ball.vel.z * lead };
+          aim.x = ball.pos.x + ball.vel.x * lead;
+          aim.z = ball.pos.z + ball.vel.z * lead;
           const top = clamp(lerp(1.6, 4.5, clamp((dist - 0.4) / 3.5, 0, 1)) * eagerness, 1.2, 4.7);
           const ballSurf = getYardSurface(ball.pos.x, ball.pos.z);
           const ballOnStep =
@@ -660,12 +668,12 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             }
           } else if (ballOnStep) {
             // Ball resting on a tread: the steps block a ground-level reach, so go round to the
-            // front and hop up beside it (the same climb RETURNING uses)
-            // (or, doors closed, from anywhere close beside them)
+            // front approach (or, doors closed, anywhere within 0.9 m of the perch spot) and hop
+            // straight up to it
             perchTime = 0;
             const front = stepApproach();
             const fd = Math.hypot(front.x - position.x, front.z - position.z);
-            const perch = stepPerch(ball.pos, new THREE.Vector3());
+            const perch = stepPerch(ball.pos, spot);
             const pd = Math.hypot(perch.x - position.x, perch.z - position.z);
             if (fd >= 0.14 && (doorsOpen || pd >= 0.9)) steerTo(front, fd > 2.5 ? top : Math.min(top, 1.6), dt, 0.0);
             else {
@@ -675,7 +683,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             }
           } else {
             perchTime = 0;
-            steerTo(target, top, dt, 0.05);
+            steerTo(aim, top, dt, 0.05);
           }
           mouthPos(tmp);
           const mouthD = Math.hypot(ball.pos.x - tmp.x, ball.pos.z - tmp.z);
@@ -808,7 +816,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             // pup to clear their swing.
             brake(dt);
             climbPause = Math.max(0, climbPause - dt);
-            const target = toStep ? new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z) : groundSpot(h.x, h.z, new THREE.Vector3());
+            const target = toStep ? spot.set(STEP_POS.x, STEP_POS.y, STEP_POS.z) : groundSpot(h.x, h.z, spot);
             const err = turnToward(Math.atan2(target.x - position.x, target.z - position.z), toStep ? 6 : 9, dt);
             if (climbPause <= 0 && (err < 0.6 || stateTime > (toStep ? 0.5 : 0.3))) {
               const lowStep = position.y < SHED.steps.topY - 0.05;
@@ -834,7 +842,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             }
           } else {
             const hd = Math.hypot(h.x - position.x, h.z - position.z);
-            if (hd >= 0.08) steerTo({ x: h.x, z: h.z }, hd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.4), dt, 0.0);
+            if (hd >= 0.08) steerTo(h, hd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.4), dt, 0.0);
             else {
               position.set(h.x, h.y, h.z);
               settle();

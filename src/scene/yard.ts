@@ -90,13 +90,6 @@ const LIRIOPE: readonly Circle[] = [
   { x: -2.4, z: 1.83, r: 0.32 },
   { x: -3.3, z: 2.2, r: 0.32 },
 ];
-const TREES: readonly Circle[] = [
-  { x: -0.25, z: -5.25, r: 0.42 },
-  { x: 0.45, z: -5.1, r: 0.36 },
-  { x: -8.6, z: -5.4, r: 0.55 },
-  { x: -7.6, z: 12.6, r: 0.25 },
-  { x: 8.4, z: -4.2, r: 0.42 },
-];
 // Open door leaves swing outward over the apron: circular keep-outs around each swing
 const DOOR_SWING_R = 0.62;
 const DOOR_SWING_OUT = 0.42;
@@ -179,7 +172,7 @@ const DOOR_ZONE: Box = {
   minX: SHED.door.leftX - DOOR_SWING_R,
   maxX: SHED.door.rightX + DOOR_SWING_R,
   minZ: SHED.halfD,
-  maxZ: SHED.halfD + 0.42 + DOOR_SWING_R,
+  maxZ: SHED.halfD + DOOR_SWING_OUT + DOOR_SWING_R,
 };
 
 function inBox(b: Box, x: number, z: number): boolean {
@@ -273,7 +266,6 @@ export function resolveYardCollision(
     pushBox(SHED_BOX);
     if (!allowSteps) pushBox(STEPS_BOX);
     for (const c of LIRIOPE) pushCircle(c);
-    for (const c of TREES) pushCircle(c);
     if (swing > 0) for (const hx of DOOR_HINGES_X) pushCircle(doorSwingCircle(hx, swing));
 
     // Outer bounds (fences / tree line)

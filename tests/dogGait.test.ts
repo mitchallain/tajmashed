@@ -172,6 +172,19 @@ describe('canine gait biomechanics and analytical IK', () => {
     assert.ok(maxPelvis < 0.22, `pelvis rose to ${maxPelvis.toFixed(3)} m above the root`);
   });
 
+  it('reports the eased sit pose weight through poseWeight', () => {
+    const skel = createDogSkeleton();
+    const gait = createDogGaitEngine();
+    const root = new THREE.Vector3(0, 0, 4);
+    gait.resetFeetToWorld(root, 0);
+    const dt = 1 / 60;
+    assert.equal(gait.poseWeight, 0);
+    for (let i = 0; i < 60; i++) gait.update(dt, i * dt, root, 0, baseCmd({ sitWeight: 1 }), skel);
+    assert.ok(gait.poseWeight > 0.9, `sat: poseWeight ${gait.poseWeight}`);
+    for (let i = 0; i < 90; i++) gait.update(dt, (60 + i) * dt, root, 0, baseCmd({ sitWeight: 0 }), skel);
+    assert.ok(gait.poseWeight < 0.05, `stood: poseWeight ${gait.poseWeight}`);
+  });
+
   it('lands a hop with the paws where they touch down (no skid or snap when it ends)', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();
@@ -201,7 +214,7 @@ describe('canine gait biomechanics and analytical IK', () => {
     assert.ok(landingSlip < 0.004, `a landed paw moved ${landingSlip.toFixed(3)} m in one frame`);
   });
 
-  it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed (Review Focus #5)', () => {
+  it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();
     const pos = new THREE.Vector3(0, 0, 4);

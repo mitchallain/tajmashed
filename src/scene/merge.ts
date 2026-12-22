@@ -22,6 +22,11 @@ function isMergeable(o: THREE.Object3D): o is THREE.Mesh {
   return true;
 }
 
+/** Give a non-indexed geometry the sequential index 0..n-1 (same triangles). */
+function ensureIndexed(g: THREE.BufferGeometry): void {
+  if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+}
+
 function signature(mesh: THREE.Mesh): string {
   const g = mesh.geometry;
   const attrs = Object.keys(g.attributes)
@@ -80,7 +85,7 @@ export function mergeStaticMeshes(root: THREE.Object3D, opts: MergeOptions = {})
       // Mirrored transforms flip the triangle winding: three.js compensates per object via
       // gl.frontFace, which a merged mesh can't, so restore the winding in the index buffer.
       if (rel.determinant() < 0) {
-        if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+        ensureIndexed(g);
         const idx = g.index!;
         for (let i = 0; i < idx.count; i += 3) {
           const b = idx.getX(i + 1);
@@ -93,7 +98,7 @@ export function mergeStaticMeshes(root: THREE.Object3D, opts: MergeOptions = {})
     // Index presence must match across the bucket for mergeGeometries
     const anyIndexed = geos.some((g) => g.index);
     if (anyIndexed) {
-      for (const g of geos) if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+      for (const g of geos) ensureIndexed(g);
     }
     const merged = mergeGeometries(geos, false);
     for (const g of geos) g.dispose();

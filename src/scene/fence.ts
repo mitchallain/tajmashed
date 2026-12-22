@@ -138,7 +138,7 @@ export function createFence(runs: [number, number, number, number][]): THREE.Gro
   const PT = 0.016;
   const picketGeo = makePicketGeometry(PW, PH, PT, 0.028);
 
-  // count pickets
+  // collect picket transforms, rails and posts
   const placements: THREE.Matrix4[] = [];
   const colors: THREE.Color[] = [];
   const rails: { pos: THREE.Vector3; len: number; angle: number }[] = [];
@@ -150,7 +150,6 @@ export function createFence(runs: [number, number, number, number][]): THREE.Gro
     const len = Math.hypot(dx, dz);
     const ux = dx / len;
     const uz = dz / len;
-    // normal pointing toward the yard (+z for the back run, -x for the right run)
     const angle = Math.atan2(-dz, dx); // rotation about Y so local +x follows the run
     const n = Math.floor(len / (PW + GAP));
     for (let i = 0; i < n; i++) {
@@ -176,9 +175,9 @@ export function createFence(runs: [number, number, number, number][]): THREE.Gro
     }
     // rails on the yard side, posts every ~2.4 m
     const yardOffset = PT / 2 + 0.019;
+    // run normal, flipped below to point toward the yard (the side facing the shed at the origin)
     const nx = -uz;
     const nz = ux;
-    // pick the side facing the shed (origin)
     const mx = (x1 + x2) / 2;
     const mz = (z1 + z2) / 2;
     const sgn = nx * -mx + nz * -mz > 0 ? 1 : -1;

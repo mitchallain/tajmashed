@@ -71,7 +71,6 @@ export const SHED = {
 
   // Triangular 3-pane gable transom window (sits right on the frieze band)
   gableWindow: {
-    centerX: 0,
     baseY: 3.0,
     innerHalfW: 0.76,
     frameW: 0.06,
