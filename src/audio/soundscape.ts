@@ -1,0 +1,677 @@
+import * as THREE from 'three';
+import { valueNoise2 } from '../scene/noise';
+import { SHED } from '../scene/dimensions';
+import type { SurfaceKind } from '../scene/yard';
+import type { BallImpactSurface } from '../scene/ball';
+
+// Procedural backyard soundscape (Web Audio, no sample files):
+// - Ambience: wind that follows the same travelling gusts as the grass shader, leaf rustle,
+//   songbirds in the trees by day (cardinal, Carolina wren, chickadee, titmouse phrases) and
+//   field crickets plus a distant chorus at night.
+// - Events, placed in 3D around the camera: ball bounces (lawn / brick / step / wall / dog), paw
+//   steps (soft on grass, claw clicks on brick and the steps), hop landings, the ID tag jingling,
+//   panting, the fur rub while petting, door creaks and the latch.
+// - Heard from inside the closed shed, everything outside is muffled.
+//
+// The AudioContext is only created by setEnabled(true), which must first run inside a user
+// gesture (browsers' autoplay rules). While off, the context is suspended (no CPU).
+
+export interface SoundFrame {
+  camera: THREE.Camera;
+  elapsed: number;
+  /** Birdsong level 0..1 (daylight). */
+  day: number;
+  /** Cricket level 0..1 (darkness). */
+  night: number;
+  /** Eased door swing 0..1. */
+  doorSwing: number;
+  dogHead: THREE.Vector3;
+  /** Panting amount 0..1. */
+  pant: number;
+  /** Petting stroke speed 0..1 (0 when not petting). */
+  rub: number;
+}
+
+export interface Soundscape {
+  readonly enabled: boolean;
+  /** Turn sound on / off (fades). Returns false if Web Audio is unavailable. */
+  setEnabled(on: boolean): boolean;
+  update(dt: number, f: SoundFrame): void;
+  ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface): void;
+  footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number): void;
+  land(pos: THREE.Vector3, surface: SurfaceKind): void;
+}
+
+type Species = 'cardinal' | 'wren' | 'chickadee' | 'titmouse';
+
+interface Bird {
+  pos: [number, number, number];
+  species: Species;
+  level: number;
+  panner?: PannerNode;
+  nextAt: number;
+}
+
+interface Cricket {
+  pos: [number, number, number];
+  freq: number;
+  interval: number;
+  pulses: number;
+  gain?: GainNode;
+  nextAt: number;
+}
+
+const MASTER_LEVEL = 1.4;
+/** Distance (m) at which the yard's one-shots play at full level (the default camera is ~10 m out). */
+const EVENT_REF = 3;
+const WIND_DIR = new THREE.Vector2(1, 0.35).normalize();
+const DOOR_POS: [number, number, number] = [SHED.door.centerX, 1.1, SHED.halfD + 0.05];
+
+/** Perches in the yard's trees (see environment.ts): live oak, right tree, pecan, camellia, far line. */
+const BIRDS: Bird[] = [
+  { pos: [-7.2, 6.6, -3.6], species: 'cardinal', level: 1, nextAt: 1.5 },
+  { pos: [7.6, 6.2, -3.2], species: 'wren', level: 1, nextAt: 4 },
+  { pos: [0.8, 7.5, -5.5], species: 'chickadee', level: 0.8, nextAt: 7 },
+  { pos: [-6.6, 3.0, 11.6], species: 'titmouse', level: 0.85, nextAt: 10 },
+  { pos: [-20, 7, -15], species: 'cardinal', level: 0.7, nextAt: 13 },
+  { pos: [22, 7, -14], species: 'chickadee', level: 0.6, nextAt: 16 },
+];
+
+/** Crickets in the grass along the yard's edges and in the liriope. */
+const CRICKETS: Cricket[] = [
+  { pos: [-2.9, 0.05, 2.2], freq: 4650, interval: 0.62, pulses: 3, nextAt: 0 },
+  { pos: [5.6, 0.05, 4.5], freq: 4420, interval: 0.71, pulses: 4, nextAt: 0 },
+  { pos: [-5.8, 0.05, 7.8], freq: 4870, interval: 0.55, pulses: 3, nextAt: 0 },
+  { pos: [2.5, 0.05, -3.6], freq: 4530, interval: 0.66, pulses: 4, nextAt: 0 },
+  { pos: [-4.5, 0.05, -2.5], freq: 4980, interval: 0.5, pulses: 3, nextAt: 0 },
+  { pos: [3.8, 0.05, 9.6], freq: 4300, interval: 0.77, pulses: 5, nextAt: 0 },
+];
+
+/** A simple two-pole resonator (biquad band-pass) for offline buffer synthesis. */
+function resonate(input: Float32Array, rate: number, freq: number, q: number): Float32Array {
+  const w = (2 * Math.PI * freq) / rate;
+  const alpha = Math.sin(w) / (2 * q);
+  const a0 = 1 + alpha;
+  const b0 = alpha / a0;
+  const b2 = -alpha / a0;
+  const a1 = (-2 * Math.cos(w)) / a0;
+  const a2 = (1 - alpha) / a0;
+  const out = new Float32Array(input.length);
+  let x1 = 0;
+  let x2 = 0;
+  let y1 = 0;
+  let y2 = 0;
+  for (let i = 0; i < input.length; i++) {
+    const x = input[i];
+    const y = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+    out[i] = y;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
+  }
+  return out;
+}
+
+export function createSoundscape(): Soundscape {
+  let ctx: AudioContext | null = null;
+  let enabled = false;
+  let unavailable = false;
+
+  // Graph nodes (built on first enable)
+  let master: GainNode;
+  let outdoor: GainNode;
+  let muffle: BiquadFilterNode;
+  let white: AudioBuffer;
+  let creak: AudioBuffer;
+  let windGain: GainNode;
+  let windFilter: BiquadFilterNode;
+  let leafGain: GainNode;
+  let cricketBus: GainNode;
+  let chorusGain: GainNode;
+  let birdBus: GainNode;
+  let pantGain: GainNode;
+  let pantFilter: BiquadFilterNode;
+  let pantPanner: PannerNode;
+  let rubGain: GainNode;
+
+  /** Door swing seen last frame (NaN until the first update, so sound turned on with the doors open stays quiet). */
+  let lastSwing = NaN;
+  let swingMoving = false;
+  let flutter = 1;
+  const camPos = new THREE.Vector3();
+  const camFwd = new THREE.Vector3();
+  const camUp = new THREE.Vector3();
+  // Rate limit for paw steps (a gallop lands ~12 paws a second)
+  let stepBudget = 0;
+
+  const rand = (a: number, b: number): number => a + Math.random() * (b - a);
+
+  function makePanner(x: number, y: number, z: number, ref = 1.2): PannerNode {
+    const p = ctx!.createPanner();
+    p.panningModel = 'equalpower';
+    p.distanceModel = 'inverse';
+    p.refDistance = ref;
+    p.maxDistance = 80;
+    p.rolloffFactor = 1;
+    if (p.positionX) {
+      p.positionX.value = x;
+      p.positionY.value = y;
+      p.positionZ.value = z;
+    } else {
+      p.setPosition(x, y, z);
+    }
+    return p;
+  }
+
+  function noiseSource(loop = false): AudioBufferSourceNode {
+    const s = ctx!.createBufferSource();
+    s.buffer = white;
+    s.loop = loop;
+    return s;
+  }
+
+  /** One-shot filtered noise burst into `dest` (attack/decay in seconds). */
+  function noiseBurst(dest: AudioNode, t: number, type: BiquadFilterType, freq: number, q: number, peak: number, attack: number, decay: number): void {
+    const s = noiseSource();
+    const f = ctx!.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx!.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(1e-4, t + attack + decay);
+    s.connect(f).connect(g).connect(dest);
+    s.start(t, Math.random() * 1.5);
+    s.stop(t + attack + decay + 0.05);
+  }
+
+  /** One-shot sine with a pitch glide. */
+  function tone(dest: AudioNode, t: number, f0: number, f1: number, peak: number, attack: number, decay: number, type: OscillatorType = 'sine'): void {
+    const o = ctx!.createOscillator();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + attack + decay);
+    const g = ctx!.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(1e-4, t + attack + decay);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + attack + decay + 0.05);
+  }
+
+  /** A whistled note sweeping along `curve` (Hz) over `dur` seconds. */
+  function whistle(dest: AudioNode, t: number, curve: number[], dur: number, peak: number): void {
+    const o = ctx!.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueCurveAtTime(Float32Array.from(curve), t, dur);
+    const g = ctx!.createGain();
+    const a = Math.min(0.02, dur * 0.25);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + a);
+    g.gain.setValueAtTime(peak, t + dur - a * 1.5);
+    g.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  /** Schedule one song phrase; returns its length (s). */
+  function sing(b: Bird, t0: number): number {
+    const dest = b.panner!;
+    const v = 0.16 * b.level;
+    let t = t0;
+    const pitch = rand(0.96, 1.04);
+    const P = (hz: number): number => hz * pitch;
+    switch (b.species) {
+      case 'cardinal': {
+        if (Math.random() < 0.6) {
+          // "cheer cheer cheer": slurred whistles falling from high to low
+          const n = 3 + Math.floor(Math.random() * 4);
+          for (let i = 0; i < n; i++) {
+            whistle(dest, t, [P(4300), P(3600), P(2600), P(2000)], 0.24, v);
+            t += 0.32;
+          }
+        } else {
+          // "birdie birdie birdie": quick rising slurs
+          const n = 5 + Math.floor(Math.random() * 4);
+          for (let i = 0; i < n; i++) {
+            whistle(dest, t, [P(2100), P(2600), P(3500), P(3900)], 0.11, v * 0.9);
+            t += 0.16;
+          }
+        }
+        break;
+      }
+      case 'wren': {
+        // "tea-kettle tea-kettle tea-kettle": loud rolling three-note motif
+        const n = 3 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < n; i++) {
+          whistle(dest, t, [P(3100), P(4300), P(4500)], 0.07, v);
+          whistle(dest, t + 0.09, [P(4400), P(3200), P(2700)], 0.08, v * 0.95);
+          whistle(dest, t + 0.19, [P(2600), P(2900), P(3100)], 0.09, v * 0.85);
+          t += 0.34;
+        }
+        break;
+      }
+      case 'chickadee': {
+        // "fee-bee": two clear whistles, the second a whole tone lower
+        whistle(dest, t, [P(4050), P(4000), P(3950)], 0.34, v * 0.85);
+        t += 0.42;
+        if (Math.random() < 0.35) {
+          whistle(dest, t, [P(3450), P(3400)], 0.12, v * 0.8);
+          whistle(dest, t + 0.15, [P(3420), P(3350)], 0.16, v * 0.8);
+          t += 0.33;
+        } else {
+          whistle(dest, t, [P(3450), P(3400), P(3330)], 0.3, v * 0.8);
+          t += 0.32;
+        }
+        break;
+      }
+      case 'titmouse': {
+        // "peter peter peter"
+        const n = 3 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < n; i++) {
+          whistle(dest, t, [P(3700), P(3500)], 0.09, v);
+          whistle(dest, t + 0.11, [P(2900), P(2600)], 0.13, v * 0.9);
+          t += 0.3;
+        }
+        break;
+      }
+    }
+    return t - t0;
+  }
+
+  function chirp(c: Cricket, t: number): void {
+    const g = c.gain!.gain;
+    for (let i = 0; i < c.pulses; i++) {
+      const p = t + i * 0.034;
+      g.setValueAtTime(0, p);
+      g.linearRampToValueAtTime(1, p + 0.004);
+      g.setValueAtTime(1, p + 0.016);
+      g.linearRampToValueAtTime(0, p + 0.021);
+    }
+  }
+
+  function buildGraph(): void {
+    const c = ctx!;
+    const rate = c.sampleRate;
+    master = c.createGain();
+    master.gain.value = 0;
+    const comp = c.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.2;
+    master.connect(comp).connect(c.destination);
+    muffle = c.createBiquadFilter();
+    muffle.type = 'lowpass';
+    muffle.frequency.value = 20000;
+    muffle.Q.value = 0.5;
+    outdoor = c.createGain();
+    outdoor.connect(muffle).connect(master);
+
+    // Noise: 3 s of white noise (stereo, decorrelated channels) and a pink copy for the wind
+    white = c.createBuffer(2, rate * 3, rate);
+    const pink = c.createBuffer(2, rate * 4, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const w = white.getChannelData(ch);
+      for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
+      const p = pink.getChannelData(ch);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < p.length; i++) {
+        const x = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + x * 0.099046;
+        b1 = 0.963 * b1 + x * 0.2965164;
+        b2 = 0.57 * b2 + x * 1.0526913;
+        p[i] = (b0 + b1 + b2 + x * 0.1848) * 0.12;
+      }
+      // Loop without a click: crossfade the tail into the head
+      const fade = Math.floor(rate * 0.25);
+      for (let i = 0; i < fade; i++) {
+        const k = i / fade;
+        p[i] = p[i] * k + p[p.length - fade + i] * (1 - k);
+      }
+    }
+
+    // Door creak: a stick-slip pulse train through wood resonances (synthesised once)
+    {
+      const len = Math.floor(rate * 1.5);
+      const pulses = new Float32Array(len);
+      let t = 0;
+      let phase = 0;
+      while (t < len) {
+        const u = t / len;
+        // Slips cluster into a few strokes as the hinge binds and releases
+        const stroke = Math.max(0, Math.sin(u * Math.PI * 3.3 + 0.4)) * Math.sin(u * Math.PI);
+        phase += 0.37;
+        const hz = 38 + 55 * stroke + 14 * Math.sin(phase);
+        if (stroke > 0.08) pulses[t] = stroke * (0.7 + Math.random() * 0.6);
+        t += Math.max(1, Math.floor(rate / hz));
+      }
+      const a = resonate(pulses, rate, 720, 14);
+      const b = resonate(pulses, rate, 1580, 12);
+      const d = resonate(pulses, rate, 2950, 9);
+      creak = c.createBuffer(1, len, rate);
+      const out = creak.getChannelData(0);
+      let peak = 1e-6;
+      for (let i = 0; i < len; i++) {
+        out[i] = a[i] + b[i] * 0.7 + d[i] * 0.35;
+        peak = Math.max(peak, Math.abs(out[i]));
+      }
+      for (let i = 0; i < len; i++) out[i] /= peak;
+    }
+
+    // Wind: pink noise, low-passed by gust strength
+    const wind = c.createBufferSource();
+    wind.buffer = pink;
+    wind.loop = true;
+    windFilter = c.createBiquadFilter();
+    windFilter.type = 'lowpass';
+    windFilter.frequency.value = 400;
+    windGain = c.createGain();
+    windGain.gain.value = 0;
+    wind.connect(windFilter).connect(windGain).connect(outdoor);
+    wind.start();
+
+    // Leaves: bright band of white noise with a flutter
+    const leaves = noiseSource(true);
+    const leafFilter = c.createBiquadFilter();
+    leafFilter.type = 'bandpass';
+    leafFilter.frequency.value = 4200;
+    leafFilter.Q.value = 0.55;
+    leafGain = c.createGain();
+    leafGain.gain.value = 0;
+    leaves.connect(leafFilter).connect(leafGain).connect(outdoor);
+    leaves.start(0, 0.7);
+
+    birdBus = c.createGain();
+    birdBus.gain.value = 0;
+    birdBus.connect(outdoor);
+    for (const b of BIRDS) {
+      b.panner = makePanner(b.pos[0], b.pos[1], b.pos[2], 4);
+      b.panner.connect(birdBus);
+      b.nextAt = c.currentTime + b.nextAt;
+    }
+
+    cricketBus = c.createGain();
+    cricketBus.gain.value = 0;
+    cricketBus.connect(outdoor);
+    for (const k of CRICKETS) {
+      const o = c.createOscillator();
+      o.frequency.value = k.freq;
+      k.gain = c.createGain();
+      k.gain.gain.value = 0;
+      const lvl = c.createGain();
+      lvl.gain.value = 0.12;
+      o.connect(k.gain).connect(lvl).connect(makePanner(k.pos[0], k.pos[1], k.pos[2], 1.5)).connect(cricketBus);
+      o.start();
+      k.nextAt = c.currentTime + Math.random() * k.interval;
+    }
+    // Distant chorus: a narrow band of noise pulsing at the crickets' pulse rate
+    {
+      const n = noiseSource(true);
+      const f = c.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 4650;
+      f.Q.value = 9;
+      const am = c.createGain();
+      am.gain.value = 0.5;
+      const lfo = c.createOscillator();
+      lfo.frequency.value = 27;
+      const depth = c.createGain();
+      depth.gain.value = 0.5;
+      lfo.connect(depth).connect(am.gain);
+      chorusGain = c.createGain();
+      chorusGain.gain.value = 0;
+      n.connect(f).connect(am).connect(chorusGain).connect(outdoor);
+      n.start(0, 1.3);
+      lfo.start();
+    }
+
+    // Panting and the fur rub: continuous noise voices at the pup's head, gated per frame
+    {
+      const n = noiseSource(true);
+      pantFilter = c.createBiquadFilter();
+      pantFilter.type = 'bandpass';
+      pantFilter.frequency.value = 1300;
+      pantFilter.Q.value = 1.3;
+      pantGain = c.createGain();
+      pantGain.gain.value = 0;
+      pantPanner = makePanner(0, 0.5, 2, EVENT_REF);
+      n.connect(pantFilter).connect(pantGain).connect(pantPanner).connect(outdoor);
+      n.start(0, 0.2);
+      const r = noiseSource(true);
+      const rf = c.createBiquadFilter();
+      rf.type = 'bandpass';
+      rf.frequency.value = 2300;
+      rf.Q.value = 0.6;
+      rubGain = c.createGain();
+      rubGain.gain.value = 0;
+      r.connect(rf).connect(rubGain).connect(pantPanner);
+      r.start(0, 2.1);
+    }
+  }
+
+  function ensureContext(): boolean {
+    if (ctx) return true;
+    if (unavailable) return false;
+    const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) {
+      unavailable = true;
+      return false;
+    }
+    try {
+      ctx = new Ctor({ latencyHint: 'playback' });
+      buildGraph();
+      return true;
+    } catch (err) {
+      console.warn('[tajmashed] Web Audio unavailable', err);
+      ctx = null;
+      unavailable = true;
+      return false;
+    }
+  }
+
+  /** A positioned one-shot destination (the panner is discarded after the sound). */
+  function at(pos: THREE.Vector3 | [number, number, number], ref = 1): AudioNode {
+    const p = Array.isArray(pos) ? makePanner(pos[0], pos[1], pos[2], ref) : makePanner(pos.x, pos.y, pos.z, ref);
+    p.connect(outdoor);
+    return p;
+  }
+
+  function tagJingle(pos: THREE.Vector3, amount: number): void {
+    const t = ctx!.currentTime + 0.005;
+    const dest = at(pos, EVENT_REF);
+    const k = rand(0.95, 1.05);
+    const v = 0.03 * amount;
+    tone(dest, t, 2950 * k, 2900 * k, v, 0.002, 0.22);
+    tone(dest, t, 4830 * k, 4800 * k, v * 0.7, 0.002, 0.14);
+    tone(dest, t + 0.035, 7400 * k, 7350 * k, v * 0.45, 0.002, 0.08);
+  }
+
+  const api: Soundscape = {
+    get enabled() {
+      return enabled;
+    },
+    setEnabled(on: boolean) {
+      if (on && !ensureContext()) return false;
+      enabled = on;
+      if (!ctx) return true;
+      const t = ctx.currentTime;
+      master.gain.cancelScheduledValues(t);
+      master.gain.setValueAtTime(master.gain.value, t);
+      if (on) {
+        void ctx.resume();
+        master.gain.linearRampToValueAtTime(MASTER_LEVEL, t + 0.8);
+      } else {
+        master.gain.linearRampToValueAtTime(0, t + 0.25);
+        const c = ctx;
+        window.setTimeout(() => {
+          if (!enabled) void c.suspend();
+        }, 400);
+      }
+      return true;
+    },
+    update(dt: number, f: SoundFrame) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      const now = ctx.currentTime;
+      stepBudget = Math.min(4, stepBudget + dt * 14);
+
+      // Listener follows the camera
+      f.camera.getWorldPosition(camPos);
+      f.camera.getWorldDirection(camFwd);
+      camUp.set(0, 1, 0).applyQuaternion(f.camera.quaternion);
+      const l = ctx.listener;
+      if (l.positionX) {
+        l.positionX.setTargetAtTime(camPos.x, now, 0.02);
+        l.positionY.setTargetAtTime(camPos.y, now, 0.02);
+        l.positionZ.setTargetAtTime(camPos.z, now, 0.02);
+        l.forwardX.setTargetAtTime(camFwd.x, now, 0.02);
+        l.forwardY.setTargetAtTime(camFwd.y, now, 0.02);
+        l.forwardZ.setTargetAtTime(camFwd.z, now, 0.02);
+        l.upX.setTargetAtTime(camUp.x, now, 0.02);
+        l.upY.setTargetAtTime(camUp.y, now, 0.02);
+        l.upZ.setTargetAtTime(camUp.z, now, 0.02);
+      } else {
+        l.setPosition(camPos.x, camPos.y, camPos.z);
+        l.setOrientation(camFwd.x, camFwd.y, camFwd.z, camUp.x, camUp.y, camUp.z);
+      }
+
+      // Inside the shell the yard is muffled (less so with the doors open)
+      const inside = Math.abs(camPos.x) < SHED.halfW - 0.05 && Math.abs(camPos.z) < SHED.halfD - 0.05 && camPos.y < SHED.gablePeakY;
+      const m = inside ? 1 - 0.75 * f.doorSwing : 0;
+      muffle.frequency.setTargetAtTime(20000 * Math.pow(700 / 20000, m), now, 0.15);
+      outdoor.gain.setTargetAtTime(1 - 0.45 * m, now, 0.15);
+
+      // Wind: the grass shader's travelling gust field, sampled at the listener
+      const tw = f.elapsed * 0.9;
+      const gust = valueNoise2(camPos.x * 0.22 - WIND_DIR.x * tw, camPos.z * 0.22 - WIND_DIR.y * tw);
+      const wind = 0.12 + gust * gust * 0.75;
+      windGain.gain.setTargetAtTime(0.035 + wind * 0.15, now, 0.3);
+      windFilter.frequency.setTargetAtTime(240 + wind * 650, now, 0.3);
+      flutter += (0.55 + Math.random() * 0.45 - flutter) * Math.min(1, dt * 7);
+      leafGain.gain.setTargetAtTime(wind * wind * 0.16 * flutter, now, 0.08);
+
+      // Birds by day
+      birdBus.gain.setTargetAtTime(f.day, now, 0.5);
+      for (const b of BIRDS) {
+        if (now < b.nextAt - 0.1) continue;
+        const start = Math.max(now + 0.05, b.nextAt);
+        const len = f.day > 0.08 ? sing(b, start) : 0;
+        b.nextAt = start + len + rand(4, 14) / Math.max(0.3, f.day);
+      }
+
+      // Crickets after dusk
+      cricketBus.gain.setTargetAtTime(f.night, now, 0.5);
+      chorusGain.gain.setTargetAtTime(f.night * 0.03, now, 0.5);
+      for (const k of CRICKETS) {
+        if (f.night < 0.05) {
+          k.nextAt = now + Math.random() * k.interval;
+          continue;
+        }
+        while (k.nextAt < now + 0.25) {
+          if (k.nextAt >= now) chirp(k, k.nextAt);
+          k.nextAt = Math.max(k.nextAt, now) + k.interval * rand(0.95, 1.06);
+        }
+      }
+
+      // Panting (exhale louder than the inhale, in time with the jaw) and the fur rub
+      if (pantPanner.positionX) {
+        pantPanner.positionX.setTargetAtTime(f.dogHead.x, now, 0.03);
+        pantPanner.positionY.setTargetAtTime(f.dogHead.y, now, 0.03);
+        pantPanner.positionZ.setTargetAtTime(f.dogHead.z, now, 0.03);
+      } else {
+        pantPanner.setPosition(f.dogHead.x, f.dogHead.y, f.dogHead.z);
+      }
+      const s = Math.sin(f.elapsed * Math.PI * 2 * 3.2);
+      const breath = s > 0 ? Math.pow(s, 1.5) : 0.35 * s * s;
+      pantGain.gain.setTargetAtTime(f.pant * breath * 0.11, now, 0.012);
+      pantFilter.frequency.setTargetAtTime(s > 0 ? 1250 : 1750, now, 0.02);
+      rubGain.gain.setTargetAtTime(f.rub * 0.05, now, 0.05);
+
+      // Doors: a creak as they start to swing, the latch when they shut, a bump when fully open
+      if (Number.isNaN(lastSwing)) lastSwing = f.doorSwing;
+      const dSwing = f.doorSwing - lastSwing;
+      if (Math.abs(dSwing) > 1e-4 && !swingMoving) {
+        swingMoving = true;
+        const src = ctx.createBufferSource();
+        src.buffer = creak;
+        src.playbackRate.value = dSwing > 0 ? rand(0.85, 0.95) : rand(1.05, 1.15);
+        const g = ctx.createGain();
+        g.gain.value = 0.09;
+        src.connect(g).connect(at(DOOR_POS, EVENT_REF));
+        src.start(now + 0.02);
+      }
+      if (swingMoving && Math.abs(dSwing) < 1e-5) swingMoving = false;
+      if (lastSwing > 0.004 && f.doorSwing <= 0.004) {
+        const d = at(DOOR_POS, EVENT_REF);
+        noiseBurst(d, now + 0.01, 'bandpass', 2400, 2, 0.12, 0.001, 0.025);
+        tone(d, now + 0.01, 150, 95, 0.18, 0.002, 0.09);
+        noiseBurst(d, now + 0.06, 'bandpass', 3400, 3, 0.07, 0.001, 0.02);
+      } else if (lastSwing < 0.996 && f.doorSwing >= 0.996) {
+        tone(at(DOOR_POS, EVENT_REF), now + 0.01, 110, 80, 0.06, 0.004, 0.08);
+      }
+      lastSwing = f.doorSwing;
+    },
+    ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface) {
+      if (!ctx || !enabled || ctx.state !== 'running' || speed < 0.4) return;
+      const t = ctx.currentTime + 0.004;
+      const v = Math.min(1, speed / 4);
+      const d = at(pos, EVENT_REF);
+      switch (surface) {
+        case 'lawn':
+          noiseBurst(d, t, 'lowpass', 450, 0.7, 0.3 * v, 0.002, 0.06);
+          tone(d, t, 120, 80, 0.2 * v, 0.003, 0.05);
+          break;
+        case 'brick':
+        case 'stepLow':
+        case 'stepHigh':
+          // Hollow felt-covered rubber "pock"
+          tone(d, t, rand(560, 620), 420, 0.4 * v, 0.001, 0.05);
+          noiseBurst(d, t, 'bandpass', surface === 'brick' ? 1700 : 1300, 1.4, 0.3 * v, 0.001, 0.03);
+          break;
+        case 'wall':
+          tone(d, t, 230, 190, 0.3 * v, 0.002, 0.09);
+          tone(d, t, 540, 480, 0.15 * v, 0.002, 0.06);
+          noiseBurst(d, t, 'bandpass', 900, 1.2, 0.2 * v, 0.001, 0.04);
+          break;
+        case 'dog':
+          noiseBurst(d, t, 'lowpass', 320, 0.7, 0.2 * v, 0.004, 0.05);
+          break;
+      }
+    },
+    footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number) {
+      if (!ctx || !enabled || ctx.state !== 'running' || stepBudget < 1) return;
+      stepBudget -= 1;
+      const t = ctx.currentTime + 0.003;
+      const v = 0.45 + Math.min(1, speed / 4) * 0.55;
+      const d = at(pos, EVENT_REF);
+      if (surface === 'lawn') {
+        noiseBurst(d, t, 'bandpass', rand(2100, 2900), 0.8, 0.05 * v, 0.004, 0.035);
+      } else {
+        // Pad thump plus a claw click or two on brick and the painted steps
+        noiseBurst(d, t, 'lowpass', 260, 0.7, 0.06 * v, 0.002, 0.03);
+        noiseBurst(d, t + 0.004, 'highpass', 3600, 0.7, 0.08 * v, 0.0005, 0.006);
+        if (Math.random() < 0.6) noiseBurst(d, t + rand(0.01, 0.02), 'highpass', 4200, 0.7, 0.055 * v, 0.0005, 0.005);
+      }
+      if (!hind && speed > 1.4 && Math.random() < 0.3) tagJingle(pos, 0.6 + Math.random() * 0.4);
+    },
+    land(pos: THREE.Vector3, surface: SurfaceKind) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      const t = ctx.currentTime + 0.003;
+      const d = at(pos, EVENT_REF);
+      noiseBurst(d, t, 'lowpass', 220, 0.7, 0.14, 0.003, 0.07);
+      if (surface !== 'lawn') {
+        for (let i = 0; i < 3; i++) noiseBurst(d, t + 0.005 + i * rand(0.012, 0.022), 'highpass', 3800, 0.7, 0.04, 0.0005, 0.006);
+      } else {
+        noiseBurst(d, t, 'bandpass', 2400, 0.8, 0.04, 0.004, 0.05);
+      }
+      tagJingle(pos, 0.8);
+    },
+  };
+  return api;
+}

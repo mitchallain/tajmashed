@@ -366,4 +366,139 @@ describe('stochastic fetch AI state machine', () => {
       assert.ok(Math.abs(beh.yaw - -0.82) < 0.05, `rest yaw ${beh.yaw}`);
     }
   });
+
+  /** Step a behaviour for `seconds`, playing out hops and feeding the pose weight back. */
+  function run(
+    beh: ReturnType<typeof createDogBehavior>,
+    ball: BallSnapshot,
+    cam: THREE.Vector3,
+    seconds: number,
+    t0: number,
+    hooks: { onCatch?: () => void; onDrop?: (p: THREE.Vector3) => void; until?: () => boolean } = {}
+  ): { t: number; states: string[]; sitWeight: number } {
+    let jumpRemain = 0;
+    const jumpTarget = new THREE.Vector3();
+    const states: string[] = [beh.state];
+    const cb = {
+      onCatchBall() {
+        ball.state = 'carried';
+        hooks.onCatch?.();
+      },
+      onDropBall(p: THREE.Vector3) {
+        ball.state = 'free';
+        ball.pos.set(p.x, 0.068, p.z);
+        hooks.onDrop?.(p);
+      },
+      onStartJump(spec: JumpSpec) {
+        jumpRemain = spec.duration;
+        jumpTarget.copy(spec.to);
+      },
+    };
+    let pose = 0;
+    let t = t0;
+    for (let i = 0; i < seconds * 60; i++) {
+      if (jumpRemain > 0) {
+        jumpRemain = Math.max(0, jumpRemain - 1 / 60);
+        if (jumpRemain === 0) beh.position.copy(jumpTarget);
+      }
+      if (ball.state === 'carried') ball.pos.set(beh.position.x, 0.3, beh.position.z);
+      t += 1 / 60;
+      const cmd = beh.update(1 / 60, t, ball, jumpRemain > 0, cam, cb, pose);
+      pose = Math.max(cmd.sitWeight, cmd.playBowWeight);
+      if (states[states.length - 1] !== beh.state) states.push(beh.state);
+      if (hooks.until?.()) break;
+    }
+    return { t, states, sitWeight: pose };
+  }
+
+  it('left alone, fetches the ball by itself, brings it to the offer spot and sits facing the camera', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const offer = { x: 0.4, z: 6.2 };
+    const beh = createDogBehavior(makeRng(11), { selfFetchAfter: 3, offerSpot: () => offer });
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3.2, 0.068, 4.6), vel: new THREE.Vector3() };
+    let droppedAt: THREE.Vector3 | null = null;
+    const r = run(beh, ball, cam, 40, 0, { onDrop: (p) => (droppedAt = p.clone()), until: () => beh.state === 'BEGGING' });
+    assert.deepEqual(
+      r.states.filter((s) => s !== 'LEAP_OFF_STOOP'),
+      ['IDLE_STOOP', 'CHASING', 'DROP_BALL', 'BEGGING'],
+      r.states.join(' > ')
+    );
+    assert.ok(droppedAt, 'ball dropped');
+    assert.ok(Math.hypot(droppedAt!.x - offer.x, droppedAt!.z - offer.z) < 0.7, `dropped ${droppedAt!.x},${droppedAt!.z}`);
+    // Settles into a sit facing the camera
+    const r2 = run(beh, ball, cam, 3, r.t);
+    assert.equal(beh.state, 'BEGGING');
+    const faceCam = Math.atan2(cam.x - beh.position.x, cam.z - beh.position.z);
+    assert.ok(Math.abs(Math.atan2(Math.sin(beh.yaw - faceCam), Math.cos(beh.yaw - faceCam))) < 0.55, `yaw ${beh.yaw} vs ${faceCam}`);
+    assert.ok(beh.canPet, 'can be petted while begging');
+    // Ignored, it gives up and goes home (two hops onto the step)
+    const r3 = run(beh, ball, cam, 60, r2.t, { until: () => beh.state === 'IDLE_STOOP' });
+    assert.ok(r3.states.includes('RETURNING'), r3.states.join(' > '));
+    assert.equal(beh.state, 'IDLE_STOOP');
+    assert.ok(Math.hypot(beh.position.x - STEP_POS.x, beh.position.z - STEP_POS.z) < 0.15);
+  });
+
+  it('never fetches by itself unless asked to, nor when there is nowhere to bring the ball', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    for (const opts of [{}, { selfFetchAfter: 2, offerSpot: () => null }]) {
+      const beh = createDogBehavior(makeRng(11), opts);
+      const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3.2, 0.068, 4.6), vel: new THREE.Vector3() };
+      const r = run(beh, ball, cam, 30, 0);
+      assert.deepEqual(r.states, ['IDLE_STOOP']);
+    }
+  });
+
+  it('a grab mid self-fetch starts a normal round of fetch', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const beh = createDogBehavior(makeRng(4), { selfFetchAfter: 1, offerSpot: () => ({ x: 0, z: 6 }) });
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(3.5, 0.068, 6.5), vel: new THREE.Vector3() };
+    run(beh, ball, cam, 6, 0, { until: () => beh.state === 'CHASING' });
+    assert.equal(beh.state, 'CHASING');
+    ball.state = 'dragging';
+    beh.onBallDragStart(ball.pos);
+    assert.equal(beh.state, 'ANTICIPATING');
+    ball.state = 'free';
+    beh.onBallReleased(ball.pos);
+    const r = run(beh, ball, cam, 30, 10, { until: () => beh.state === 'DROP_BALL' });
+    assert.ok(r.states.includes('ZOOMIES'), `regular round: ${r.states.join(' > ')}`);
+  });
+
+  it('responds to petting at rest: relaxes, and brisk body rubbing sets off the scratch reflex', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const beh = createDogBehavior(makeRng(8));
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(2, 0.068, 6), vel: new THREE.Vector3() };
+    const cb = { onCatchBall() {}, onDropBall() {}, onStartJump() {} };
+    let cmd = beh.update(1 / 60, 0, ball, false, cam, cb, 1);
+    assert.ok(beh.canPet);
+    // The dog's left flank (+X in its own frame)
+    const flank = new THREE.Vector3(beh.position.x + Math.cos(beh.yaw) * 0.12, beh.position.y + 0.2, beh.position.z - Math.sin(beh.yaw) * 0.12);
+    for (let i = 0; i < 60; i++) {
+      beh.setPetting({ hand: flank, onHead: false, rub: 0.1 });
+      cmd = beh.update(1 / 60, i / 60, ball, false, cam, cb, 1);
+    }
+    assert.ok((cmd.petWeight ?? 0) > 0.9, `petWeight ${cmd.petWeight}`);
+    assert.ok((cmd.kickWeight ?? 0) < 0.01, 'a slow stroke does not kick');
+    assert.equal(cmd.sitWeight, 1, 'stays sitting');
+    for (let i = 0; i < 90; i++) {
+      beh.setPetting({ hand: flank, onHead: false, rub: 0.9 });
+      cmd = beh.update(1 / 60, 1 + i / 60, ball, false, cam, cb, 1);
+    }
+    assert.ok((cmd.kickWeight ?? 0) > 0.9, `kickWeight ${cmd.kickWeight}`);
+    assert.equal(cmd.kickSide, 1, 'the scratched side kicks');
+    // Head scratches don't kick
+    for (let i = 0; i < 120; i++) {
+      beh.setPetting({ hand: flank, onHead: true, rub: 0.9 });
+      cmd = beh.update(1 / 60, 3 + i / 60, ball, false, cam, cb, 1);
+    }
+    assert.ok((cmd.kickWeight ?? 0) < 0.05);
+    beh.setPetting(null);
+    for (let i = 0; i < 120; i++) cmd = beh.update(1 / 60, 5 + i / 60, ball, false, cam, cb, 1);
+    assert.ok((cmd.petWeight ?? 0) < 0.02);
+    // Not while it's busy fetching
+    beh.onBallReleased(ball.pos);
+    assert.equal(beh.canPet, false);
+    beh.setPetting({ hand: flank, onHead: false, rub: 1 });
+    for (let i = 0; i < 30; i++) cmd = beh.update(1 / 60, 8 + i / 60, ball, false, cam, cb, 0);
+    assert.ok((cmd.petWeight ?? 0) < 0.02);
+  });
 });

@@ -8,8 +8,13 @@ import { createDog, startDogFurBake } from './scene/dog';
 import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
+import { createFireflies } from './scene/fireflies';
+import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, type XZ } from './scene/yard';
+import { createSoundscape } from './audio/soundscape';
+import { createAttractMode } from './attract';
 import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
+import { createPhotoMode } from './ui/photoMode';
 import { QualityManager } from './quality';
 import {
   PRESET_ORDER,
@@ -148,6 +153,9 @@ async function boot(): Promise<void> {
 
   await loader.step(0.13, 'Mixing the sky');
   const lighting = createLighting(scene, renderer);
+  // Added before the warm-up compile below (they're hidden by day)
+  const fireflies = createFireflies();
+  scene.add(fireflies.points);
 
   await loader.step(0.18, 'Framing the shed');
   const shed = createShed(textures);
@@ -333,7 +341,95 @@ async function boot(): Promise<void> {
   const btnSoffit = document.getElementById('btn-soffit') as HTMLButtonElement;
   const btnInteriorLight = document.getElementById('btn-interior-light') as HTMLButtonElement;
   const btnToggleHud = document.getElementById('btn-toggle-hud') as HTMLButtonElement;
+  const btnCycle = document.getElementById('btn-cycle') as HTMLButtonElement;
+  const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
   const appEl = document.getElementById('app') as HTMLDivElement;
+  const hudPanelEl = document.getElementById('hud-panel') as HTMLElement;
+  const qualityPanelEl = document.getElementById('quality-panel') as HTMLElement;
+
+  // --- Day cycle: the time slider sweeps afternoon -> night -> afternoon on its own ---
+  /** Seconds for a full afternoon -> night -> afternoon round trip. */
+  const CYCLE_SECONDS = 150;
+  let cycling = false;
+  let cycleDir = 1;
+  /** Eases the time of day back after attract mode. */
+  let timeTween: { from: number; to: number; t: number } | null = null;
+  function setCycling(on: boolean): void {
+    cycling = on;
+    if (on) {
+      timeTween = null;
+      if (currentTimeVal >= 0.999) cycleDir = -1;
+      else if (currentTimeVal <= 0.001) cycleDir = 1;
+    }
+    setPressed(btnCycle, on);
+    const label = on ? 'Pause the day cycle' : 'Play the day cycle';
+    btnCycle.setAttribute('aria-label', label);
+    btnCycle.title = label;
+  }
+  btnCycle.addEventListener('click', () => setCycling(!cycling));
+
+  // --- Sound (off by default; the choice is remembered) ---
+  const SOUND_KEY = 'tajmashed.sound.v1';
+  const sound = createSoundscape();
+  let soundWanted = false;
+  try {
+    soundWanted = localStorage.getItem(SOUND_KEY) === 'on';
+  } catch {
+    // storage unavailable: start muted
+  }
+  function setSound(on: boolean): void {
+    soundWanted = on;
+    if (!sound.setEnabled(on) && on) {
+      soundWanted = false;
+      showToast('Sound is not available in this browser.');
+    }
+    btnSound.textContent = soundWanted ? 'Sound on' : 'Sound off';
+    setPressed(btnSound, soundWanted);
+    try {
+      localStorage.setItem(SOUND_KEY, soundWanted ? 'on' : 'off');
+    } catch {
+      // not persisted
+    }
+  }
+  btnSound.textContent = soundWanted ? 'Sound on' : 'Sound off';
+  setPressed(btnSound, soundWanted);
+  btnSound.addEventListener('click', () => setSound(!soundWanted));
+  // Browsers only start audio from a user gesture: a remembered "on" waits for the first one
+  const resumeSound = (): void => {
+    if (soundWanted && !sound.enabled) sound.setEnabled(true);
+  };
+  window.addEventListener('pointerdown', resumeSound, { capture: true });
+  window.addEventListener('keydown', resumeSound, { capture: true });
+
+  // --- Photo mode (P): depth of field, pause, high-resolution save ---
+  /** Photo mode's pause: the simulation (pup, ball, wind, fireflies) stops; the camera still moves. */
+  let frozen = false;
+  /** Set once attract mode exists (photo mode can be entered from the keyboard during boot). */
+  let attractRef: { poke(): boolean } | null = null;
+  const photo = createPhotoMode({
+    quality,
+    camera,
+    getPupPoint: (out) => dog.getHeadPosition(out),
+    prepareCapture: (h) => {
+      dog.updateLod(camera, h);
+      environment.updateLod(camera);
+    },
+    pick: (x, y) => pickWorld(x, y),
+    setFrozen: (f) => {
+      frozen = f;
+    },
+    showToast,
+    onEnter: () => {
+      attractRef?.poke();
+      panel.toggle(false);
+      appEl.classList.add('photo-mode');
+      hudPanelEl.inert = true;
+    },
+    onExit: () => {
+      appEl.classList.remove('photo-mode');
+      hudPanelEl.inert = appEl.classList.contains('hud-hidden');
+    },
+  });
 
   function syncFixtureLights(): void {
     const autoFactor = lighting.getRecommendedNightFactor();
@@ -395,11 +491,15 @@ async function boot(): Promise<void> {
   document.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.dataset.time as keyof typeof TIME_PRESETS;
+      setCycling(false);
+      timeTween = null;
       setTimeOfDay(TIME_PRESETS[key], true);
     });
   });
 
   timeSlider.addEventListener('input', () => {
+    setCycling(false);
+    timeTween = null;
     setTimeOfDay(parseFloat(timeSlider.value), true);
   });
 
@@ -422,7 +522,7 @@ async function boot(): Promise<void> {
   function toggleHud(): void {
     const hidden = appEl.classList.toggle('hud-hidden');
     btnToggleHud.textContent = hidden ? 'Show UI' : 'Hide UI';
-    (document.getElementById('hud-panel') as HTMLElement).inert = hidden;
+    hudPanelEl.inert = hidden || photo.active;
     if (hidden) panel.toggle(false);
   }
 
@@ -432,10 +532,19 @@ async function boot(): Promise<void> {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    if (e.key === 'h' || e.key === 'H') {
+    const key = e.key.toLowerCase();
+    if (photo.active) {
+      if (key === 'escape' || key === 'p') photo.toggle(false);
+      return;
+    }
+    if (key === 'h') {
       toggleHud();
-    } else if (e.key === 'q' || e.key === 'Q') {
+    } else if (key === 'q') {
       if (!appEl.classList.contains('hud-hidden')) panel.toggle();
+    } else if (key === 'm') {
+      setSound(!soundWanted);
+    } else if (key === 'p') {
+      photo.toggle(true);
     }
   });
 
@@ -476,6 +585,7 @@ async function boot(): Promise<void> {
   if (urlParams.get('hud') === 'hidden') {
     toggleHud();
   }
+  if (urlParams.get('cycle') === '1') setCycling(true);
 
   // ===========================================================================
   // 5. RAYCAST INTERACTION (CLICK DOORS, PUP, OR DOG BALL)
@@ -549,12 +659,163 @@ async function boot(): Promise<void> {
     setCursor(null);
   }
 
+  // --- Petting: press on the resting pup and stroke it (a quick tap is still a click) ---
+  const pet = {
+    active: false,
+    /** Held long enough / moved far enough to count as stroking rather than a click. */
+    stroking: false,
+    pointerId: -1,
+    downAt: 0,
+    downX: 0,
+    downY: 0,
+    x: 0,
+    y: 0,
+    /** Pointer travel (px) since the last frame. */
+    travel: 0,
+    rub: 0,
+  };
+  const petHand = new THREE.Vector3();
+  const headPos = new THREE.Vector3();
+  const PET_HEAD_RADIUS = 0.11;
+
+  /** Hand point on the pup under the pointer; returns whether it is on the head. */
+  function petHandAt(clientX: number, clientY: number): boolean {
+    const ray = rayAt(clientX, clientY);
+    dog.getHeadPosition(headPos);
+    if (ray.distanceSqToPoint(headPos) < PET_HEAD_RADIUS * PET_HEAD_RADIUS) {
+      ray.closestPointToPoint(headPos, petHand);
+      return true;
+    }
+    const hit = raycaster.intersectObject(dog.hitTarget, false)[0];
+    if (hit) petHand.copy(hit.point);
+    else ray.closestPointToPoint(dog.group.position, petHand);
+    return false;
+  }
+
+  function endPet(): void {
+    if (!pet.active) return;
+    pet.active = false;
+    pet.stroking = false;
+    pet.rub = 0;
+    if (pet.pointerId >= 0 && canvas.hasPointerCapture(pet.pointerId)) canvas.releasePointerCapture(pet.pointerId);
+    dog.setPetting(null);
+    controls.enabled = true;
+    setCursor(null);
+  }
+
+  // --- Attract mode: cinematic idle loop after 45 s without input (?attract=off|<seconds>) ---
+  const attractParam = urlParams.get('attract');
+  const attractIdle =
+    attractParam === 'off'
+      ? Infinity
+      : attractParam && Number(attractParam) > 0
+        ? Number(attractParam)
+        : urlParams.has('debug')
+          ? Infinity // keep automated / profiling runs deterministic
+          : 45;
+  let attractSaved: { pos: THREE.Vector3; target: THREE.Vector3; time: number; cycling: boolean } | null = null;
+  const attract = createAttractMode(
+    {
+      camera,
+      controlsTarget: controls.target,
+      dog,
+      ball,
+      doorsOpen: () => doorsWanted,
+      blocked: () => photo.active || drag.active || pet.active || reducedMotion.matches || !qualityPanelEl.hidden || document.hidden,
+      onStart() {
+        attractSaved = { pos: camera.position.clone(), target: controls.target.clone(), time: currentTimeVal, cycling };
+        camTween = null;
+        timeTween = null;
+        appEl.classList.add('attract');
+        if (!cycling) setCycling(true);
+      },
+      onStop() {
+        appEl.classList.remove('attract');
+        const saved = attractSaved;
+        attractSaved = null;
+        if (!saved) return;
+        // Fly back to the view the user left, and ease the time of day back
+        camTween = {
+          startPos: camera.position.clone(),
+          endPos: saved.pos,
+          startTarget: controls.target.clone(),
+          endTarget: saved.target,
+          progress: 0,
+          duration: 1.3,
+        };
+        setCycling(saved.cycling);
+        if (!saved.cycling && Math.abs(currentTimeVal - saved.time) > 1e-3) timeTween = { from: currentTimeVal, to: saved.time, t: 0 };
+      },
+    },
+    attractIdle,
+    document.getElementById('fade-black') as HTMLElement
+  );
+  attractRef = attract;
+
+  // --- Attract mode wakes on any input; that first press / key does nothing else ---
+  let swallowPointerUp = false;
+  let lastMoveX = -1;
+  let lastMoveY = -1;
+  window.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (attract.poke()) {
+        swallowPointerUp = true;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    },
+    { capture: true }
+  );
+  window.addEventListener(
+    'pointerup',
+    (e) => {
+      if (swallowPointerUp) {
+        swallowPointerUp = false;
+        e.stopImmediatePropagation();
+      }
+    },
+    { capture: true }
+  );
+  window.addEventListener(
+    'pointermove',
+    (e) => {
+      if (Math.abs(e.clientX - lastMoveX) + Math.abs(e.clientY - lastMoveY) > 3) attract.poke();
+      lastMoveX = e.clientX;
+      lastMoveY = e.clientY;
+    },
+    { capture: true, passive: true }
+  );
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (attract.poke()) e.stopImmediatePropagation();
+    },
+    { capture: true }
+  );
+  window.addEventListener('wheel', () => attract.poke(), { capture: true, passive: true });
+
   // Capture phase on the window so the grab is decided before OrbitControls sees the event
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (e.target !== canvas || e.button !== 0 || drag.active) return;
-      if (ball.state !== 'free' || hitInteractive(e.clientX, e.clientY) !== 'ball') return;
+      if (e.target !== canvas || e.button !== 0 || drag.active || pet.active) return;
+      const tag = hitInteractive(e.clientX, e.clientY);
+      if (tag === 'dog' && dog.canPet) {
+        pet.active = true;
+        pet.stroking = false;
+        pet.pointerId = e.pointerId;
+        pet.downAt = performance.now() / 1000;
+        pet.downX = pet.x = e.clientX;
+        pet.downY = pet.y = e.clientY;
+        pet.travel = 0;
+        pet.rub = 0;
+        controls.enabled = false;
+        camTween = null;
+        canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (ball.state !== 'free' || tag !== 'ball') return;
       const now = performance.now() / 1000;
       if (!ball.beginDrag(ball.position.x, ball.position.z, now)) return;
       drag.active = true;
@@ -581,9 +842,24 @@ async function boot(): Promise<void> {
       if (e.pointerId === drag.pointerId) endBallDrag(e);
       return;
     }
+    if (pet.active) {
+      if (e.pointerId !== pet.pointerId) return;
+      const stroked = pet.stroking;
+      endPet();
+      if (!stroked) {
+        if (photo.active) photo.focusAt(e.clientX, e.clientY);
+        else dog.triggerHappy();
+      }
+      return;
+    }
     const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
     if (dist > 6) return; // Was an orbit drag, not a click
 
+    if (photo.active) {
+      // In photo mode a tap on the scene sets the focus
+      photo.focusAt(e.clientX, e.clientY);
+      return;
+    }
     const tag = hitInteractive(e.clientX, e.clientY);
     if (tag === 'door') {
       setDoorsState(!doorsWanted);
@@ -593,15 +869,30 @@ async function boot(): Promise<void> {
     }
   });
 
-  canvas.addEventListener('pointercancel', finishCancelledDrag);
+  canvas.addEventListener('pointercancel', () => {
+    finishCancelledDrag();
+    endPet();
+  });
   canvas.addEventListener('lostpointercapture', (e) => {
     if (drag.active && e.pointerId === drag.pointerId) finishCancelledDrag();
+    if (pet.active && e.pointerId === pet.pointerId) endPet();
   });
-  window.addEventListener('blur', finishCancelledDrag);
+  window.addEventListener('blur', () => {
+    finishCancelledDrag();
+    endPet();
+  });
 
   // Hover raycasts are throttled to one per animation frame
   let hoverPending: { x: number; y: number } | null = null;
   canvas.addEventListener('pointermove', (e) => {
+    if (pet.active) {
+      if (e.pointerId === pet.pointerId) {
+        pet.travel += Math.hypot(e.clientX - pet.x, e.clientY - pet.y);
+        pet.x = e.clientX;
+        pet.y = e.clientY;
+      }
+      return;
+    }
     if (drag.active) {
       if (e.pointerId === drag.pointerId) {
         const moved = Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY);
@@ -626,6 +917,62 @@ async function boot(): Promise<void> {
   const mouthPos = new THREE.Vector3();
   const mouthQuat = new THREE.Quaternion();
   const ballBlockers = [dog.ballBlocker];
+
+  // Sound hooks
+  ball.onImpact = (speed, surface, pos) => sound.ballImpact(pos, speed, surface);
+  dog.onFootfall = (pos, hind, speed) => sound.footfall(pos, getYardSurface(pos.x, pos.z).surface, hind, speed);
+  dog.onLand = (pos) => sound.land(pos, getYardSurface(pos.x, pos.z).surface);
+
+  /** World point under the pointer for photo-mode focus: shed, pup, ball, else the ground. */
+  const pickRoots: THREE.Object3D[] = [shed.group, dog.hitTarget, ball.hitTarget];
+  function pickWorld(clientX: number, clientY: number): THREE.Vector3 | null {
+    const ray = rayAt(clientX, clientY);
+    const hit = raycaster.intersectObjects(pickRoots, true)[0];
+    if (hit) return hit.point.clone();
+    if (ray.direction.y < -1e-3) {
+      const s = -ray.origin.y / ray.direction.y;
+      return ray.at(Math.min(s, 60), new THREE.Vector3());
+    }
+    return ray.at(40, new THREE.Vector3());
+  }
+
+  // Left alone, the pup fetches the ball and brings it here: a spot on the lawn or the brick apron
+  // that shows in the lower middle of the frame (above the HUD bar), clear of obstacles and off the
+  // steps. Screen points are tried nearest-first, centre-first.
+  const offerProbe = new THREE.Vector3();
+  const offerRay = new THREE.Raycaster();
+  const offerNdc = new THREE.Vector2();
+  const OFFER_NDC: [number, number][] = [];
+  for (const y of [-0.66, -0.6, -0.52, -0.44, -0.34, -0.22]) for (const x of [0, -0.2, 0.2, -0.4, 0.4, -0.6, 0.6]) OFFER_NDC.push([x, y]);
+  const pickOfferSpot = (): XZ | null => {
+    const cp = camera.position;
+    // Not from inside / behind the shed, nor from a high overview (nor mid-shot in attract mode,
+    // which throws the ball itself)
+    if (cp.z < SHED.halfD + 0.8 || cp.y > 7 || photo.active || attract.active) return null;
+    const B = VISIBLE_YARD_BOUNDS;
+    const minZ = SHED.halfD + 0.55;
+    for (const [nx, ny] of OFFER_NDC) {
+      offerRay.setFromCamera(offerNdc.set(nx, ny), camera);
+      const r = offerRay.ray;
+      // Where the pup's body (~0.15 m up) would show at this screen point
+      if (r.direction.y > -0.02) continue;
+      const s = (0.15 - r.origin.y) / r.direction.y;
+      let x = r.origin.x + r.direction.x * s;
+      let z = r.origin.z + r.direction.z * s;
+      if (x < B.minX + 0.4 || x > B.maxX - 0.4 || z < minZ || z > B.maxZ - 0.4) continue;
+      const res = resolveYardCollision(x, z, 0.35, doorsWanted, false);
+      x = res.x;
+      z = res.z;
+      const surf = getYardSurface(x, z).surface;
+      if (surf === 'stepHigh' || surf === 'stepLow') continue;
+      const d = Math.hypot(x - cp.x, z - cp.z);
+      if (d < 1.4 || d > 10) continue;
+      offerProbe.set(x, 0.15, z).project(camera);
+      if (offerProbe.z < 1 && offerProbe.y > -0.72 && offerProbe.y < 0.5 && Math.abs(offerProbe.x) < 0.75) return { x, z };
+    }
+    return null;
+  };
+  dog.setOfferSpotProvider(pickOfferSpot);
 
   // ===========================================================================
   // 6. SHADER WARM-UP, RESIZE & ANIMATION LOOP
@@ -658,14 +1005,50 @@ async function boot(): Promise<void> {
       `${s.width}×${s.height} @ ${s.pixelRatio.toFixed(2)}×   fur ${dog.furShellCount}`;
   }
 
+  const soundFrame = {
+    camera,
+    elapsed: 0,
+    day: 1,
+    night: 0,
+    doorSwing: 0,
+    dogHead: new THREE.Vector3(),
+    pant: 0,
+    rub: 0,
+  };
+  const attention = new THREE.Vector3();
+  /** Wall time spent paused in photo mode (the simulation clock skips it). */
+  let pausedTotal = 0;
+
   function renderFrame(timestamp?: number): void {
     const now = performance.now();
     const frameMs = now - lastFrameAt;
     lastFrameAt = now;
 
     timer.update(timestamp);
-    const dt = Math.min(timer.getDelta(), 0.05);
-    const elapsed = timer.getElapsed();
+    const rawDelta = timer.getDelta();
+    // Camera moves and the UI run on wall time; the simulation stops while photo mode is paused
+    const wallDt = Math.min(rawDelta, 0.05);
+    if (frozen) pausedTotal += rawDelta;
+    const dt = frozen ? 0 : wallDt;
+    const elapsed = timer.getElapsed() - pausedTotal;
+
+    if (cycling) {
+      let t = currentTimeVal + cycleDir * (2 / CYCLE_SECONDS) * wallDt;
+      if (t >= 1) {
+        t = 1;
+        cycleDir = -1;
+      } else if (t <= 0) {
+        t = 0;
+        cycleDir = 1;
+      }
+      setTimeOfDay(t);
+    } else if (timeTween) {
+      timeTween.t = Math.min(1, timeTween.t + wallDt / 1.6);
+      const u = timeTween.t;
+      setTimeOfDay(timeTween.from + (timeTween.to - timeTween.from) * u * u * (3 - 2 * u));
+      if (u >= 1) timeTween = null;
+    }
+    attract.update(wallDt);
 
     if (window.devicePixelRatio !== lastDevicePixelRatio) {
       lastDevicePixelRatio = window.devicePixelRatio;
@@ -673,7 +1056,7 @@ async function boot(): Promise<void> {
     }
 
     if (camTween) {
-      camTween.progress = Math.min(1, camTween.progress + dt / camTween.duration);
+      camTween.progress = Math.min(1, camTween.progress + wallDt / camTween.duration);
       const t = camTween.progress;
       // Smooth cubic ease-in-out
       const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -688,6 +1071,32 @@ async function boot(): Promise<void> {
       const tag = hitInteractive(hoverPending.x, hoverPending.y);
       setCursor(tag === 'ball' && ball.state === 'free' ? 'grab' : tag !== null ? 'pointer' : null);
       hoverPending = null;
+      // The pup watches the pointer moving near it
+      dog.getHeadPosition(headPos);
+      if (raycaster.ray.distanceSqToPoint(headPos) < 0.8 * 0.8) {
+        raycaster.ray.closestPointToPoint(headPos, attention);
+        dog.setAttention(attention);
+      }
+    }
+
+    if (pet.active) {
+      if (!dog.canPet) {
+        endPet();
+      } else {
+        const held = performance.now() / 1000 - pet.downAt;
+        if (!pet.stroking && (held > 0.18 || Math.hypot(pet.x - pet.downX, pet.y - pet.downY) >= TAP_MAX_PX)) {
+          pet.stroking = true;
+          setCursor('grabbing');
+        }
+        if (pet.stroking) {
+          // Stroke speed from pointer travel: ~700 px/s is brisk rubbing
+          const speedPx = pet.travel / Math.max(wallDt, 1 / 240);
+          pet.travel = 0;
+          pet.rub += (Math.min(1, speedPx / 700) - pet.rub) * (1 - Math.exp(-8 * wallDt));
+          const onHead = petHandAt(pet.x, pet.y);
+          dog.setPetting({ hand: petHand, onHead, rub: pet.rub });
+        }
+      }
     }
 
     if (doorOpenWait >= 0) {
@@ -707,7 +1116,21 @@ async function boot(): Promise<void> {
     }
     environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
-    lighting.update(elapsed);
+    // While the day cycle runs the sky IBL re-bakes less often (it changes slowly)
+    lighting.update(timer.getElapsed(), cycling ? 0.35 : 0.12);
+    fireflies.update(elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.62, 0.86));
+
+    if (sound.enabled) {
+      soundFrame.elapsed = elapsed;
+      soundFrame.day = 1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.74);
+      soundFrame.night = THREE.MathUtils.smoothstep(currentTimeVal, 0.6, 0.85);
+      soundFrame.doorSwing = shed.doorSwing;
+      dog.getHeadPosition(soundFrame.dogHead);
+      soundFrame.pant = frozen ? 0 : dog.pantAmount;
+      soundFrame.rub = pet.stroking ? pet.rub : 0;
+      sound.update(wallDt, soundFrame);
+    }
+    photo.update();
 
     controls.update();
     if (camera.position.y < 0.25) {
@@ -777,7 +1200,27 @@ async function boot(): Promise<void> {
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
     };
-    Object.assign(window, { __tj: { renderer, scene, camera, controls, quality, dog, environment, shed, fetch: fetchApi, getSettings: () => settings } });
+    Object.assign(window, {
+      __tj: {
+        renderer,
+        scene,
+        camera,
+        controls,
+        quality,
+        dog,
+        environment,
+        shed,
+        fetch: fetchApi,
+        getSettings: () => settings,
+        attract,
+        photo,
+        sound,
+        fireflies,
+        setCycling,
+        pickOfferSpot,
+        setTimeOfDay: (t: number) => setTimeOfDay(t, true),
+      },
+    });
   }
   await loader.finish();
 }

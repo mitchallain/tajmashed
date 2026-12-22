@@ -45,6 +45,14 @@ export interface GaitCommand {
   headLookWorld: THREE.Vector3 | null;
   jawOpenRad: number;
   pantAmount: number;
+  /** Being stroked 0..1: the ears relax back and the head leans into the hand. */
+  petWeight?: number;
+  /** Scratch-reflex kick 0..1 of one hind leg while standing still or sitting. */
+  kickWeight?: number;
+  /** Which hind leg kicks: +1 the dog's left, -1 its right. */
+  kickSide?: number;
+  /** Extra head roll (rad), e.g. leaning into a hand. */
+  headTilt?: number;
 }
 
 export interface JumpSpec {
@@ -674,6 +682,9 @@ export function createDogGaitEngine(): DogGaitEngine {
       bowW += (wantBow - bowW) * wa;
       tapW += (wantTap - tapW) * (1 - Math.exp(-8 * dt));
       const excitement = clamp01(fin(cmd.excitement, 0.5));
+      const petW = clamp01(fin(cmd.petWeight ?? 0));
+      const kickW = clamp01(fin(cmd.kickWeight ?? 0));
+      const kickLeg = fin(cmd.kickSide ?? 1) >= 0 ? 0 : 2;
 
       // ---------------- Torso / spine ----------------
       const TAU = Math.PI * 2;
@@ -756,7 +767,8 @@ export function createDogGaitEngine(): DogGaitEngine {
       const yawL = headYawS.x * lookAmt;
       const pitchL = headPitchS.x * lookAmt;
       skel.localQuat[BONE.NECK].setFromEuler(eul.set(neckCarriage * 0.6 - pitchL * 0.4, yawL * 0.45, 0, 'YXZ'));
-      const tilt = Math.sin(time * 0.55) * 0.06 * (1 - runW) + Math.sin(time * 3.1) * 0.12 * excitement * tapW;
+      const tilt =
+        Math.sin(time * 0.55) * 0.06 * (1 - runW) + Math.sin(time * 3.1) * 0.12 * excitement * tapW + clamp(fin(cmd.headTilt ?? 0), -0.4, 0.4);
       skel.localQuat[BONE.HEAD_ANCHOR].setFromEuler(eul.set(neckCarriage * 0.4 - pitchL * 0.6 + terrainPitch * 0.5, yawL * 0.55, tilt, 'YXZ'));
 
       // Tail: traveling wave; arousal raises it, speed streams it, turns swing it outward
@@ -1099,6 +1111,16 @@ export function createDogGaitEngine(): DogGaitEngine {
           toeM[c].lerp(tmp2.set(0, -0.8, 0.6), tapW * up * 0.7).normalize();
         }
 
+        // Scratch reflex: one hind paw lifts and paddles forward toward the scratched flank. Like
+        // the taps, it rides on top of the planted spot and is never written back into it.
+        if (c === kickLeg && kickW > 1e-3 && !moving && jumpU < 0) {
+          const ph = time * TAU * 7;
+          pawM[c].y += kickW * (0.048 + 0.02 * Math.sin(ph));
+          pawM[c].z += kickW * (0.03 + 0.032 * Math.sin(ph + 0.7));
+          pawM[c].x += kickW * 0.022 * (c === 0 ? 1 : -1);
+          toeM[c].lerp(tmp2.set(0, -0.45, 0.89), kickW * 0.6).normalize();
+        }
+
         legSpec.paw = pawM[c];
         legSpec.distalDir = distalM[c];
         legSpec.toeDir = toeM[c];
@@ -1153,7 +1175,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       const perk = excitement * 0.12 * (1 - runW) * (cmd.headLookWorld ? 1 : 0);
       for (let e = 0; e < 2; e++) {
         const side = e === 0 ? 1 : -1;
-        stepSpring(earX[e], sweep - perk, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25), -0.6, 1.0);
+        stepSpring(earX[e], sweep - perk + petW * 0.5, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25), -0.6, 1.0);
         stepSpring(earZ[e], 0.04 * excitement, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5, -40, 40), -0.25, 0.9);
       }
       diag.earRotL.x = earX[0].x;

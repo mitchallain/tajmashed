@@ -190,10 +190,12 @@
 
       <header class="hud-title" id="hud-title">
         <h1>Taj Ma-Shed</h1>
-        <p class="subtitle">Click doors to open &middot; Click the pup to say hi &middot; Drag the ball to play fetch &middot; Drag to orbit</p>
+        <p class="subtitle">Click doors to open &middot; Click or stroke the pup &middot; Drag the ball to play fetch &middot; Drag to orbit</p>
       </header>
 
       <div class="hud-corner">
+        <button class="hud-toggle-btn" id="btn-sound" aria-pressed="false" title="Sound (M)">Sound off</button>
+        <button class="hud-toggle-btn" id="btn-photo" aria-pressed="false" title="Photo mode (P)">Photo</button>
         <button class="hud-toggle-btn" id="btn-quality" aria-expanded="false" aria-controls="quality-panel" title="Quality settings (Q)">
           Quality
         </button>
@@ -221,6 +223,9 @@
             <button class="pill-btn" data-time="night" aria-pressed="false">Night</button>
           </div>
           <div class="slider-row">
+            <button class="cycle-btn" id="btn-cycle" aria-pressed="false" aria-label="Play the day cycle" title="Play the day cycle">
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path class="ic-play" d="M3 1.8 L10.2 6 L3 10.2 Z" /><path class="ic-pause" d="M2.6 1.8 H5 V10.2 H2.6 Z M7 1.8 H9.4 V10.2 H7 Z" /></svg>
+            </button>
             <input
               type="range"
               id="time-slider"
@@ -242,6 +247,38 @@
           </div>
         </div>
       </aside>
+
+      <aside class="hud-panel photo-bar" id="photo-bar" hidden aria-label="Photo mode">
+        <div class="control-group">
+          <span class="group-label">Focus</span>
+          <div class="btn-row">
+            <button class="pill-btn active" id="ph-focus-pup" aria-pressed="true">On the pup</button>
+            <button class="pill-btn" id="ph-focus-tap" aria-pressed="false">Tap to focus</button>
+          </div>
+        </div>
+        <div class="control-group">
+          <span class="group-label">Background blur</span>
+          <div class="slider-row">
+            <input type="range" class="photo-slider" id="ph-aperture" min="0" max="1" step="0.01" value="0.45" aria-label="Background blur" />
+          </div>
+        </div>
+        <div class="control-group">
+          <span class="group-label">Photo</span>
+          <div class="btn-row">
+            <button class="pill-btn" id="ph-pause" aria-pressed="false">Pause</button>
+            <button class="pill-btn primary" id="ph-save">Save photo</button>
+            <button class="pill-btn" id="ph-done">Done</button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="letterbox" aria-hidden="true"><div></div><div></div></div>
+      <div class="attract-caption" aria-hidden="true">
+        <span class="ac-title">Taj Ma-Shed</span>
+        <span class="ac-hint">Move the mouse or tap to explore</span>
+      </div>
+      <div class="fade-black" id="fade-black" aria-hidden="true"></div>
+      <div class="photo-flash" id="photo-flash" aria-hidden="true"></div>
 
       <div class="stats-overlay" id="stats-overlay" hidden aria-live="off"></div>
       <div class="toast" id="toast" role="status" hidden></div>

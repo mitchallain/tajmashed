@@ -21,7 +21,8 @@ import {
   tailZone,
 } from './dogSkeleton';
 import { createDogGaitEngine, type DebugPoseName, type GaitCommand } from './dogGait';
-import { createDogBehavior, type BallSnapshot, type DogBehaviorState } from './dogBehavior';
+import { createDogBehavior, type BallSnapshot, type DogBehaviorState, type PetInput } from './dogBehavior';
+import type { XZ } from './yard';
 import type { BallBlocker } from './ball';
 import { inDoorSweep as pointInDoorSweep } from './yard';
 
@@ -57,6 +58,29 @@ export interface DogController {
   getMouthBallTransform(outPos: THREE.Vector3, outQuat: THREE.Quaternion): void;
   /** Debug: pin a pose / gait (optionally at a fixed speed & stride phase); null resumes the AI. */
   setDebugPose(pose: DebugPoseName | null, speed?: number, phase?: number): void;
+  /** The pup is at rest and can be stroked. */
+  readonly canPet: boolean;
+  /** Stroke the pup this frame (null: the hand lifted). See DogBehaviorController.setPetting. */
+  setPetting(pet: PetInput | null): void;
+  /** Watch this point for a couple of seconds (the pointer moving near the pup). */
+  setAttention(point: THREE.Vector3 | null): void;
+  /**
+   * Where the pup should bring the ball when it fetches it by itself after being left alone;
+   * return null when there's nowhere in view (it then just waits). Without a provider it never does.
+   */
+  setOfferSpotProvider(fn: ((dogPos: THREE.Vector3) => XZ | null) | null): void;
+  /** World position of the head (between the eyes). */
+  getHeadPosition(out: THREE.Vector3): THREE.Vector3;
+  /** Panting amount 0..1 this frame (0 while carrying the ball). */
+  readonly pantAmount: number;
+  /** Ground speed (m/s). */
+  readonly speed: number;
+  /** A paw touched down (not in debug poses). `speed` is the pup's ground speed. */
+  onFootfall: ((pos: THREE.Vector3, hind: boolean, speed: number) => void) | null;
+  /** A hop landed. */
+  onLand: ((pos: THREE.Vector3) => void) | null;
+  /** Debug: the last gait command (pose weights, petting response). */
+  readonly lastCommand: Readonly<GaitCommand> | null;
   update: (dt: number, elapsed: number, ball?: BallSnapshot, cameraPos?: THREE.Vector3, cb?: DogFetchCallbacks) => void;
 }
 
@@ -102,6 +126,8 @@ const FUR_LOD_LENGTH = 0.022;
 const FUR_LOD_PX_PER_SHELL = 1.25;
 // Switch furred parts to their half-resolution mesh when a coarse lattice cell is below this (px)
 const FUR_COARSE_PX = 1.5;
+// Left alone at rest this long (s), the pup fetches the ball by itself and brings it to the viewer
+const SELF_FETCH_AFTER = 40;
 
 // ---------------------------------------------------------------------------
 // Math / noise helpers
@@ -2214,7 +2240,11 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
 
   const skeleton = createDogSkeleton();
   const gait = createDogGaitEngine();
-  const behavior = createDogBehavior();
+  let offerProvider: ((dogPos: THREE.Vector3) => XZ | null) | null = null;
+  const behavior = createDogBehavior(Math.random, {
+    selfFetchAfter: SELF_FETCH_AFTER,
+    offerSpot: (p) => offerProvider?.(p) ?? null,
+  });
   root.position.copy(behavior.position);
   root.rotation.y = behavior.yaw;
 
@@ -2366,8 +2396,10 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   });
   const catchlightGeo = new THREE.SphereGeometry(EYE_RADIUS * 0.12, 10, 8);
   const catchlightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x6c7078, roughness: 0.2 });
+  const eyes: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeometry, eyeMaterial);
+    eyes.push(eye);
     eye.name = 'DogEye';
     eye.position.set(side * EYE_CENTER[0], EYE_CENTER[1], EYE_CENTER[2]);
     eye.rotation.y = side * 0.3;
@@ -2540,8 +2572,50 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     blockerHasPrev = true;
   };
 
+  // Blinks (every few seconds, sometimes a double) and the contented squint while being stroked.
+  // The eyes sit deep in their sockets, so flattening them reads as the lids closing.
+  let blinkIn = 2 + Math.random() * 3;
+  let blinkT = -1;
+  let doubleBlink = false;
+  const updateEyes = (dt: number, petW: number): void => {
+    let lid = 1;
+    if (blinkT >= 0) {
+      blinkT += dt;
+      const u = blinkT / 0.14;
+      lid = u < 1 ? Math.abs(1 - 2 * u) : 1;
+      if (u >= 1) {
+        blinkT = doubleBlink ? 0 : -1;
+        doubleBlink = false;
+      }
+    } else if ((blinkIn -= dt) <= 0) {
+      blinkIn = 2.2 + Math.random() * 4.5;
+      blinkT = 0;
+      doubleBlink = Math.random() < 0.2;
+    }
+    const open = Math.max(0.08, Math.min(lid, 1 - 0.62 * petW));
+    for (const e of eyes) e.scale.set(1, open, 1);
+  };
+
+  const prevGrounded = [true, true, true, true];
+  let wasJumping = false;
+  const footScratch = new THREE.Vector3();
+  let lastCmd: GaitCommand | null = null;
+
   const syncRig = (cmd: GaitCommand, dt: number, elapsed: number): void => {
+    lastCmd = cmd;
     const diag = gait.update(dt, elapsed, behavior.position, behavior.yaw, cmd, skeleton);
+    if (!debugPose) {
+      for (let c = 0; c < 4; c++) {
+        const down = diag.groundedFeet[c];
+        if (down && !prevGrounded[c] && !diag.jumping && controller.onFootfall) {
+          controller.onFootfall(footScratch.copy(diag.footWorldPos[c]), c === 0 || c === 2, cmd.speed);
+        }
+        prevGrounded[c] = down;
+      }
+      if (wasJumping && !gait.isJumping) controller.onLand?.(footScratch.copy(behavior.position));
+    }
+    wasJumping = gait.isJumping;
+    updateEyes(dt, cmd.petWeight ?? 0);
     root.position.copy(behavior.position);
     root.rotation.y = behavior.yaw;
     headPivot.matrix.copy(skeleton.worldMat[BONE.HEAD_ANCHOR]);
@@ -2557,14 +2631,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     updateBallBlocker(dt);
   };
 
-  // Settle the springs / sit blend so the very first frame shows the familiar seated pup
-  gait.resetFeetToWorld(behavior.position, behavior.yaw);
-  for (let i = 0; i < 40; i++) {
-    const cmd = behavior.update(0.05, i * 0.05, idleBall, gait.isJumping, defaultCam, behaviorCb, gait.poseWeight);
-    syncRig(cmd, 0.05, i * 0.05);
-  }
-
-  return {
+  const controller: DogController = {
     group: root,
     hitTarget: hitProxy,
     triggerHappy() {
@@ -2631,6 +2698,32 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       if (pose) gait.forceDebugPose(pose, speed, phase);
       else gait.clearDebugPose();
     },
+    get canPet() {
+      return !debugPose && behavior.canPet;
+    },
+    setPetting(pet: PetInput | null) {
+      behavior.setPetting(pet);
+    },
+    setAttention(point: THREE.Vector3 | null) {
+      behavior.setAttention(point);
+    },
+    setOfferSpotProvider(fn) {
+      offerProvider = fn;
+    },
+    getHeadPosition(out: THREE.Vector3) {
+      return out.set(0, EYE_CENTER[1], EYE_CENTER[2]).applyMatrix4(headModel.matrixWorld);
+    },
+    get pantAmount() {
+      return lastCmd && !behavior.carryingBall ? lastCmd.pantAmount : 0;
+    },
+    get speed() {
+      return lastCmd?.speed ?? 0;
+    },
+    onFootfall: null,
+    onLand: null,
+    get lastCommand() {
+      return lastCmd;
+    },
     update(dt: number, elapsed: number, ball?: BallSnapshot, cameraPos?: THREE.Vector3, cb?: DogFetchCallbacks) {
       furTime.value = elapsed;
       fetchCb = cb;
@@ -2643,4 +2736,12 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       syncRig(cmd, dt, elapsed);
     },
   };
+
+  // Settle the springs / sit blend so the very first frame shows the familiar seated pup
+  gait.resetFeetToWorld(behavior.position, behavior.yaw);
+  for (let i = 0; i < 40; i++) {
+    const cmd = behavior.update(0.05, i * 0.05, idleBall, gait.isJumping, defaultCam, behaviorCb, gait.poseWeight);
+    syncRig(cmd, 0.05, i * 0.05);
+  }
+  return controller;
 }

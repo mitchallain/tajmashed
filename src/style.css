@@ -102,7 +102,9 @@ body,
 }
 
 /* Only the Show/Hide toggle stays visible while the HUD is hidden */
-.hud-hidden #btn-quality {
+.hud-hidden #btn-quality,
+.hud-hidden #btn-sound,
+.hud-hidden #btn-photo {
   display: none;
 }
 
@@ -207,7 +209,8 @@ body,
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  min-width: 180px;
+  /* 180px minus the day-cycle button beside it, so the HUD keeps its width */
+  min-width: 147px;
   height: 5px;
   border-radius: 999px;
   background: linear-gradient(90deg, #8cc8f8 0%, #f4b66c 52%, #29385f 100%);
@@ -536,6 +539,226 @@ body,
   display: none;
 }
 
+/* Day-cycle play / pause button beside the time slider */
+.cycle-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  /* Overhangs the slider row vertically so the HUD keeps its height */
+  margin: -9px 9px -9px 0;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.cycle-btn:hover {
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.cycle-btn svg {
+  width: 10px;
+  height: 10px;
+  fill: rgba(255, 255, 255, 0.92);
+}
+
+.cycle-btn .ic-pause,
+.cycle-btn.active .ic-play {
+  display: none;
+}
+
+.cycle-btn.active .ic-pause {
+  display: inline;
+}
+
+.cycle-btn.active {
+  background: rgba(246, 213, 146, 0.24);
+  border-color: rgba(246, 213, 146, 0.75);
+}
+
+.cycle-btn:focus-visible,
+.photo-slider:focus-visible {
+  outline: 2px solid rgba(246, 213, 146, 0.85);
+  outline-offset: 2px;
+}
+
+/* Photo mode: the HUD gives way to the photo toolbar */
+.photo-bar[hidden] {
+  display: none;
+}
+
+.photo-mode .hud-title,
+.photo-mode #hud-panel,
+.photo-mode .hud-corner {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.photo-mode .stats-overlay {
+  display: none;
+}
+
+.photo-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  min-width: 150px;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.18));
+  cursor: pointer;
+}
+
+.photo-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #2b323d;
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.4);
+}
+
+.photo-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #2b323d;
+}
+
+.pill-btn.primary {
+  background: rgba(246, 213, 146, 0.92);
+  border-color: transparent;
+  color: #1b150a;
+  font-weight: 600;
+}
+
+.pill-btn.primary:hover {
+  background: rgba(250, 224, 170, 1);
+}
+
+.pill-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.photo-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.photo-flash.go {
+  animation: photo-flash 0.5s ease-out;
+}
+
+@keyframes photo-flash {
+  from {
+    opacity: 0.65;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Attract mode: letterbox bars, a caption, dips to black between shots */
+.letterbox > div {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 15;
+  height: 9vh;
+  background: #000;
+  pointer-events: none;
+  transition: transform 1s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.letterbox > div:first-child {
+  top: 0;
+  transform: translateY(-100%);
+}
+
+.letterbox > div:last-child {
+  bottom: 0;
+  transform: translateY(100%);
+}
+
+.attract .letterbox > div {
+  transform: none;
+}
+
+.attract .hud-title,
+.attract #hud-panel,
+.attract .hud-corner,
+.attract .stats-overlay,
+.attract .toast {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.attract-caption {
+  position: fixed;
+  left: 50%;
+  bottom: calc(4.5vh - 19px);
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  transform: translateX(-50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+  white-space: nowrap;
+}
+
+.attract .attract-caption {
+  opacity: 1;
+  transition: opacity 1.4s ease 0.8s;
+}
+
+.ac-title {
+  font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-size: 1rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(244, 242, 238, 0.92);
+}
+
+.ac-hint {
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  color: rgba(244, 242, 238, 0.55);
+}
+
+.fade-black {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .photo-flash.go {
+    animation: none;
+  }
+  .letterbox > div {
+    transition: none;
+  }
+}
+
 /* Narrow screens (all small-viewport overrides live here, after the rules they override) */
 @media (max-width: 900px) {
   .hud-panel {
@@ -558,5 +781,18 @@ body,
   .hud-corner {
     top: 14px;
     right: 12px;
+  }
+}
+
+/* Phones: the corner buttons wrap under each other rather than run into the title */
+@media (max-width: 560px) {
+  .hud-corner {
+    max-width: calc(100vw - 150px);
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .hud-toggle-btn {
+    padding: 6px 10px;
   }
 }

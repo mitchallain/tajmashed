@@ -5,7 +5,17 @@
 //      └── RETURNING ←─(dropped)── DROP_BALL ←─(2.5–6.5 s)── ZOOMIES ←──────┘
 //
 // Grabbing a loose ball during IDLE / CHASING / RETURNING (or mid-leap, after landing)
-// switches straight to ANTICIPATING wherever the dog is. All randomness flows through an
+// switches straight to ANTICIPATING wherever the dog is.
+//
+// Left alone long enough (opt-in via `selfFetchAfter` + `offerSpot`), the pup fetches the ball by
+// itself and brings it to the viewer:
+//
+//   IDLE_STOOP ─(ignored)→ [LEAP_OFF_STOOP →] CHASING ─(caught)→ DROP_BALL (at the offer spot)
+//      ▲                                                                    │
+//      └──────────── RETURNING ←─(gives up)── BEGGING (sits facing you) ←───┘
+//
+// While sitting at rest (IDLE_STOOP / BEGGING) it can be stroked (setPetting): the ears relax, the
+// eyes squint, and brisk rubbing of the body sets off a scratch-reflex kick. All randomness flows through an
 // injectable RNG so rounds are reproducible in tests yet never canned in the browser.
 //
 // The controller owns the dog's root (world position on the walkable surface + yaw) and emits
@@ -29,7 +39,32 @@ import {
   type XZ,
 } from './yard.ts';
 
-export type DogBehaviorState = 'IDLE_STOOP' | 'ANTICIPATING' | 'LEAP_OFF_STOOP' | 'CHASING' | 'ZOOMIES' | 'DROP_BALL' | 'RETURNING';
+export type DogBehaviorState =
+  | 'IDLE_STOOP'
+  | 'ANTICIPATING'
+  | 'LEAP_OFF_STOOP'
+  | 'CHASING'
+  | 'ZOOMIES'
+  | 'DROP_BALL'
+  | 'RETURNING'
+  | 'BEGGING';
+
+/** A stroke of the pointer over the pup (see setPetting). */
+export interface PetInput {
+  /** World point under the pointer. */
+  hand: THREE.Vector3;
+  /** On the head (ears / crown / cheeks) rather than the body. */
+  onHead: boolean;
+  /** Stroke speed: 0 a resting hand, 1 brisk rubbing. */
+  rub: number;
+}
+
+export interface DogBehaviorOptions {
+  /** Seconds left alone at rest before the pup fetches the ball by itself (default: never). */
+  selfFetchAfter?: number;
+  /** Where to bring the ball (in view of the camera), or null if there's nowhere sensible. */
+  offerSpot?: (dogPos: THREE.Vector3) => XZ | null;
+}
 
 export interface BallSnapshot {
   state: BallState;
@@ -54,6 +89,14 @@ export interface DogBehaviorController {
    * pup is nudged aside instead of jumping). setDoorsOpen sets it to 0 / 1; call this afterwards.
    */
   setDoorSwing(amount: number): void;
+  /** The pup can be stroked right now (at rest, not mid-hop, not carrying the ball). */
+  readonly canPet: boolean;
+  /** Smoothed petting response 0..1. */
+  readonly petWeight: number;
+  /** Call every frame while the pointer strokes the pup; null when the hand lifts. */
+  setPetting(pet: PetInput | null): void;
+  /** Something to watch for a couple of seconds (the pointer moving near the pup); null clears it. */
+  setAttention(point: THREE.Vector3 | null): void;
   triggerHappy(): void;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
@@ -118,7 +161,7 @@ function onStep(p: THREE.Vector3): boolean {
   return (s === 'stepHigh' || s === 'stepLow') && p.y > SHED.brickTopY + 0.05;
 }
 
-export function createDogBehavior(rng: () => number = Math.random): DogBehaviorController {
+export function createDogBehavior(rng: () => number = Math.random, opts: DogBehaviorOptions = {}): DogBehaviorController {
   const position = new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z);
   let yaw = REST_YAW_STEP;
   let state: DogBehaviorState = 'IDLE_STOOP';
@@ -181,6 +224,35 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   let turnVel = 0;
   let turnedThisFrame = false;
 
+  // Petting
+  let petting = false;
+  const petHand = new THREE.Vector3();
+  let petOnHead = false;
+  let petRub = 0;
+  let petTime = 0;
+  let petW = 0;
+  /** Brisk body rubbing time (the scratch reflex needs a second or so of it). */
+  let rubTime = 0;
+  let kickW = 0;
+  let kickSide = 1;
+  /** Smoothed side of the hand (+1 the dog's left) for leaning the head into it. */
+  let handSide = 0;
+
+  // Attention (the pointer moving near the pup)
+  let attentionLeft = 0;
+  const attention = new THREE.Vector3();
+
+  // Fetching by itself and offering the ball to the viewer
+  const selfFetchAfter = opts.selfFetchAfter ?? Infinity;
+  let ignoredFor = 0;
+  let selfFetch = false;
+  let offering = false;
+  const offerSpot = { x: 0, z: 0 };
+  let begLeft = 0;
+  let begPoseTimer = 0;
+  let begPoseLeft = 0;
+  let begPose: 'tap' | 'bow' = 'tap';
+
   const cmd: GaitCommand = {
     speed: 0,
     yawRate: 0,
@@ -191,6 +263,10 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     headLookWorld: null,
     jawOpenRad: 0,
     pantAmount: 0,
+    petWeight: 0,
+    kickWeight: 0,
+    kickSide: 1,
+    headTilt: 0,
   };
   const look = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -385,6 +461,17 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     enter('RETURNING');
   };
 
+  /** Where to bring the ball, from the caller's camera-aware picker (copied into offerSpot). */
+  const planOffer = (): boolean => {
+    const s = opts.offerSpot?.(position) ?? null;
+    if (!s || !Number.isFinite(s.x) || !Number.isFinite(s.z)) return false;
+    offerSpot.x = s.x;
+    offerSpot.z = s.z;
+    return true;
+  };
+
+  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING') && jumpLeft <= 0 && !carrying;
+
   const settle = (): void => {
     enter('IDLE_STOOP');
     speed = 0;
@@ -414,7 +501,52 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     setDoorSwing(amount: number) {
       doorSwing = Number.isFinite(amount) ? clamp(amount, 0, 1) : doorsOpen ? 1 : 0;
     },
+    get canPet() {
+      return atRest();
+    },
+    get petWeight() {
+      return petW;
+    },
+    setPetting(pet: PetInput | null) {
+      if (pet && atRest() && [pet.hand.x, pet.hand.y, pet.hand.z, pet.rub].every(Number.isFinite)) {
+        if (!petting) {
+          petting = true;
+          petTime = 0;
+          rubTime = 0;
+        }
+        petHand.copy(pet.hand);
+        petOnHead = pet.onHead;
+        petRub = clamp(pet.rub, 0, 1);
+        ignoredFor = 0;
+        happyTimer = 0;
+        return;
+      }
+      if (!petting) return;
+      petting = false;
+      // A good long scratch ends in a happy little "more please!" wiggle
+      if (petTime > 1.2 && state === 'IDLE_STOOP') {
+        happyTimer = 1.5;
+        happyKind = 'wiggle';
+      }
+      petTime = 0;
+    },
+    setAttention(point: THREE.Vector3 | null) {
+      if (point && Number.isFinite(point.x) && Number.isFinite(point.y) && Number.isFinite(point.z)) {
+        attention.copy(point);
+        attentionLeft = 2.2;
+        ignoredFor = 0;
+      } else {
+        attentionLeft = 0;
+      }
+    },
     triggerHappy() {
+      ignoredFor = 0;
+      if (state === 'BEGGING') {
+        begPose = 'tap';
+        begPoseLeft = 1.6;
+        excitement = 1;
+        return;
+      }
       if (state === 'ZOOMIES') {
         if (jumpLeft <= 0 && rng() < 0.6) {
           maneuver = 'joyHop';
@@ -435,7 +567,10 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       excitement = Math.max(excitement, 0.9);
     },
     onBallDragStart(ballPos: THREE.Vector3) {
+      ignoredFor = 0;
       if (carrying) return;
+      selfFetch = false;
+      offering = false;
       pendingRelease = false;
       posing = false;
       enter('ANTICIPATING');
@@ -444,7 +579,10 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       dropTarget = null;
     },
     onBallReleased(ballPos: THREE.Vector3) {
+      ignoredFor = 0;
       if (carrying) return;
+      selfFetch = false;
+      offering = false;
       void ballPos;
       excitement = 1;
       if (jumpLeft > 0) {
@@ -483,6 +621,25 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       pantTimer = Math.max(0, pantTimer - dt);
       yawRate *= Math.exp(-6 * dt);
       turnedThisFrame = false;
+      attentionLeft = Math.max(0, attentionLeft - dt);
+
+      // Petting response: ears back, squint, lean into the hand; brisk rubbing of the body for a
+      // second or so sets off the scratch reflex on that side
+      if (petting && !atRest()) petting = false;
+      if (petting) petTime += dt;
+      petW += ((petting ? 1 : 0) - petW) * (1 - Math.exp(-(petting ? 4 : 2.5) * dt));
+      const dxh = petHand.x - position.x;
+      const dzh = petHand.z - position.z;
+      const lateral = dxh * Math.cos(yaw) - dzh * Math.sin(yaw);
+      if (petting) handSide += (clamp(lateral / 0.08, -1, 1) - handSide) * (1 - Math.exp(-3 * dt));
+      const brisk = petting && !petOnHead && petRub > 0.35;
+      if (brisk && rubTime < 0.2) kickSide = lateral >= 0 ? 1 : -1;
+      rubTime = brisk ? rubTime + dt : Math.max(0, rubTime - 2 * dt);
+      kickW += ((rubTime > 1.1 ? 1 : 0) - kickW) * (1 - Math.exp(-8 * dt));
+      cmd.petWeight = petW;
+      cmd.kickWeight = kickW;
+      cmd.kickSide = kickSide;
+      cmd.headTilt = petW * handSide * (petOnHead ? 0.26 : 0.12);
 
       // Reset command
       cmd.sitWeight = 0;
@@ -536,6 +693,28 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           const restErr = turnToward(restYaw(), 2.8, dt);
           if (sitting ? restErr > 0.35 : restErr < 0.04) sitting = !sitting;
           cmd.sitWeight = sitting ? 1 : 0;
+          // Left alone for a long while: go and get the ball, and bring it over
+          if (!petting && happyTimer <= 0 && jumpLeft <= 0) ignoredFor += dt;
+          if (ignoredFor > selfFetchAfter) {
+            const bs = getYardSurface(ball.pos.x, ball.pos.z).surface;
+            const ballOnSteps = bs === 'stepHigh' || bs === 'stepLow';
+            const still = ball.state === 'free' && ball.vel.lengthSq() < 0.01;
+            if (still && !ballOnSteps && planOffer() && Math.hypot(ball.pos.x - offerSpot.x, ball.pos.z - offerSpot.z) > 1.2) {
+              ignoredFor = 0;
+              selfFetch = true;
+              chaseTime = 0;
+              perchTime = 0;
+              eagerness = 0.42;
+              excitement = 0.8;
+              enter(onStep(position) ? 'LEAP_OFF_STOOP' : 'CHASING');
+              break;
+            }
+            // Nothing to fetch (or nowhere to bring it): look again in a while
+            ignoredFor = selfFetchAfter * 0.6;
+          }
+          if (petting) {
+            excitement = lerp(excitement, 0.65, 1 - Math.exp(-2 * dt));
+          }
           if (happyTimer > 0) {
             if (happyKind === 'wiggle') {
               cmd.sitWeight = 0;
@@ -561,6 +740,54 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             }
           }
           cmd.headLookWorld = glanceAtCamera ? look.copy(cameraPos) : look.copy(glanceTarget);
+          // Blissful gaze up at you while stroked; otherwise watch the pointer moving nearby
+          if (petting) {
+            cmd.headLookWorld = look.copy(cameraPos);
+            cmd.pantAmount = Math.max(cmd.pantAmount, 0.5 * petW);
+          } else if (attentionLeft > 0) {
+            cmd.headLookWorld = look.copy(attention);
+          }
+          break;
+        }
+
+        case 'BEGGING': {
+          // Sitting in front of the viewer with the ball at its feet, hoping for a throw
+          brake(dt);
+          begLeft -= dt;
+          excitement = lerp(excitement, petting ? 0.65 : 0.85, 1 - Math.exp(-2 * dt));
+          const cy = Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z);
+          const err = turnToward(cy, 3, dt);
+          if (sitting ? err > 0.5 : err < 0.06) sitting = !sitting;
+          cmd.sitWeight = sitting ? 1 : 0;
+          if (!petting) {
+            begPoseTimer -= dt;
+            if (begPoseTimer <= 0) {
+              begPoseTimer = 4 + rng() * 4;
+              begPose = rng() < 0.6 ? 'tap' : 'bow';
+              begPoseLeft = 1.3;
+            }
+          }
+          if (begPoseLeft > 0 && !petting) {
+            begPoseLeft -= dt;
+            if (begPose === 'tap') {
+              cmd.sitWeight = 0;
+              cmd.tippyTapWeight = 1;
+            } else if (err < 0.2) {
+              cmd.sitWeight = 0;
+              cmd.playBowWeight = 1;
+            }
+          }
+          // Gaze: mostly you, with glances down at the ball
+          glanceTimer -= dt;
+          if (glanceTimer <= 0) {
+            glanceTimer = 1.4 + rng() * 2;
+            glanceAtCamera = rng() < 0.7;
+          }
+          const ballHere = ball.state === 'free' && Math.hypot(ball.pos.x - position.x, ball.pos.z - position.z) < 2;
+          cmd.headLookWorld = glanceAtCamera || !ballHere ? look.copy(cameraPos) : look.copy(ball.pos);
+          if (attentionLeft > 0 && !petting) cmd.headLookWorld = look.copy(attention);
+          cmd.pantAmount = Math.max(cmd.pantAmount, petting ? 0.5 * petW : 0.45);
+          if (begLeft <= 0 || !ballHere) beginReturn(true);
           break;
         }
 
@@ -697,6 +924,8 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           if ((mouthD < reach && low) || (chaseTime > 10 && mouthD < 0.6)) {
             carrying = true;
             cb.onCatchBall();
+            const bringIt = selfFetch && planOffer();
+            selfFetch = false;
             if (onStep(position)) {
               // Caught up on the steps: hop down to the front before tearing off (ground steering
               // never runs on the treads)
@@ -704,10 +933,20 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
               const to = groundSpot(front.x, front.z + 0.1, new THREE.Vector3());
               startJump(cb, to, position.y + 0.15, 0.3 + 0.1 * Math.hypot(to.x - position.x, to.z - position.z), null);
             }
-            startZoomies();
+            if (bringIt) {
+              // Fetched by itself: trot it over to the viewer instead of the victory lap
+              offering = true;
+              enter('DROP_BALL');
+              dropTarget = { x: offerSpot.x, z: offerSpot.z };
+              dropPhase = 0;
+              dropTimer = 0;
+            } else {
+              startZoomies();
+            }
           } else if (chaseTime > 12 && !onStep(position)) {
             // Out of reach (e.g. tucked under an open door beside the steps): give up and head
             // home rather than circling forever; grabbing the ball again starts a new round
+            selfFetch = false;
             beginReturn(false);
             break;
           }
@@ -776,9 +1015,11 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
           } else if (dropPhase === 1) {
             brake(dt);
             dropTimer += dt;
+            // Bringing it to the viewer: turn to face them first, so the ball rolls their way
+            const facing = offering ? turnToward(Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z), 4, dt) < 0.3 : true;
             // Dip the head toward the ground just ahead
             cmd.headLookWorld = look.set(position.x + fwdX() * 0.45, position.y - 0.1, position.z + fwdZ() * 0.45);
-            if (dropTimer >= 0.28) {
+            if (dropTimer >= 0.28 && facing) {
               carrying = false;
               cmd.jawOpenRad = 0.7;
               cb.onDropBall(mouthPos(tmp).clone(), { x: fwdX(), z: fwdZ() });
@@ -791,7 +1032,20 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
             cmd.jawOpenRad = Math.max(0, 0.45 * (1 - dropTimer / 0.22));
             cmd.headLookWorld = look.copy(ball.pos);
             excitement = 1;
-            if (dropTimer >= 0.22) beginReturn(false);
+            if (dropTimer >= 0.22) {
+              if (offering) {
+                offering = false;
+                enter('BEGGING');
+                sitting = false;
+                begLeft = 18 + rng() * 10;
+                begPoseTimer = 2 + rng() * 2;
+                begPoseLeft = 0;
+                glanceTimer = 1;
+                glanceAtCamera = true;
+              } else {
+                beginReturn(false);
+              }
+            }
           }
           break;
         }
@@ -856,7 +1110,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
       if (burstTimer > 0) excitement = 1;
       cmd.speed = speed;
       cmd.yawRate = yawRate;
-      cmd.sitWeight = state === 'IDLE_STOOP' ? cmd.sitWeight : 0;
+      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' ? cmd.sitWeight : 0;
       cmd.excitement = excitement;
       return cmd;
     },

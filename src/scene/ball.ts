@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import type { TextureBundle } from './textures.ts';
 import { SHED } from './dimensions.ts';
-import { clampToYard, getYardSurface, pushOutOfDoorSwings, resolveYardCollision, YARD_BOUNDS, type DoorState } from './yard.ts';
+import { clampToYard, getYardSurface, pushOutOfDoorSwings, resolveYardCollision, YARD_BOUNDS, type DoorState, type SurfaceKind } from './yard.ts';
 
 export type BallState = 'free' | 'dragging' | 'carried';
 
@@ -62,7 +62,12 @@ export interface BallPhysics {
   lastDragMoveAt: number;
   /** Door swing amount seen by the previous physics step (opening doors shove the ball). */
   doorSwing?: number;
+  /** Called on each bounce with the impact speed (m/s) and what was hit. */
+  onImpact?: ((speed: number, surface: BallImpactSurface) => void) | null;
 }
+
+/** What the ball bounced on: a walkable surface, a step riser / wall / fence, or the dog. */
+export type BallImpactSurface = SurfaceKind | 'wall' | 'dog';
 
 export interface BallController {
   group: THREE.Group;
@@ -86,6 +91,8 @@ export interface BallController {
   dropFromMouth(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   dropAt(x: number, z: number, height?: number): void;
   update(dt: number, doors: DoorState, blockers?: readonly BallBlocker[]): void;
+  /** Bounce events of the free ball (for sound). */
+  onImpact: ((speed: number, surface: BallImpactSurface, pos: THREE.Vector3) => void) | null;
 }
 
 /**
@@ -139,8 +146,9 @@ export function dragLiftFor(cameraY: number, surfaceY: number): number {
 }
 
 /** Push the ball out of a moving blocker (the dog) and bounce it off, picking up its velocity. */
-function collideBlocker(p: THREE.Vector3, v: THREE.Vector3, b: BallBlocker): void {
-  if (p.y + BALL_RADIUS <= b.minY || p.y - BALL_RADIUS >= b.maxY) return;
+/** Returns the closing speed of the hit (m/s), 0 when there was none. */
+function collideBlocker(p: THREE.Vector3, v: THREE.Vector3, b: BallBlocker): number {
+  if (p.y + BALL_RADIUS <= b.minY || p.y - BALL_RADIUS >= b.maxY) return 0;
   const sx = b.bx - b.ax;
   const sz = b.bz - b.az;
   const l2 = sx * sx + sz * sz;
@@ -151,7 +159,7 @@ function collideBlocker(p: THREE.Vector3, v: THREE.Vector3, b: BallBlocker): voi
   const dz = p.z - cz;
   const d = Math.hypot(dx, dz);
   const min = b.radius + BALL_RADIUS;
-  if (!(d < min)) return;
+  if (!(d < min)) return 0;
   let nx = 0;
   let nz = 1;
   if (d > 1e-6) {
@@ -175,7 +183,9 @@ function collideBlocker(p: THREE.Vector3, v: THREE.Vector3, b: BallBlocker): voi
       v.x *= MAX_KICK_SPEED / sp;
       v.z *= MAX_KICK_SPEED / sp;
     }
+    return -rvn;
   }
+  return 0;
 }
 
 const _axis = new THREE.Vector3();
@@ -221,6 +231,7 @@ export function stepBallPhysics(phys: BallPhysics, dt: number, doors: DoorState,
     if (newSurf > oldSurf + 0.01 && p.y - BALL_RADIUS < newSurf - 0.004) {
       const xRaises = getYardSurface(p.x, oldZ).y > oldSurf + 0.01;
       const zRaises = getYardSurface(oldX, p.z).y > oldSurf + 0.01;
+      phys.onImpact?.(Math.hypot(v.x, v.z), 'wall');
       if (xRaises || !zRaises) {
         p.x = oldX;
         v.x = -v.x * WALL_RESTITUTION;
@@ -238,11 +249,17 @@ export function stepBallPhysics(phys: BallPhysics, dt: number, doors: DoorState,
       p.z = res.z;
       const vn = v.x * res.nx + v.z * res.nz;
       if (vn < 0) {
+        if (vn < -0.2) phys.onImpact?.(-vn, 'wall');
         v.x -= (1 + WALL_RESTITUTION) * vn * res.nx;
         v.z -= (1 + WALL_RESTITUTION) * vn * res.nz;
       }
     }
-    if (blockers) for (const b of blockers) collideBlocker(p, v, b);
+    if (blockers) {
+      for (const b of blockers) {
+        const hit = collideBlocker(p, v, b);
+        if (hit > 0.3) phys.onImpact?.(hit, 'dog');
+      }
+    }
 
     // Ground contact
     const surf = getYardSurface(p.x, p.z);
@@ -253,6 +270,7 @@ export function stepBallPhysics(phys: BallPhysics, dt: number, doors: DoorState,
       p.y = groundY;
       if (v.y < 0) {
         if (-v.y > MIN_BOUNCE_SPEED) {
+          phys.onImpact?.(-v.y, surf.surface);
           v.y = -v.y * (lawn ? 0.48 : 0.64);
           // Impact scrubs a little horizontal speed (more on grass)
           const scrub = lawn ? 0.9 : 0.96;
@@ -423,9 +441,10 @@ export function createBall(textures: TextureBundle): BallController {
     phys.state = 'free';
   };
 
-  return {
+  const controller: BallController = {
     group,
     hitTarget: mesh,
+    onImpact: null,
     get state() {
       return phys.state;
     },
@@ -617,4 +636,6 @@ export function createBall(textures: TextureBundle): BallController {
       }
     },
   };
+  phys.onImpact = (speed, surface) => controller.onImpact?.(speed, surface, phys.pos);
+  return controller;
 }

@@ -9,7 +9,8 @@ export interface LightingController {
   getEnvironmentIntensity: () => number;
   /** Suggested bloom strength for the current time of day */
   getBloomStrength: () => number;
-  update: (elapsed: number) => void;
+  /** `minBakeInterval`: seconds between sky IBL re-bakes while the time of day keeps changing. */
+  update: (elapsed: number, minBakeInterval?: number) => void;
 }
 
 const SKY_VERT = /* glsl */ `
@@ -297,9 +298,9 @@ export function createLighting(
     getBloomStrength() {
       return THREE.MathUtils.lerp(0.05, 0.22, THREE.MathUtils.smoothstep(currentT, 0.5, 0.9));
     },
-    update(elapsed: number) {
+    update(elapsed: number, minBakeInterval = 0.12) {
       // Re-bake the sky IBL at most ~8x per second while the time slider moves
-      if (envDirty && elapsed - lastEnvBake > 0.12) {
+      if (envDirty && elapsed - lastEnvBake > minBakeInterval) {
         bakeEnvironment();
         lastEnvBake = elapsed;
       }

@@ -32,13 +32,13 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/ball.ts` | `BallController` (`'free' \| 'dragging' \| 'carried'`), drag-plane projection, flick/tap handling, analytic bounce/roll physics, drop guide meshes |
 | `src/scene/dogSkeleton.ts` | 25 body + 2 head/jaw bones, rest landmarks, analytic skin weights, FK + bone matrices, two-bone leg IK (`solveLeg`), sit / stand / play-bow poses, head landmarks (`EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `JAW_HINGE`) |
 | `src/scene/dogGait.ts` | Gait oscillator (walk/trot/canter/rotary gallop), stance foot locking + swing arcs, jumps, tippy-taps, tail/ear/tag springs, jaw/pant |
-| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG |
+| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself |
 | `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
-| `src/main.ts` | Pointer capture + OrbitControls handoff, dog ↔ ball ↔ doors frame sync, `?debug` harness |
+| `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors frame sync, offer-spot picker, `?debug` harness |
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
 explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
-(`nix develop --command npm test`, 44 tests across all suites).
+(`nix develop --command npm test`, 50 tests across all suites).
 
 ## World facts (Y-up, metres)
 
@@ -94,6 +94,9 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   dropped from the mouth isn't kicked; catches happen before the body reaches the ball.
 - **Picking:** when the dog's hit box is hit first, a ball hit ≤ 0.3 m behind it still wins
   (`hitInteractive` in `main.ts`), so a ball lying right beside the dog can be grabbed.
+- **Impacts:** `BallPhysics.onImpact(speed, surface)` fires on each ground bounce (the surface
+  kind), riser / wall / fence hit (`'wall'`, closing speed > 0.2 m/s) and dog hit (`'dog'`,
+  > 0.3 m/s). `BallController.onImpact` adds the position; `main.ts` feeds it to the soundscape.
 
 ## Dog rig
 
@@ -154,6 +157,14 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   along the model frame).
 - Ballistic jumps from exact `from → to` targets (stoop leaps, step hops, pounces). Springs are
   sub-stepped (≤ 16 ms) and NaN-guarded; everything stays finite at `dt = 0.05` with 180° turns.
+- **Petting inputs** (optional `GaitCommand` fields): `petWeight` sweeps the ears back (+0.5 rad
+  on the ear spring), `headTilt` rolls the head toward the hand, and `kickWeight` / `kickSide`
+  drive the scratch reflex: one hind paw lifts ~5 cm and paddles forward at 7 Hz. Like the tippy
+  taps it rides on top of the posed / planted paw and is never written back. `dog.ts` squints the
+  eyes with `petWeight` (the eyes are flattened in their sockets; the same trick blinks them every
+  2–7 s).
+- **Footfall events:** `dog.onFootfall(pos, hind, speed)` fires when a paw's `groundedFeet` flag
+  goes false → true (not in debug poses), `dog.onLand(pos)` when a hop ends.
 
 ## Fetch behavior (`dogBehavior.ts`)
 
@@ -161,6 +172,10 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
 IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─catch→ ZOOMIES (2.5–6.5 s)
      ▲                                                                       │
      └──────────── RETURNING ◄──────────── DROP_BALL ◄───────────────────────┘
+
+IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_BALL (offer spot) → BEGGING
+     ▲                                                                                  │
+     └───────────────────── RETURNING (slow amble) ◄── 18–28 s, or ball > 2 m away ─────┘
 ```
 
 - Grabbing a free ball during IDLE, CHASING or RETURNING goes straight to ANTICIPATING; a release
@@ -197,6 +212,29 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
   `ASIDE_POS` is brisk (turn 9 rad/s, ≤ 0.3 s, 0.42 s hop), so the doors start ~0.4–0.5 s after
   the click and the leaf never passes through the pup. `ASIDE_POS` lies behind the open right
   leaf, outside its sweep.
+- **Petting** (`setPetting({ hand, onHead, rub })` every frame while stroking, `null` to end):
+  only at rest (`canPet`: IDLE_STOOP or BEGGING, not mid-hop, not carrying). `petWeight` eases in
+  (4 s⁻¹) and out (2.5 s⁻¹); the pup keeps its sit, gazes up at the camera, pants (≥ 0.5 · petW)
+  and wags at excitement 0.65. Brisk body rubbing (`rub > 0.35`, not on the head) for 1.1 s sets
+  off the scratch reflex on the hand's side; head scratches never kick. A stroke longer than
+  1.2 s ends in a short happy wiggle. In `main.ts` a press on the resting pup disables orbiting;
+  held 0.18 s or moved ≥ 6 px it becomes a stroke (rub = pointer speed / 700 px/s, smoothed), a
+  quick tap stays a click (`triggerHappy`). "On the head" = the pointer ray passes within 0.11 m
+  of `getHeadPosition()`.
+- **Attention:** `setAttention(point)` (the pointer moving within 0.8 m of the head, hover only)
+  makes the idle / begging pup watch that point for 2.2 s.
+- **Fetching by itself** (opt-in: `createDogBehavior(rng, { selfFetchAfter, offerSpot })`; `dog.ts`
+  passes 40 s and `dog.setOfferSpotProvider`). Time at rest without interaction (petting,
+  clicks, grabs and attention reset it) past `selfFetchAfter` sends the pup after a still, free
+  ball that isn't on the steps, at a trot (eagerness 0.42), if `offerSpot()` returns a spot more
+  than 1.2 m from the ball; otherwise it looks again 16 s later. On the catch it carries the ball
+  to the offer spot (re-picked at the catch), turns to face the camera, drops it so it rolls
+  toward the viewer, then BEGGING: sits facing the camera, glances between you and the ball,
+  tippy-taps or bows every 4–8 s. A grab starts a normal round; ignored for 18–28 s (or the ball
+  ends up > 2 m away) it ambles home. `main.ts` picks the spot: the nearest lawn / brick-apron
+  point that shows in the lower middle of the frame (NDC y −0.66 … −0.22, |x| ≤ 0.6), clear of
+  obstacles, off the steps, 1.4–10 m from the camera; none from inside / behind the shed, above
+  7 m, in photo mode or in attract mode. From the close pup camera there is no such spot.
 - Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
@@ -204,7 +242,8 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 ## Debug & verification
 
 - `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`,
-  `getSettings()`)
+  `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `setCycling(on)`, `setTimeOfDay(t)`,
+  `pickOfferSpot()`; `dog.lastCommand` shows the gait command, incl. the petting fields)
   and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`, `startDrag(x, z)`, `moveDrag(x, z)`,
   `release()`, `setDebugPose(pose, speed?, phase?)` (`sit|stand|playBow|walk|trot|canter|gallop|jump`),
   `getDrawCalls()`.

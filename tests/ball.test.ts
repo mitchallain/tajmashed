@@ -186,4 +186,26 @@ describe('ball drag projection and kinematics', () => {
     stepBallPhysics(under, 1 / 60, false, [{ ...dog, ax: 0.9, bx: 1.2, minY: 0.2, maxY: 0.6 }]);
     assert.ok(Math.abs(under.pos.x - 1.0) < 1e-6 && Math.abs(under.pos.z - 5.0) < 1e-6);
   });
+
+  it('reports bounces with their speed and surface (for sound), and nothing once at rest', () => {
+    const hits: [number, string][] = [];
+    const lawn = makePhys(-1.35, BALL_DRAG_Y, 4.3, 0, 0, 0);
+    lawn.onImpact = (speed, surface) => hits.push([speed, surface]);
+    for (let i = 0; i < 240; i++) stepBallPhysics(lawn, 1 / 60, false);
+    assert.ok(hits.length >= 2, `${hits.length} bounces`);
+    assert.ok(hits.every(([, s]) => s === 'lawn'));
+    // First impact: dropped from the drag height
+    const expect = Math.sqrt(2 * 9.81 * (BALL_DRAG_Y - BALL_RADIUS));
+    assert.ok(Math.abs(hits[0][0] - expect) < 0.15, `first impact ${hits[0][0]} vs ${expect}`);
+    for (let i = 1; i < hits.length; i++) assert.ok(hits[i][0] < hits[i - 1][0], 'bounces die down');
+    const n = hits.length;
+    for (let i = 0; i < 120; i++) stepBallPhysics(lawn, 1 / 60, false);
+    assert.equal(hits.length, n);
+
+    const wallHits: string[] = [];
+    const wall = makePhys(0, BALL_RADIUS, SHED.halfD + 0.6, 0, 0, -3);
+    wall.onImpact = (_speed, surface) => wallHits.push(surface);
+    for (let i = 0; i < 60; i++) stepBallPhysics(wall, 1 / 60, false);
+    assert.ok(wallHits.includes('wall'), wallHits.join(','));
+  });
 });

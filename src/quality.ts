@@ -5,6 +5,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { QualitySettings, ShadowMode } from './settings';
+import { DofPass } from './dofPass';
 
 const SHADOW_MAP_SIZE: Record<Exclude<ShadowMode, 'off'>, number> = {
   low: 1024,
@@ -119,6 +120,14 @@ export class QualityManager {
 
   private gtaoPass: GTAOPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private dofPass: DofPass | null = null;
+  private dofOn = false;
+  /** Half-resolution AO upsamples against the full-resolution scene depth. */
+  private aoWantsDepth = false;
+  /** The composer target the RenderPass drew the scene (and its depth) into this frame. */
+  private sceneTarget: THREE.WebGLRenderTarget | null = null;
+  /** Pixel ratio forced for a high-resolution capture. */
+  private capturePr: number | null = null;
   private bloomStrength = 0.08;
   private aoScale = 1;
 
@@ -161,7 +170,13 @@ export class QualityManager {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 0 });
     this.composer = new EffectComposer(this.renderer, target);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    const renderPass = new RenderPass(this.scene, this.camera);
+    const baseRenderPass = renderPass.render.bind(renderPass);
+    renderPass.render = (renderer, writeBuffer, readBuffer, ...rest: unknown[]) => {
+      this.sceneTarget = readBuffer;
+      (baseRenderPass as (...a: unknown[]) => void)(renderer, writeBuffer, readBuffer, ...rest);
+    };
+    this.composer.addPass(renderPass);
     this.composer.addPass(new OutputPass());
   }
 
@@ -190,7 +205,75 @@ export class QualityManager {
     if (this.bloomPass) this.bloomPass.strength = strength;
   }
 
+  /**
+   * Photo-mode depth of field. `focus` is the distance along the view axis (m), `aperture` the
+   * blur amount 0..1. Only built and run while on.
+   */
+  setDof(on: boolean, focus = 4, aperture = 0.5): void {
+    if (on && !this.dofPass) {
+      this.dofPass = new DofPass(this.camera, () => this.sceneTarget?.depthTexture ?? null);
+      const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+      this.dofPass.setSize(size.x, size.y);
+      const bloomAt = this.bloomPass ? this.composer.passes.indexOf(this.bloomPass) : -1;
+      this.composer.insertPass(this.dofPass, bloomAt >= 0 ? bloomAt : this.composer.passes.length - 1);
+    }
+    if (this.dofPass) {
+      this.dofPass.enabled = on;
+      this.dofPass.focus = focus;
+      this.dofPass.aperture = aperture;
+    }
+    if (on !== this.dofOn) {
+      this.dofOn = on;
+      this.syncSceneDepth();
+    }
+  }
+
+  /**
+   * Render one frame at up to `maxLongSide` pixels on the long side (at least the current
+   * resolution) and encode it as a PNG. MSAA is dropped for very large frames: the extra
+   * resolution antialiases anyway, and the multisampled HDR targets would need hundreds of MB.
+   */
+  async capture(
+    maxLongSide = 3840,
+    /** Called with the capture's drawing-buffer height before it renders (e.g. to pick LODs for it). */
+    beforeRender?: (heightPx: number) => void
+  ): Promise<{ blob: Blob; width: number; height: number } | null> {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const gl = this.gl;
+    const limit = Math.min(maxLongSide, gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number, this.renderer.capabilities.maxTextureSize);
+    const current = this.pixelRatio;
+    const pr = Math.max(current, Math.min(limit / Math.max(w, h), current * 3));
+    const canvas = this.renderer.domElement;
+    let encoded: Promise<Blob | null>;
+    let width = 0;
+    let height = 0;
+    this.capturePr = pr;
+    try {
+      if (this.settings.antialias > 0 && w * h * pr * pr > 6e6) this.setMsaa(0);
+      this.resize();
+      beforeRender?.(canvas.height);
+      this.renderer.info.reset();
+      if (this.renderer.shadowMap.enabled && this.sun.intensity > SHADOW_MIN_SUN_INTENSITY) this.renderer.shadowMap.needsUpdate = true;
+      this.composer.render(0);
+      width = canvas.width;
+      height = canvas.height;
+      // toBlob snapshots the drawing buffer synchronously; only the PNG encoding is async
+      encoded = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    } finally {
+      this.capturePr = null;
+      this.setMsaa(this.settings.antialias);
+      this.resize();
+      // The capture frame is not a measure of normal frame times
+      this.frameEma = (SLOW_FRAME_MS + FAST_FRAME_MS) * 0.5;
+      this.sinceChange = 0;
+    }
+    const blob = await encoded;
+    return blob ? { blob, width, height } : null;
+  }
+
   get pixelRatio(): number {
+    if (this.capturePr !== null) return this.capturePr;
     const base = Math.min(window.devicePixelRatio || 1, this.settings.maxPixelRatio);
     const pr = base * (this.settings.adaptiveResolution ? this.scale : 1);
     return Math.max(Math.min(base, MIN_PIXEL_RATIO), pr);
@@ -328,11 +411,13 @@ export class QualityManager {
   private setAo(mode: QualitySettings['ambientOcclusion']): void {
     if (mode === 'off') {
       if (this.gtaoPass) this.gtaoPass.enabled = false;
-      this.setSceneDepthTexture(false);
+      this.aoWantsDepth = false;
+      this.syncSceneDepth();
       return;
     }
     this.aoScale = mode === 'half' ? 0.5 : 1;
-    this.setSceneDepthTexture(this.aoScale < 1);
+    this.aoWantsDepth = this.aoScale < 1;
+    this.syncSceneDepth();
     if (!this.gtaoPass) this.gtaoPass = this.createGtao();
     this.gtaoPass.enabled = true;
     // The denoise radius is in AO-target texels: halve it at half resolution to keep the same
@@ -428,6 +513,10 @@ export class QualityManager {
     // Keep pass order: Render -> GTAO -> Bloom -> Output
     this.composer.insertPass(pass, 1);
     return pass;
+  }
+
+  private syncSceneDepth(): void {
+    this.setSceneDepthTexture(this.aoWantsDepth || this.dofOn);
   }
 
   /** Attach (or drop) a depth texture on the composer targets so passes can read scene depth. */
