@@ -4,6 +4,7 @@ import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { mergeStaticMeshes } from './merge';
+import { installInteriorLightMask, setInteriorLightDoorOpening } from './interiorLightMask';
 
 export interface ShedController {
   group: THREE.Group;
@@ -51,6 +52,9 @@ function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
 }
 
 export function createShed(textures: TextureBundle): ShedController {
+  // The unshadowed interior light must not reach the outside through the walls (before any lit
+  // material compiles)
+  installInteriorLightMask();
   const group = new THREE.Group();
   group.name = 'TajMaShed';
 
@@ -2031,6 +2035,7 @@ export function createShed(textures: TextureBundle): ShedController {
         doorOpenProgress * doorOpenProgress * (3 - 2 * doorOpenProgress);
       leftDoorPivot.rotation.y = -eased * maxDoorAngle;
       rightDoorPivot.rotation.y = eased * maxDoorAngle;
+      setInteriorLightDoorOpening(eased);
       setInteriorCastShadow(doorsOpen || doorOpenProgress > 0);
     },
   };
