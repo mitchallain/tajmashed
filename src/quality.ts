@@ -357,17 +357,28 @@ export class QualityManager {
       baseSetSize(Math.max(1, Math.round(w * this.aoScale)), Math.max(1, Math.round(h * this.aoScale)));
 
     // Animated alpha-tested geometry (wind-blown grass, fur shells, leaf cards) would not match
-    // GTAO's static normal pre-pass, so those meshes opt out via userData.noAO. The list is
-    // collected lazily (after the whole scene is built) and cached.
+    // GTAO's static normal pre-pass, so those meshes opt out via userData.noAO. Meshes the single
+    // override material can't draw correctly (GPU-skinned ones) bring their own pre-pass material
+    // as userData.aoMaterial (with allowOverride = false), swapped in for the pre-pass only. The
+    // lists are collected lazily (after the whole scene is built) and cached.
     let noAOObjects: THREE.Object3D[] | null = null;
-    const internals = pass as unknown as { _overrideVisibility: () => void; _visibilityCache: THREE.Object3D[] };
+    let aoMaterialMeshes: THREE.Mesh[] = [];
+    const swappedMaterials: THREE.Material[] = [];
+    const internals = pass as unknown as {
+      _overrideVisibility: () => void;
+      _restoreVisibility: () => void;
+      _visibilityCache: THREE.Object3D[];
+    };
     const baseOverride = internals._overrideVisibility.bind(pass);
+    const baseRestore = internals._restoreVisibility.bind(pass);
     internals._overrideVisibility = () => {
       baseOverride();
       if (!noAOObjects) {
         noAOObjects = [];
+        aoMaterialMeshes = [];
         this.scene.traverse((o) => {
           if (o.userData.noAO) noAOObjects!.push(o);
+          else if (o.userData.aoMaterial && (o as THREE.Mesh).isMesh) aoMaterialMeshes.push(o as THREE.Mesh);
         });
       }
       for (const o of noAOObjects) {
@@ -376,6 +387,15 @@ export class QualityManager {
           internals._visibilityCache.push(o);
         }
       }
+      for (const m of aoMaterialMeshes) {
+        swappedMaterials.push(m.material as THREE.Material);
+        m.material = m.userData.aoMaterial as THREE.Material;
+      }
+    };
+    internals._restoreVisibility = () => {
+      baseRestore();
+      for (let i = 0; i < swappedMaterials.length; i++) aoMaterialMeshes[i].material = swappedMaterials[i];
+      swappedMaterials.length = 0;
     };
 
     // Half resolution: depth-aware upsample against the full-resolution scene depth, which the

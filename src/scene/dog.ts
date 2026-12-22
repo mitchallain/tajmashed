@@ -569,6 +569,20 @@ function createSkinnedDepthMaterial(skin: SkinBinding): THREE.MeshDepthMaterial 
   return m;
 }
 
+/**
+ * GTAO normal/depth pre-pass material that deforms like the skinned mesh. The pre-pass draws the
+ * scene with one override material, which can't skin; quality.ts swaps this in for meshes that
+ * carry it as `userData.aoMaterial` (allowOverride = false keeps it under the override).
+ */
+function createSkinnedNormalMaterial(skin: SkinBinding): THREE.MeshNormalMaterial {
+  const m = new THREE.MeshNormalMaterial();
+  m.blending = THREE.NoBlending;
+  m.allowOverride = false;
+  m.onBeforeCompile = (shader) => injectSkinning(shader, skin, { position: true, normal: true });
+  m.customProgramCacheKey = () => `tj-dog-ao-normal-${skin.key}`;
+  return m;
+}
+
 type WeightFn = (x: number, y: number, z: number) => { indices: [number, number, number, number]; weights: [number, number, number, number] };
 
 /** Bake 4-bone skin weights onto a geometry, evaluated per vertex. */
@@ -745,7 +759,7 @@ function createFurredPart(
   skinMaterial: THREE.Material,
   shellMaterial: THREE.Material,
   parent: THREE.Object3D,
-  rig?: { weightFn: WeightFn; depth: THREE.Material }
+  rig?: { weightFn: WeightFn; depth: THREE.Material; ao: THREE.Material }
 ): FurredPart {
   if (rig) {
     attachSkinAttributes(geometry, rig.weightFn);
@@ -759,8 +773,10 @@ function createFurredPart(
     skin.customDepthMaterial = rig.depth;
     // Skinned bounds change every frame; the dog is a handful of draws, so skip culling
     skin.frustumCulled = false;
-    // GTAO's normal pre-pass can't skin: it would see the unposed rest mesh (a ghost)
-    skin.userData.noAO = true;
+    // GTAO's normal pre-pass draws everything with one unskinned override material, which would
+    // see the unposed rest mesh (a ghost); it draws this skinned copy instead. Leaving the dog out
+    // of the pre-pass (as before) made the AO of whatever is behind it show through it.
+    skin.userData.aoMaterial = rig.ao;
   }
   parent.add(skin);
 
@@ -2219,6 +2235,8 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const tuftTexture = createFurTuftTexture();
   const bodyDepth = createSkinnedDepthMaterial(bodySkin);
   const headDepth = createSkinnedDepthMaterial(headSkin);
+  const bodyAo = createSkinnedNormalMaterial(bodySkin);
+  const headAo = createSkinnedNormalMaterial(headSkin);
 
   // Model frame of the rig (skinned meshes live here; bone matrices are in this frame)
   const bodyRig = new THREE.Group();
@@ -2240,6 +2258,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     createFurredPart('DogBody', bodyLods, specs.body.cell, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin), bodyRig, {
       weightFn: bodyWeights,
       depth: bodyDepth,
+      ao: bodyAo,
     })
   );
 
@@ -2273,7 +2292,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   harness.name = 'DogHarnessStrap';
   harness.customDepthMaterial = bodyDepth;
   harness.frustumCulled = false;
-  harness.userData.noAO = true;
+  harness.userData.aoMaterial = bodyAo;
   bodyRig.add(harness);
 
   // Copper-rose ID tag hanging from a D-ring at the front of the neck strap (IMG_3781); the
@@ -2313,6 +2332,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     createFurredPart('DogHead', headLods, specs.head.cell, createFurSkinMaterial(headSkin), createFurShellMaterial(furTime, furShellCount, headSkin), headModel, {
       weightFn: headWeights,
       depth: headDepth,
+      ao: headAo,
     })
   );
   addTuftMesh(
