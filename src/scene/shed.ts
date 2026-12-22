@@ -182,11 +182,6 @@ export function createShed(textures: TextureBundle): ShedController {
     metalness: 0.02,
   });
 
-  sheetrockMat.envMapIntensity = 0.12;
-  sheathingMat.envMapIntensity = 0.12;
-  rafterMat.envMapIntensity = 0.12;
-  lvpMat.envMapIntensity = 0.2;
-
   const treatedWoodMat = new THREE.MeshStandardMaterial({
     color: 0x5c5344,
     roughness: 0.88,
@@ -383,12 +378,16 @@ export function createShed(textures: TextureBundle): ShedController {
     }
   }
 
-  // Pressure-treated floor skids / rim beams resting on the piers (set back behind the skirt)
+  // Pressure-treated floor skids / rim beams resting on the piers (set back behind the skirt).
+  // Its top and bottom stay 1 cm clear of the floor, the door sill and the walls' bottom faces:
+  // coplanar faces z-fought along the threshold while the doors were open.
+  const subframeY0 = SHED.wallBaseY + 0.01;
+  const subframeY1 = SHED.floorTopY - 0.01;
   const floorSubframe = new THREE.Mesh(
-    new THREE.BoxGeometry(SHED.width - 0.1, SHED.floorTopY - SHED.wallBaseY, SHED.depth - 0.1),
+    new THREE.BoxGeometry(SHED.width - 0.1, subframeY1 - subframeY0, SHED.depth - 0.1),
     treatedWoodMat
   );
-  floorSubframe.position.set(0, (SHED.wallBaseY + SHED.floorTopY) * 0.5, 0);
+  floorSubframe.position.set(0, (subframeY0 + subframeY1) * 0.5, 0);
   floorSubframe.castShadow = true;
   floorSubframe.receiveShadow = true;
   foundationGroup.add(floorSubframe);
@@ -851,13 +850,18 @@ export function createShed(textures: TextureBundle): ShedController {
   doorCrown.position.set(d.centerX, d.topY + d.casingW + 0.052, SHED.halfD + (casingD + 0.03) * 0.5);
   doorSystemGroup.add(doorCrown);
 
-  // White sill board between the skirt and the door threshold
+  // White sill board between the skirt and the door threshold. It runs from the wall's inner
+  // face (where the plank floor ends) out past the casings, and its top stands 2 mm proud of the
+  // floor so it never shares a plane with the floor or the door opening's bottom face.
   const sillY0 = SHED.wallBaseY + SHED.skirtH;
+  const sillTopY = d.bottomY + 0.004;
+  const sillZ0 = innerHalfD;
+  const sillZ1 = SHED.halfD + 0.045;
   const doorSill = new THREE.Mesh(
-    new THREE.BoxGeometry(d.width + d.casingW * 2, d.bottomY - sillY0, wt + 0.05),
+    new THREE.BoxGeometry(d.width + d.casingW * 2, sillTopY - sillY0, sillZ1 - sillZ0),
     trimWhiteMat
   );
-  doorSill.position.set(d.centerX, (sillY0 + d.bottomY) * 0.5, SHED.halfD - wt * 0.5 + 0.02);
+  doorSill.position.set(d.centerX, (sillY0 + sillTopY) * 0.5, (sillZ0 + sillZ1) * 0.5);
   doorSystemGroup.add(doorSill);
 
   // Interior white door casing
@@ -1901,12 +1905,14 @@ export function createShed(textures: TextureBundle): ShedController {
     frontRail.rotation.x = -0.17;
     ladderGroup.add(frontRail);
 
+    // (rear rails sit inboard of the front ones, as on a real step ladder: sharing their x made
+    // the two cross through each other under the top cap)
     const backRail = new THREE.Mesh(new THREE.BoxGeometry(0.032, railH, 0.045), yellowLadderMat);
-    backRail.position.set(lx, railH * 0.48, -0.14);
+    backRail.position.set(lx * 0.8, railH * 0.48, -0.14);
     backRail.rotation.x = 0.17;
     ladderGroup.add(backRail);
   }
-  const ladderTop = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.04, 0.18), darkMetalMat);
+  const ladderTop = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.04, 0.18), darkMetalMat);
   ladderTop.position.set(0, railH * 0.95, 0);
   ladderGroup.add(ladderTop);
   for (let st = 0; st < 4; st++) {
@@ -1922,21 +1928,18 @@ export function createShed(textures: TextureBundle): ShedController {
 
   group.add(interiorGroup);
 
-  // The sky IBL has no occlusion, so dim it for everything inside the shed (otherwise
-  // the interior glows white through the glass instead of reading dark like the photo).
+  // Interior props get interior-only material clones, which identify the merged interior meshes
+  // below. (The sky IBL is dimmed indoors by the shader patch in interiorLightMask.ts: a
+  // per-material envMapIntensity is overridden by scene.environmentIntensity.)
   const interiorMatCache = new Map<THREE.Material, THREE.Material>();
   interiorGroup.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     const src = o.material as THREE.Material;
     // The bulb's emissive is animated through interiorBulbMat, so it must stay the same instance
-    if (src === interiorBulbMat) {
-      interiorBulbMat.envMapIntensity = 0.12;
-      return;
-    }
+    if (src === interiorBulbMat) return;
     let m = interiorMatCache.get(src);
     if (!m) {
       m = src.clone();
-      if ('envMapIntensity' in m) (m as THREE.MeshStandardMaterial).envMapIntensity = 0.12;
       interiorMatCache.set(src, m);
     }
     o.material = m;
