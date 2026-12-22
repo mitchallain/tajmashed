@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot } from '../src/scene/dogBehavior.ts';
-import { ASIDE_POS, STEP_POS, getYardSurface } from '../src/scene/yard.ts';
+import { ASIDE_POS, STEP_POS, getYardSurface, inDoorSweep } from '../src/scene/yard.ts';
 import type { JumpSpec } from '../src/scene/dogGait.ts';
 import { SHED } from '../src/scene/dimensions.ts';
 
@@ -260,5 +260,39 @@ describe('stochastic fetch AI state machine', () => {
       }
     }
   });
-});
 
+  it('steps aside briskly when the doors open while sitting, landing clear of the door swing', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const beh = createDogBehavior(makeRng(5));
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-1.35, 0.068, 4.33), vel: new THREE.Vector3() };
+    let jumpRemain = 0;
+    let landed = -1;
+    const jumpTarget = new THREE.Vector3();
+    const cb = {
+      onCatchBall() {},
+      onDropBall() {},
+      onStartJump(spec: JumpSpec) {
+        jumpRemain = spec.duration;
+        jumpTarget.copy(spec.to);
+      },
+    };
+    for (let i = 0; i < 30; i++) beh.update(1 / 60, i / 60, ball, false, cam, cb);
+    assert.equal(beh.state, 'IDLE_STOOP');
+    // The doors are held closed (swing 0) until the pup is out of their way
+    beh.setDoorsOpen(true);
+    beh.setDoorSwing(0);
+    for (let i = 0; i < 120 && landed < 0; i++) {
+      if (jumpRemain > 0) {
+        jumpRemain = Math.max(0, jumpRemain - 1 / 60);
+        if (jumpRemain === 0) {
+          beh.position.copy(jumpTarget);
+          landed = (i + 1) / 60;
+        }
+      }
+      beh.update(1 / 60, 1 + i / 60, ball, jumpRemain > 0, cam, cb);
+    }
+    assert.ok(landed > 0 && landed < 1.0, `landed after ${landed.toFixed(2)} s`);
+    assert.ok(!inDoorSweep(beh.position.x, beh.position.z, 0.16));
+    assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.1);
+  });
+});

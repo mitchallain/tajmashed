@@ -21,6 +21,8 @@ import {
 } from './dogSkeleton';
 import { createDogGaitEngine, type DebugPoseName, type GaitCommand } from './dogGait';
 import { createDogBehavior, type BallSnapshot, type DogBehaviorState } from './dogBehavior';
+import type { BallBlocker } from './ball';
+import { inDoorSweep } from './yard';
 
 export interface DogFetchCallbacks {
   onCatchBall(): void;
@@ -33,6 +35,12 @@ export interface DogController {
   triggerHappy: () => void;
   /** Doors open: the pup moves aside onto the bricks (and back when they close). */
   setSteppedAside: (aside: boolean) => void;
+  /** Eased door swing 0..1 while the doors move: the pup's door keep-outs grow with it. */
+  setDoorSwing: (amount: number) => void;
+  /** Is any part of the pup's body inside the area the door leaves sweep? */
+  inDoorSweep(): boolean;
+  /** The pup's body as an obstacle for the free ball (refreshed by update). */
+  readonly ballBlocker: BallBlocker;
   /** Upper bound on fur shells (quality setting, 8 – 28). */
   setMaxFurShells: (count: number) => void;
   /** Pick the shell count from the dog's on-screen size: distant dogs need far fewer shells. */
@@ -2485,6 +2493,41 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     onStartJump: (spec: Parameters<typeof gait.startJump>[0]) => gait.startJump(spec),
   };
 
+  // Body pill for ball collisions (pelvis → neck, legs down to the ground) and door clearance
+  const bodyPelvis = new THREE.Vector3();
+  const bodyNeck = new THREE.Vector3();
+  const bodyHead = new THREE.Vector3();
+  const blockerPrevMid = new THREE.Vector3();
+  let blockerHasPrev = false;
+  const ballBlocker: BallBlocker = { ax: 0, az: 0, bx: 0, bz: 0, radius: 0.085, minY: 0, maxY: 0, vx: 0, vz: 0 };
+  const updateBallBlocker = (dt: number): void => {
+    skeleton.getBoneWorldPos(BONE.PELVIS, bodyPelvis).applyMatrix4(bodyRig.matrixWorld);
+    skeleton.getBoneWorldPos(BONE.NECK, bodyNeck).applyMatrix4(bodyRig.matrixWorld);
+    skeleton.getBoneWorldPos(BONE.HEAD_ANCHOR, bodyHead).applyMatrix4(bodyRig.matrixWorld);
+    ballBlocker.ax = bodyPelvis.x;
+    ballBlocker.az = bodyPelvis.z;
+    ballBlocker.bx = bodyNeck.x;
+    ballBlocker.bz = bodyNeck.z;
+    ballBlocker.minY = Math.min(bodyPelvis.y, bodyNeck.y) - 0.2;
+    ballBlocker.maxY = Math.max(bodyPelvis.y, bodyNeck.y) + 0.09;
+    const mx = (bodyPelvis.x + bodyNeck.x) / 2;
+    const mz = (bodyPelvis.z + bodyNeck.z) / 2;
+    if (blockerHasPrev && dt > 1e-4) {
+      let vx = (mx - blockerPrevMid.x) / dt;
+      let vz = (mz - blockerPrevMid.z) / dt;
+      const sp = Math.hypot(vx, vz);
+      if (!Number.isFinite(sp) || sp > 6) {
+        const k = Number.isFinite(sp) ? 6 / sp : 0;
+        vx *= k;
+        vz *= k;
+      }
+      ballBlocker.vx = vx;
+      ballBlocker.vz = vz;
+    }
+    blockerPrevMid.set(mx, 0, mz);
+    blockerHasPrev = true;
+  };
+
   const syncRig = (cmd: GaitCommand, dt: number, elapsed: number): void => {
     const diag = gait.update(dt, elapsed, behavior.position, behavior.yaw, cmd, skeleton);
     root.position.copy(behavior.position);
@@ -2506,6 +2549,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     tongue.visible = cmd.pantAmount > 0.12 && !behavior.carryingBall;
     hitProxy.matrix.multiplyMatrices(skeleton.boneMatrices[BONE.LUMBAR], hitRest);
     root.updateMatrixWorld(true);
+    updateBallBlocker(dt);
   };
 
   // Settle the springs / sit blend so the very first frame shows the familiar seated pup
@@ -2524,6 +2568,14 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     setSteppedAside(aside: boolean) {
       behavior.setDoorsOpen(aside);
     },
+    setDoorSwing(amount: number) {
+      behavior.setDoorSwing(amount);
+    },
+    inDoorSweep() {
+      const m = 0.16;
+      return inDoorSweep(bodyPelvis.x, bodyPelvis.z, m) || inDoorSweep(bodyNeck.x, bodyNeck.z, m) || inDoorSweep(bodyHead.x, bodyHead.z, m);
+    },
+    ballBlocker,
     setMaxFurShells(count: number) {
       maxShells = THREE.MathUtils.clamp(Math.round(count), 4, FUR_SHELL_COUNT);
       minShells = THREE.MathUtils.clamp(Math.round(maxShells * FUR_SHELL_MIN_FRACTION), 4, 8);

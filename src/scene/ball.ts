@@ -4,13 +4,16 @@
 
 import * as THREE from 'three';
 import type { TextureBundle } from './textures.ts';
-import { clampToYard, getYardSurface, resolveYardCollision, YARD_BOUNDS } from './yard.ts';
+import { SHED } from './dimensions.ts';
+import { clampToYard, getYardSurface, pushOutOfDoorSwings, resolveYardCollision, YARD_BOUNDS, type DoorState } from './yard.ts';
 
 export type BallState = 'free' | 'dragging' | 'carried';
 
 export const BALL_RADIUS = 0.068;
-/** Fixed drag elevation (m above the lawn). */
+/** Highest drag lift (m above the surface under the ball), used for high / top-down views. */
 export const BALL_DRAG_Y = 1.15;
+/** Lowest drag lift, for cameras close to the ground. */
+export const BALL_DRAG_MIN_LIFT = 0.45;
 /** A press that moves less than this (px) and lasts less than TAP_MAX_SEC is a tap, not a drag. */
 export const TAP_MAX_PX = 6;
 export const TAP_MAX_SEC = 0.18;
@@ -24,6 +27,31 @@ const MIN_ROLL_SPEED = 0.02;
 const MAX_SUBSTEP = 1 / 120;
 /** Drag targets keep this far from obstacles / fences. */
 const DRAG_MARGIN = BALL_RADIUS + 0.08;
+/** Largest grab offset kept between the pointer's yard spot and the ball (m). */
+const MAX_GRAB_OFFSET = 0.5;
+/** Restitution of the ball against the dog's body. */
+const BLOCKER_RESTITUTION = 0.35;
+const MAX_KICK_SPEED = 4.5;
+/** Fastest the opening doors shove a ball aside (m/s). */
+const MAX_DOOR_PUSH_SPEED = 1.5;
+/** Walkable surface heights, highest first (top step, low step, bricks, lawn). */
+const SURFACE_LEVELS = [SHED.steps.topY, SHED.steps.midY, SHED.brickTopY, 0] as const;
+
+/**
+ * A moving body the free ball bounces off (the dog): a vertical "pill" whose footprint is the
+ * segment a→b (xz) grown by `radius`, between heights minY and maxY, moving at (vx, vz).
+ */
+export interface BallBlocker {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  radius: number;
+  minY: number;
+  maxY: number;
+  vx: number;
+  vz: number;
+}
 
 export interface BallPhysics {
   state: BallState;
@@ -32,6 +60,8 @@ export interface BallPhysics {
   quat: THREE.Quaternion;
   dragSmoothVel: { x: number; z: number };
   lastDragMoveAt: number;
+  /** Door swing amount seen by the previous physics step (opening doors shove the ball). */
+  doorSwing?: number;
 }
 
 export interface BallController {
@@ -42,54 +72,53 @@ export interface BallController {
   readonly velocity: THREE.Vector3;
   beginDrag(worldX: number, worldZ: number, nowSec: number): boolean;
   /**
-   * Steer the drag toward the pointer ray's drag-plane hit. `pointerMovedPx` is the pointer's
+   * Steer the drag toward the yard spot under the pointer ray (see projectRayToYard), keeping the
+   * offset between that spot and the ball at the first call after beginDrag. The first call also
+   * picks the lift height from the camera (ray origin) height. `pointerMovedPx` is the pointer's
    * distance from where it went down; until the press is a drag (moved >= TAP_MAX_PX or held
    * >= TAP_MAX_SEC) the ball lifts in place so a quick tap pops it up where it lies.
    */
-  updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean, pointerMovedPx?: number): void;
-  endDrag(nowSec: number, wasQuickTap: boolean, doorsOpen: boolean): void;
-  cancelDrag(doorsOpen: boolean): void;
+  updateDragFromRay(ray: THREE.Ray, nowSec: number, doors: DoorState, pointerMovedPx?: number): void;
+  endDrag(nowSec: number, wasQuickTap: boolean, doors: DoorState): void;
+  cancelDrag(doors: DoorState): void;
   attachToMouth(): void;
   syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion): void;
   dropFromMouth(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   dropAt(x: number, z: number, height?: number): void;
-  update(dt: number, doorsOpen: boolean): void;
+  update(dt: number, doors: DoorState, blockers?: readonly BallBlocker[]): void;
 }
 
 /**
- * Where a pointer ray meets the horizontal drag plane, always finite and inside the yard.
- * Shallow / upward rays (or cameras below the plane) fall back to the ground plane or to a
- * long horizontal projection clamped at the yard boundary.
+ * Where the pointer ray would leave a ball resting in the yard: the first walkable terrace (top
+ * step, low step, bricks, lawn) whose ball-centre plane (surface + radius) the ray crosses above
+ * that terrace. Dragging by this point (instead of by a plane at the lift height) keeps the drop
+ * spot under the cursor and the drag gain moderate from low cameras. Always finite and inside the
+ * yard; shallow / upward rays fall back to a long horizontal projection clamped at the boundary.
  */
-export function projectRayToDragPlane(
-  ray: THREE.Ray,
-  planeY: number,
-  fallbackPos: { x: number; z: number },
-  doorsOpen: boolean
-): { x: number; z: number } {
+export function projectRayToYard(ray: THREE.Ray, fallbackPos: { x: number; z: number }, doors: DoorState): { x: number; z: number } {
   const o = ray.origin;
   const d = ray.direction;
+  const maxT = 40;
   let x = fallbackPos.x;
   let z = fallbackPos.z;
-  const maxT = 40;
-  if (d.y < -0.02 && o.y > planeY + 1e-3) {
-    const t = (o.y - planeY) / -d.y;
-    if (t >= 0 && t <= maxT) {
-      x = o.x + d.x * t;
-      z = o.z + d.z * t;
-    } else {
-      const h = Math.hypot(d.x, d.z);
-      if (h > 1e-6) {
-        x = o.x + (d.x / h) * maxT;
-        z = o.z + (d.z / h) * maxT;
+  let found = false;
+  if (d.y < -0.02) {
+    for (const level of SURFACE_LEVELS) {
+      const planeY = level + BALL_RADIUS;
+      if (o.y <= planeY + 1e-3) continue;
+      const t = (o.y - planeY) / -d.y;
+      if (t > maxT) break;
+      const hx = o.x + d.x * t;
+      const hz = o.z + d.z * t;
+      if (getYardSurface(hx, hz).y >= level - 1e-6) {
+        x = hx;
+        z = hz;
+        found = true;
+        break;
       }
     }
-  } else if (d.y < -0.02 && o.y > 0) {
-    // Camera below the drag plane looking down: follow the ground point under the cursor
-    const t = Math.min(maxT, o.y / -d.y);
-    x = o.x + d.x * t;
-    z = o.z + d.z * t;
-  } else {
+  }
+  if (!found) {
     const h = Math.hypot(d.x, d.z);
     if (h > 1e-6) {
       x = o.x + (d.x / h) * maxT;
@@ -100,19 +129,84 @@ export function projectRayToDragPlane(
     x = Number.isFinite(fallbackPos.x) ? fallbackPos.x : 0;
     z = Number.isFinite(fallbackPos.z) ? fallbackPos.z : YARD_BOUNDS.maxZ * 0.5;
   }
-  return clampToYard(x, z, DRAG_MARGIN, doorsOpen);
+  return clampToYard(x, z, DRAG_MARGIN, doors);
+}
+
+/** Drag lift above the surface for a camera at `cameraY`: lower for low eye-level cameras. */
+export function dragLiftFor(cameraY: number, surfaceY: number): number {
+  const lift = 0.55 * (cameraY - surfaceY);
+  return Number.isFinite(lift) ? Math.min(BALL_DRAG_Y, Math.max(BALL_DRAG_MIN_LIFT, lift)) : BALL_DRAG_Y;
+}
+
+/** Push the ball out of a moving blocker (the dog) and bounce it off, picking up its velocity. */
+function collideBlocker(p: THREE.Vector3, v: THREE.Vector3, b: BallBlocker): void {
+  if (p.y + BALL_RADIUS <= b.minY || p.y - BALL_RADIUS >= b.maxY) return;
+  const sx = b.bx - b.ax;
+  const sz = b.bz - b.az;
+  const l2 = sx * sx + sz * sz;
+  const t = l2 > 1e-9 ? Math.min(1, Math.max(0, ((p.x - b.ax) * sx + (p.z - b.az) * sz) / l2)) : 0;
+  const cx = b.ax + sx * t;
+  const cz = b.az + sz * t;
+  const dx = p.x - cx;
+  const dz = p.z - cz;
+  const d = Math.hypot(dx, dz);
+  const min = b.radius + BALL_RADIUS;
+  if (!(d < min)) return;
+  let nx = 0;
+  let nz = 1;
+  if (d > 1e-6) {
+    nx = dx / d;
+    nz = dz / d;
+  } else {
+    const bs = Math.hypot(b.vx, b.vz);
+    if (bs > 1e-6) {
+      nx = b.vx / bs;
+      nz = b.vz / bs;
+    }
+  }
+  p.x = cx + nx * min;
+  p.z = cz + nz * min;
+  const rvn = (v.x - b.vx) * nx + (v.z - b.vz) * nz;
+  if (rvn < 0) {
+    v.x -= (1 + BLOCKER_RESTITUTION) * rvn * nx;
+    v.z -= (1 + BLOCKER_RESTITUTION) * rvn * nz;
+    const sp = Math.hypot(v.x, v.z);
+    if (sp > MAX_KICK_SPEED) {
+      v.x *= MAX_KICK_SPEED / sp;
+      v.z *= MAX_KICK_SPEED / sp;
+    }
+  }
 }
 
 const _axis = new THREE.Vector3();
 const _dq = new THREE.Quaternion();
 
-/** Advance a free ball: gravity, wall/riser reflection, surface bounce, rolling friction & spin. */
-export function stepBallPhysics(phys: BallPhysics, dt: number, doorsOpen: boolean): void {
+/**
+ * Advance a free ball: gravity, wall/riser reflection, surface bounce, rolling friction & spin.
+ * `doors` may be the eased swing amount: opening doors shove a ball in their way aside as
+ * velocity, so it rolls clear. `blockers` are moving bodies (the dog) it bounces off.
+ */
+export function stepBallPhysics(phys: BallPhysics, dt: number, doors: DoorState, blockers?: readonly BallBlocker[]): void {
   if (phys.state !== 'free' || !(dt > 0)) return;
   const steps = Math.max(1, Math.ceil(dt / MAX_SUBSTEP));
   const h = dt / steps;
   const p = phys.pos;
   const v = phys.vel;
+  const swing = typeof doors === 'number' ? doors : doors ? 1 : 0;
+  if (phys.doorSwing !== undefined && swing > phys.doorSwing + 1e-6) {
+    const push = pushOutOfDoorSwings(p.x, p.z, BALL_RADIUS, swing);
+    if (push) {
+      p.x = push.x;
+      p.z = push.z;
+      const want = Math.min(MAX_DOOR_PUSH_SPEED, push.depth / dt);
+      const vn = v.x * push.nx + v.z * push.nz;
+      if (vn < want) {
+        v.x += (want - vn) * push.nx;
+        v.z += (want - vn) * push.nz;
+      }
+    }
+  }
+  phys.doorSwing = swing;
   for (let s = 0; s < steps; s++) {
     const oldX = p.x;
     const oldZ = p.z;
@@ -138,7 +232,7 @@ export function stepBallPhysics(phys: BallPhysics, dt: number, doorsOpen: boolea
     }
 
     // Shed walls, trees, liriope, open doors and yard bounds
-    const res = resolveYardCollision(p.x, p.z, BALL_RADIUS, doorsOpen, true);
+    const res = resolveYardCollision(p.x, p.z, BALL_RADIUS, swing, true);
     if (res.hit) {
       p.x = res.x;
       p.z = res.z;
@@ -148,6 +242,7 @@ export function stepBallPhysics(phys: BallPhysics, dt: number, doorsOpen: boolea
         v.z -= (1 + WALL_RESTITUTION) * vn * res.nz;
       }
     }
+    if (blockers) for (const b of blockers) collideBlocker(p, v, b);
 
     // Ground contact
     const surf = getYardSurface(p.x, p.z);
@@ -304,6 +399,10 @@ export function createBall(textures: TextureBundle): BallController {
     lastDragMoveAt: 0,
   };
   const dragTarget = { x: phys.pos.x, z: phys.pos.z };
+  /** Ball minus pointer yard spot at the grab (so picking it up doesn't jump it). */
+  const grabOffset = { x: 0, z: 0 };
+  let grabPending = false;
+  let dragLift = BALL_DRAG_Y;
   let lastSampleAt = 0;
   let grabAt = 0;
   let following = false;
@@ -346,22 +445,44 @@ export function createBall(textures: TextureBundle): BallController {
       following = false;
       dragTarget.x = Number.isFinite(worldX) ? worldX : phys.pos.x;
       dragTarget.z = Number.isFinite(worldZ) ? worldZ : phys.pos.z;
+      grabOffset.x = 0;
+      grabOffset.z = 0;
+      grabPending = true;
+      dragLift = BALL_DRAG_Y;
       return true;
     },
-    updateDragFromRay(ray: THREE.Ray, nowSec: number, doorsOpen: boolean, pointerMovedPx = Infinity) {
+    updateDragFromRay(ray: THREE.Ray, nowSec: number, doors: DoorState, pointerMovedPx = Infinity) {
       if (phys.state !== 'dragging') return;
+      const target = (): { x: number; z: number } => {
+        const hit = projectRayToYard(ray, dragTarget, doors);
+        return clampToYard(hit.x + grabOffset.x, hit.z + grabOffset.z, DRAG_MARGIN, doors);
+      };
+      if (grabPending) {
+        grabPending = false;
+        const hit = projectRayToYard(ray, dragTarget, doors);
+        let ox = dragTarget.x - hit.x;
+        let oz = dragTarget.z - hit.z;
+        const ol = Math.hypot(ox, oz);
+        if (ol > MAX_GRAB_OFFSET) {
+          ox *= MAX_GRAB_OFFSET / ol;
+          oz *= MAX_GRAB_OFFSET / ol;
+        }
+        grabOffset.x = ox;
+        grabOffset.z = oz;
+        dragLift = dragLiftFor(ray.origin.y, getYardSurface(dragTarget.x, dragTarget.z).y);
+      }
       if (!following) {
         lastSampleAt = nowSec;
         if (!(pointerMovedPx >= TAP_MAX_PX) && nowSec - grabAt < TAP_MAX_SEC) return;
         // The press became a drag: jump the target to the pointer without counting it as a flick
         following = true;
-        const p0 = projectRayToDragPlane(ray, BALL_DRAG_Y, dragTarget, doorsOpen);
+        const p0 = target();
         dragTarget.x = p0.x;
         dragTarget.z = p0.z;
         phys.lastDragMoveAt = nowSec;
         return;
       }
-      const p = projectRayToDragPlane(ray, BALL_DRAG_Y, dragTarget, doorsOpen);
+      const p = target();
       const dtS = nowSec - lastSampleAt;
       const dx = p.x - dragTarget.x;
       const dz = p.z - dragTarget.z;
@@ -376,7 +497,7 @@ export function createBall(textures: TextureBundle): BallController {
       dragTarget.x = p.x;
       dragTarget.z = p.z;
     },
-    endDrag(nowSec: number, wasQuickTap: boolean, doorsOpen: boolean) {
+    endDrag(nowSec: number, wasQuickTap: boolean, doors: DoorState) {
       if (phys.state !== 'dragging') return;
       toFree();
       if (wasQuickTap) {
@@ -396,15 +517,15 @@ export function createBall(textures: TextureBundle): BallController {
       } else {
         phys.vel.set(0, 0, 0);
       }
-      const c = clampToYard(phys.pos.x, phys.pos.z, BALL_RADIUS, doorsOpen);
+      const c = clampToYard(phys.pos.x, phys.pos.z, BALL_RADIUS, doors);
       phys.pos.x = c.x;
       phys.pos.z = c.z;
     },
-    cancelDrag(doorsOpen: boolean) {
+    cancelDrag(doors: DoorState) {
       if (phys.state === 'dragging') {
         toFree();
         phys.vel.set(0, 0, 0);
-        const c = clampToYard(phys.pos.x, phys.pos.z, BALL_RADIUS, doorsOpen);
+        const c = clampToYard(phys.pos.x, phys.pos.z, BALL_RADIUS, doors);
         phys.pos.x = c.x;
         phys.pos.z = c.z;
       }
@@ -446,9 +567,9 @@ export function createBall(textures: TextureBundle): BallController {
       guide.visible = false;
       syncMesh();
     },
-    update(dt: number, doorsOpen: boolean) {
+    update(dt: number, doors: DoorState, blockers?: readonly BallBlocker[]) {
       if (phys.state === 'dragging') {
-        phys.pos.y = THREE.MathUtils.damp(phys.pos.y, BALL_DRAG_Y, 18, dt);
+        phys.pos.y = THREE.MathUtils.damp(phys.pos.y, getYardSurface(phys.pos.x, phys.pos.z).y + dragLift, 18, dt);
         phys.pos.x = THREE.MathUtils.damp(phys.pos.x, dragTarget.x, 30, dt);
         phys.pos.z = THREE.MathUtils.damp(phys.pos.z, dragTarget.z, 30, dt);
         // Visible spin while being carried around by the pointer
@@ -464,7 +585,7 @@ export function createBall(textures: TextureBundle): BallController {
         }
         guideFade = Math.min(1, guideFade + dt / 0.1);
       } else {
-        if (phys.state === 'free') stepBallPhysics(phys, dt, doorsOpen);
+        if (phys.state === 'free') stepBallPhysics(phys, dt, doors, blockers);
         guideFade = Math.max(0, guideFade - dt / 0.1);
       }
       if (phys.state !== 'carried') syncMesh();

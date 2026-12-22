@@ -38,27 +38,38 @@ steps, draw-call regressions or static T-pose shadows.
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
 explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
-(`nix develop --command node --test tests/*.test.ts`, 24 tests).
+(`nix develop --command node --test tests/*.test.ts`, 39 tests across all suites).
 
 ## World facts (Y-up, metres)
 
 - Lawn `y = 0`, brick apron `y = 0.045` (`x ∈ [-1.98, 2.75]`, `z ∈ [1.78, 2.52]`), lower step
-  `y = 0.16`, top step `y = 0.30`. Ball radius `0.068`, drag height `BALL_DRAG_Y = 1.15`.
+  `y = 0.16`, top step `y = 0.30`. Ball radius `0.068`; drag lift above the surface
+  `0.55 × camera height`, clamped to `[BALL_DRAG_MIN_LIFT = 0.45, BALL_DRAG_Y = 1.15]`.
 - Drag / physics bounds `YARD_BOUNDS`: `x ∈ [-6.8, 7.6]`, `z ∈ [-4.6, 10.5]`. Zoomies and drops
   stay in `VISIBLE_YARD_BOUNDS` (`x ∈ [-5.0, 5.2]`, `z ∈ [2.7, 8.6]`) so they're visible from the
   front/quarter cameras.
 - Homes: `STEP_POS` (top step, yaw −0.82) with doors closed, `ASIDE_POS` `(0.68, 0.045, 2.22)`
   (bricks right of the steps, yaw −1.27) with doors open.
 - Open doors swing out 0.62π; their keep-outs are circles `r = 0.62` at `(hinge x, halfD + 0.42)`
-  and they cover the front of the steps.
+  and they cover the front of the steps. While the doors move, collisions use the eased swing
+  `a` (`shed.doorSwing`, `DoorState = boolean | number` in `yard.ts`): the circles grow from the
+  hinges (`r = 0.62a`, centre `halfD + 0.42a`), so the dog and the ball are pushed aside over the
+  swing instead of in one step. Planning (router, drop spots, drag clamps) still uses the
+  requested open/closed state.
+- `inDoorSweep(x, z, margin)`: the sector each leaf sweeps between closed and fully open.
 
 ## Ball
 
 - **Grab:** decided in a window capture-phase `pointerdown` (so `controls.enabled = false` is set
   before OrbitControls sees the event); pointer capture on the canvas, `grab`/`grabbing` cursors.
-- **Drag:** ball eases up to `y = 1.15`; x/z follow the pointer ray's hit on that plane, clamped to
-  the yard and pushed off obstacles. Shallow / upward rays fall back to a horizontal projection
-  (never NaN or behind the camera); cameras below the plane use the ground hit.
+- **Drag:** x/z follow the yard spot under the pointer (`projectRayToYard`: the first terrace,
+  top step → low step → bricks → lawn, whose ball-centre plane the ray crosses above that
+  terrace), plus the grab offset taken at `pointerdown` (≤ 0.5 m), clamped to the yard and pushed
+  off obstacles. The ball floats `lift` above the surface (lower for low cameras, see World facts)
+  and the drop-guide ring sits at the spot under the cursor. Picking the ball up therefore lifts
+  it straight up (the old fixed 1.15 m plane moved it 2–5.5 m toward the low front camera), and
+  the drag gain from the front camera is ~3–4× lower than with that plane. Shallow / upward rays
+  fall back to a horizontal projection (never NaN or behind the camera).
 - **Tap vs drag:** the ball only follows the pointer once the press moves ≥ `TAP_MAX_PX` (6 px) or
   lasts ≥ `TAP_MAX_SEC` (0.18 s). A tap therefore lifts and pops the ball (`vy = 2.2`, small random
   nudge) where it lies, and still starts a fetch.
@@ -73,6 +84,16 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
 - **Physics:** gravity 9.81; lawn restitution 0.48 / roll damping 3.2 s⁻¹, brick & steps 0.64 /
   1.1 s⁻¹; walls 0.6; rolling spin from velocity; step risers handled by height comparison so a
   ball can land on treads. Carried ball locks to the mouth socket.
+- **Opening doors** push a ball out of the growing keep-outs and give it that push as velocity
+  (≤ 1.5 m/s), so it rolls clear (largest one-frame move ~0.1 m; was up to 0.4 m).
+- **Dog collision:** the dog's body is a `BallBlocker` (`dog.ballBlocker`, refreshed each frame):
+  a vertical pill around the pelvis → neck bones (radius 0.085 m) from 0.2 m below the body to
+  0.09 m above it, moving with the body's measured velocity. The free ball is pushed out of it
+  and bounces off with restitution 0.35 plus the dog's velocity (≤ 4.5 m/s), so a running dog
+  nudges a resting ball ahead and a jumping dog passes over it. The head is left out so a ball
+  dropped from the mouth isn't kicked; catches happen before the body reaches the ball.
+- **Picking:** when the dog's hit box is hit first, a ball hit ≤ 0.3 m behind it still wins
+  (`hitInteractive` in `main.ts`), so a ball lying right beside the dog can be grabbed.
 
 ## Dog rig
 
@@ -143,13 +164,19 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 - **DROP_BALL:** random visible-yard spot ≥ 1.5 m from the steps; slows, dips head, releases.
 - **RETURNING:** gallop or bouncy trot home; with doors closed approaches from the front and hops
   onto the top step; pivots standing before folding into the sit.
+- **Doors opening while the pup is in a leaf's way** (e.g. sitting on the top step, under the
+  right leaf): `main.ts` holds the doors (`doorOpenWait`) until `dog.inDoorSweep()` is false for
+  the pelvis, neck and head bones (0.16 m margin), or 1.2 s at most. The step-aside hop to
+  `ASIDE_POS` is brisk (turn 9 rad/s, ≤ 0.3 s, 0.42 s hop), so the doors start ~0.4–0.5 s after
+  the click and the leaf never passes through the pup. `ASIDE_POS` lies behind the open right
+  leaf, outside its sweep.
 - Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
 
 ## Debug & verification
 
-- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment`)
+- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`)
   and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`, `startDrag(x, z)`, `moveDrag(x, z)`,
   `release()`, `setDebugPose(pose, speed?, phase?)` (`sit|stand|playBow|walk|trot|canter|gallop|jump`),
   `getDrawCalls()`.
@@ -159,11 +186,14 @@ IDLE_STOOP ─grab→ ANTICIPATING ─release→ LEAP_OFF_STOOP → CHASING ─c
 
 ## Known limitations / follow-ups
 
-- Picking the ball up moves it 2–5.5 m along the view ray to the drag plane (on screen it stays
-  under the cursor); drag is very sensitive from the low front camera. Spec-prescribed; a grab
-  offset or adaptive drag height would need a product decision.
-- A ball resting inside a door-swing circle is pushed up to ~0.4 m in one step when the doors open.
-- The pup's existing step-aside hop (doors toggled while sitting) clips the opening right leaf.
-- No ball–dog collision; the dog's hit proxy can occlude a ball lying right beside it.
+- While dragging, the ball floats above the cursor (the cursor marks the drop spot); from the
+  front camera that is ~100–150 px.
+- The door keep-outs are circles, not the leaves: a ball (or dog) is pushed by an expanding
+  circle rather than touched by the leaf itself, and nothing is pushed while the doors close.
+  The leaves swing fast (most of the way in ~0.3 s), so a ball in the way can move ~0.1 m in a
+  frame.
+- Doors wait for the pup only when opening; closing doesn't check (the pup heads for the step
+  and arrives after the leaves have closed).
+- Only the dog's body blocks the ball (no legs / head / tail colliders).
 - The 2016 MacBook Pro experience is unmeasured. Rig + AI CPU cost (`dog.update`, target
   < 0.4 ms/frame) measured 0.14–0.17 ms/frame on the RTX/ANGLE box at quality=high.

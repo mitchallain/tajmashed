@@ -48,6 +48,11 @@ export interface DogBehaviorController {
   readonly yaw: number;
   readonly carryingBall: boolean;
   setDoorsOpen(open: boolean): void;
+  /**
+   * Eased door swing 0..1 for collisions while the doors move (the keep-outs grow with it, so the
+   * pup is nudged aside instead of jumping). setDoorsOpen sets it to 0 / 1; call this afterwards.
+   */
+  setDoorSwing(amount: number): void;
   triggerHappy(): void;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
@@ -90,6 +95,8 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
   let state: DogBehaviorState = 'IDLE_STOOP';
   let carrying = false;
   let doorsOpen = false;
+  /** Door keep-outs for moving (see setDoorSwing); planning uses doorsOpen. */
+  let doorSwing = 0;
 
   // Locomotion
   let speed = 0;
@@ -206,7 +213,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     const step = Math.min(speed * dt, dist + 0.05);
     let nx = position.x + fwdX() * step;
     let nz = position.z + fwdZ() * step;
-    const res = resolveYardCollision(nx, nz, DOG_RADIUS, doorsOpen, false);
+    const res = resolveYardCollision(nx, nz, DOG_RADIUS, doorSwing, false);
     nx = res.x;
     nz = res.z;
     position.set(nx, getYardSurface(nx, nz).y, nz);
@@ -217,7 +224,7 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     speed = Math.max(0, speed - 7.5 * dt);
     if (onStep(position)) speed = 0;
     if (speed > 0) {
-      const res = resolveYardCollision(position.x + fwdX() * speed * dt, position.z + fwdZ() * speed * dt, DOG_RADIUS, doorsOpen, false);
+      const res = resolveYardCollision(position.x + fwdX() * speed * dt, position.z + fwdZ() * speed * dt, DOG_RADIUS, doorSwing, false);
       position.set(res.x, getYardSurface(res.x, res.z).y, res.z);
     }
   };
@@ -342,7 +349,11 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
     setDoorsOpen(open: boolean) {
       if (open === doorsOpen) return;
       doorsOpen = open;
+      doorSwing = open ? 1 : 0;
       if (state === 'IDLE_STOOP') beginReturn(true);
+    },
+    setDoorSwing(amount: number) {
+      doorSwing = Number.isFinite(amount) ? clamp(amount, 0, 1) : doorsOpen ? 1 : 0;
     },
     triggerHappy() {
       if (state === 'ZOOMIES') {
@@ -711,11 +722,12 @@ export function createDogBehavior(rng: () => number = Math.random): DogBehaviorC
               settle();
               break;
             }
-            // Hop off toward home (doors opened while sitting, or a re-grab left us on the low step)
+            // Hop off toward home (doors opened while sitting, or a re-grab left us on the low step).
+            // Stepping aside for the doors is brisk: they wait for the pup to clear their swing.
             const target = toStep ? new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z) : groundSpot(h.x, h.z, new THREE.Vector3());
-            const err = turnToward(Math.atan2(target.x - position.x, target.z - position.z), 6, dt);
-            if (err < 0.6 || stateTime > 0.5) {
-              startJump(cb, target, Math.max(position.y, target.y) + (toStep ? 0.1 : 0.16), toStep ? 0.34 : 0.5, null);
+            const err = turnToward(Math.atan2(target.x - position.x, target.z - position.z), toStep ? 6 : 9, dt);
+            if (err < 0.6 || stateTime > (toStep ? 0.5 : 0.3)) {
+              startJump(cb, target, Math.max(position.y, target.y) + (toStep ? 0.1 : 0.16), toStep ? 0.34 : 0.42, null);
             }
             break;
           }

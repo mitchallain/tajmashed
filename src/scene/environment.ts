@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { SHED } from './dimensions';
 import type { TextureBundle } from './textures';
-import { createBall, type BallController } from './ball';
+import { createBall, type BallBlocker, type BallController } from './ball';
+import type { DoorState } from './yard';
 import { ENV_UNIFORMS, mulberry32 } from './noise';
 import { createLawn, type GroundRect } from './grass';
 import { createFence } from './fence';
@@ -21,7 +22,8 @@ export interface EnvironmentController {
   updateLod: (camera: THREE.Camera) => void;
   /** Debug: distance where grass thinning starts. */
   setGrassLodDistance: (metres: number) => void;
-  update: (dt: number, elapsed: number, doorsOpen?: boolean) => void;
+  /** `doors`: open/closed or the eased door swing; `ballBlockers`: moving bodies the ball bounces off. */
+  update: (dt: number, elapsed: number, doors?: DoorState, ballBlockers?: readonly BallBlocker[]) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -592,9 +594,9 @@ export async function createEnvironment(
       const day = THREE.MathUtils.clamp(sun.intensity / 3.0, 0.08, 1);
       backdropMat.color.copy(backdropBase).multiplyScalar(day);
     },
-    update(dt: number, elapsed: number, doorsOpen = false) {
+    update(dt: number, elapsed: number, doors: DoorState = false, ballBlockers?: readonly BallBlocker[]) {
       ENV_UNIFORMS.uTime.value = elapsed;
-      ball.update(dt, doorsOpen);
+      ball.update(dt, doors, ballBlockers);
     },
   };
 }

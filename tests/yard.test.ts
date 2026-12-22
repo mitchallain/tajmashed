@@ -10,6 +10,10 @@ import {
   resolveYardCollision,
   nextWaypointAroundShed,
   sampleVisibleYardPoint,
+  inDoorSweep,
+  pushOutOfDoorSwings,
+  STEP_POS,
+  ASIDE_POS,
 } from '../src/scene/yard.ts';
 
 describe('yard spatial model', () => {
@@ -52,5 +56,24 @@ describe('yard spatial model', () => {
       assert.ok(Math.hypot(p.x - stepFront.x, p.z - stepFront.z) >= 1.49);
       assert.equal(resolveYardCollision(p.x, p.z, 0.25, true).hit, false);
     }
+  });
+
+  it('knows where the door leaves sweep (the seat on the step is in the way, the aside spot is not)', () => {
+    assert.ok(inDoorSweep(STEP_POS.x, STEP_POS.z, 0.16));
+    assert.ok(inDoorSweep(SHED.door.centerX - 0.3, SHED.halfD + 0.3, 0));
+    assert.ok(!inDoorSweep(ASIDE_POS.x, ASIDE_POS.z, 0.16));
+    assert.ok(!inDoorSweep(2.5, 3.0, 0.16));
+    assert.ok(!inDoorSweep(SHED.door.centerX, SHED.halfD + 1.2, 0.16));
+  });
+
+  it('grows the door keep-outs with the swing (nothing near the hinges is pushed while closed)', () => {
+    const x = SHED.door.rightX - 0.1;
+    const z = SHED.halfD + 0.25;
+    assert.equal(pushOutOfDoorSwings(x, z, 0.068, 0), null);
+    const half = pushOutOfDoorSwings(x, z, 0.068, 0.5);
+    const full = pushOutOfDoorSwings(x, z, 0.068, 1);
+    assert.ok(half && full);
+    assert.ok(half.depth < full.depth);
+    assert.ok(!resolveYardCollision(full.x, full.z, 0.068, true).hit || Math.hypot(full.x - x, full.z - z) > 0.3);
   });
 });

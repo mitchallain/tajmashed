@@ -99,10 +99,82 @@ const TREES: readonly Circle[] = [
 ];
 // Open door leaves swing outward over the apron: circular keep-outs around each swing
 const DOOR_SWING_R = 0.62;
-const DOOR_SWINGS: readonly Circle[] = [
-  { x: SHED.door.leftX, z: SHED.halfD + 0.42, r: DOOR_SWING_R },
-  { x: SHED.door.rightX, z: SHED.halfD + 0.42, r: DOOR_SWING_R },
-];
+const DOOR_SWING_OUT = 0.42;
+const DOOR_HINGES_X = [SHED.door.leftX, SHED.door.rightX] as const;
+/** Door leaf length (hinge to free edge). */
+const DOOR_LEAF_LEN = SHED.door.width / 2;
+/** Fully open leaf angle from the closed position (matches shed.ts). */
+export const DOOR_MAX_ANGLE = Math.PI * 0.62;
+
+/**
+ * Doors either as open/closed, or as the eased swing amount 0..1 while they move. The keep-out
+ * circles grow from the hinges with the swing, so whatever stands in the way is pushed aside over
+ * the swing instead of in a single step.
+ */
+export type DoorState = boolean | number;
+
+function doorAmount(doors: DoorState): number {
+  if (typeof doors === 'number') return Number.isFinite(doors) ? Math.min(1, Math.max(0, doors)) : 0;
+  return doors ? 1 : 0;
+}
+
+function doorSwingCircle(hingeX: number, amount: number): Circle {
+  return { x: hingeX, z: SHED.halfD + DOOR_SWING_OUT * amount, r: DOOR_SWING_R * amount };
+}
+
+/**
+ * Push a disc out of the (partly) open doors' keep-outs only. Returns the push (outward normal
+ * and depth) of the deepest overlap, or null when clear.
+ */
+export function pushOutOfDoorSwings(
+  x: number,
+  z: number,
+  radius: number,
+  doors: DoorState
+): { x: number; z: number; nx: number; nz: number; depth: number } | null {
+  const a = doorAmount(doors);
+  if (a <= 0) return null;
+  let px = x;
+  let pz = z;
+  let out: { x: number; z: number; nx: number; nz: number; depth: number } | null = null;
+  for (const hx of DOOR_HINGES_X) {
+    const c = doorSwingCircle(hx, a);
+    const dx = px - c.x;
+    const dz = pz - c.z;
+    const min = c.r + radius;
+    const d = Math.hypot(dx, dz);
+    if (d >= min) continue;
+    const ux = d > 1e-6 ? dx / d : 0;
+    const uz = d > 1e-6 ? dz / d : 1;
+    px = c.x + ux * min;
+    pz = c.z + uz * min;
+    if (!out || min - d > out.depth) out = { x: px, z: pz, nx: ux, nz: uz, depth: min - d };
+  }
+  if (out) {
+    out.x = px;
+    out.z = pz;
+  }
+  return out;
+}
+
+/**
+ * Is the point (with `margin`) inside the area a door leaf sweeps between closed and fully open?
+ * Used to hold the doors until the pup has moved out of their way.
+ */
+export function inDoorSweep(x: number, z: number, margin: number): boolean {
+  const dz = z - SHED.halfD;
+  if (dz < -margin) return false;
+  for (let i = 0; i < DOOR_HINGES_X.length; i++) {
+    // Left leaf closes toward +x, right leaf toward -x; angle measured from the closed leaf
+    const dx = (x - DOOR_HINGES_X[i]) * (i === 0 ? 1 : -1);
+    const r = Math.hypot(dx, dz);
+    if (r > DOOR_LEAF_LEN + margin) continue;
+    if (r < margin) return true;
+    const ang = Math.atan2(dz, dx);
+    if (ang <= DOOR_MAX_ANGLE + margin / r && ang >= -margin / r) return true;
+  }
+  return false;
+}
 const DOOR_ZONE: Box = {
   minX: SHED.door.leftX - DOOR_SWING_R,
   maxX: SHED.door.rightX + DOOR_SWING_R,
@@ -126,8 +198,8 @@ export function getStepFrontApproach(): XZ {
   return { x: SHED.steps.centerX, z: SHED.halfD + 0.84 };
 }
 
-export function clampToYard(x: number, z: number, radius: number, doorsOpen: boolean): XZ {
-  const r = resolveYardCollision(x, z, radius, doorsOpen, true);
+export function clampToYard(x: number, z: number, radius: number, doors: DoorState): XZ {
+  const r = resolveYardCollision(x, z, radius, doors, true);
   return { x: r.x, z: r.z };
 }
 
@@ -140,9 +212,10 @@ export function resolveYardCollision(
   x: number,
   z: number,
   radius: number,
-  doorsOpen: boolean,
+  doors: DoorState,
   allowSteps = true
 ): { x: number; z: number; nx: number; nz: number; hit: boolean } {
+  const swing = doorAmount(doors);
   if (!Number.isFinite(x)) x = 0;
   if (!Number.isFinite(z)) z = VISIBLE_YARD_BOUNDS.minZ + 1;
   let px = x;
@@ -201,7 +274,7 @@ export function resolveYardCollision(
     if (!allowSteps) pushBox(STEPS_BOX);
     for (const c of LIRIOPE) pushCircle(c);
     for (const c of TREES) pushCircle(c);
-    if (doorsOpen) for (const c of DOOR_SWINGS) pushCircle(c);
+    if (swing > 0) for (const hx of DOOR_HINGES_X) pushCircle(doorSwingCircle(hx, swing));
 
     // Outer bounds (fences / tree line)
     const loX = YARD_BOUNDS.minX + radius;

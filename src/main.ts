@@ -296,10 +296,10 @@ async function boot(): Promise<void> {
       };
     }
 
-    if (id === 'interior' && !shed.doorsOpen) {
+    if (id === 'interior' && !doorsWanted) {
       setDoorsState(true);
     }
-    if (id === 'pup' && shed.doorsOpen) {
+    if (id === 'pup' && doorsWanted) {
       setDoorsState(false);
     }
 
@@ -323,6 +323,11 @@ async function boot(): Promise<void> {
   } as const;
 
   let soffitManualOverride: boolean | null = null;
+  /** Requested door state; the shed follows, possibly after waiting for the pup (doorOpenWait). */
+  let doorsWanted = false;
+  /** Seconds spent waiting for the pup to clear the door swing, or -1 when not waiting. */
+  let doorOpenWait = -1;
+  const DOOR_WAIT_MAX = 1.2;
   let interiorManualOverride: boolean | null = null;
   let currentTimeVal: number = TIME_PRESETS.afternoon;
 
@@ -367,8 +372,12 @@ async function boot(): Promise<void> {
   }
 
   function setDoorsState(open: boolean): void {
-    shed.setDoorsOpen(open);
+    doorsWanted = open;
     dog.setSteppedAside(open);
+    // Opening: if the pup is in a leaf's way (e.g. sitting on the top step) the doors wait until
+    // it has hopped aside (see renderFrame)
+    doorOpenWait = open && !shed.doorsOpen && dog.inDoorSweep() ? 0 : -1;
+    if (doorOpenWait < 0) shed.setDoorsOpen(open);
     btnDoors.textContent = open ? 'Close Doors' : 'Open Doors';
     btnDoors.classList.toggle('active', open);
   }
@@ -393,7 +402,7 @@ async function boot(): Promise<void> {
   });
 
   btnDoors.addEventListener('click', () => {
-    setDoorsState(!shed.doorsOpen);
+    setDoorsState(!doorsWanted);
   });
 
   btnSoffit.addEventListener('click', () => {
@@ -471,17 +480,28 @@ async function boot(): Promise<void> {
   const pointer = new THREE.Vector2();
   const interactiveRoots: THREE.Object3D[] = [...shed.doorHitTargets, dog.hitTarget, environment.ballHitTarget];
 
+  /** A ball hit this far (m) behind the dog's hit box still counts as clicking the ball. */
+  const BALL_OVER_DOG_PICK = 0.3;
+
   function hitInteractive(clientX: number, clientY: number): string | null {
     const rect = canvas.getBoundingClientRect();
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(interactiveRoots, true);
+    let first: { tag: string; distance: number } | null = null;
     for (const h of hits) {
       const tag = h.object.userData.interactive as string | undefined;
-      if (tag) return tag;
+      if (!tag) continue;
+      if (!first) {
+        first = { tag, distance: h.distance };
+        if (tag !== 'dog') return tag;
+      } else if (tag === 'ball' && h.distance - first.distance < BALL_OVER_DOG_PICK) {
+        // The dog's hit box is roomier than the dog: a ball lying right beside it wins
+        return 'ball';
+      }
     }
-    return null;
+    return first?.tag ?? null;
   }
 
   let pointerDownPos = { x: 0, y: 0 };
@@ -510,8 +530,8 @@ async function boot(): Promise<void> {
     const wasQuickTap = dist < TAP_MAX_PX && now - drag.downAt < TAP_MAX_SEC;
     drag.active = false;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen, dist);
-    ball.endDrag(now, wasQuickTap, shed.doorsOpen);
+    ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, doorsWanted, dist);
+    ball.endDrag(now, wasQuickTap, doorsWanted);
     controls.enabled = true;
     setCursor(null);
     dog.onBallReleased(ball.position);
@@ -522,7 +542,7 @@ async function boot(): Promise<void> {
     if (!drag.active) return;
     drag.active = false;
     if (drag.pointerId >= 0 && canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
-    ball.cancelDrag(shed.doorsOpen);
+    ball.cancelDrag(doorsWanted);
     dog.onBallDragCancelled();
     controls.enabled = true;
     setCursor(null);
@@ -545,7 +565,7 @@ async function boot(): Promise<void> {
       camTween = null;
       canvas.setPointerCapture(e.pointerId);
       setCursor('grabbing');
-      ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, shed.doorsOpen, 0);
+      ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, doorsWanted, 0);
       dog.onBallDragStart(ball.position);
     },
     { capture: true }
@@ -565,7 +585,7 @@ async function boot(): Promise<void> {
 
     const tag = hitInteractive(e.clientX, e.clientY);
     if (tag === 'door') {
-      setDoorsState(!shed.doorsOpen);
+      setDoorsState(!doorsWanted);
     } else if (tag === 'dog' || tag === 'ball') {
       // Clicking the pup (or the ball in its mouth) gets an excited wiggle / hop / burst
       dog.triggerHappy();
@@ -584,7 +604,7 @@ async function boot(): Promise<void> {
     if (drag.active) {
       if (e.pointerId === drag.pointerId) {
         const moved = Math.hypot(e.clientX - drag.downX, e.clientY - drag.downY);
-        ball.updateDragFromRay(rayAt(e.clientX, e.clientY), performance.now() / 1000, shed.doorsOpen, moved);
+        ball.updateDragFromRay(rayAt(e.clientX, e.clientY), performance.now() / 1000, doorsWanted, moved);
       }
       return;
     }
@@ -604,6 +624,7 @@ async function boot(): Promise<void> {
   };
   const mouthPos = new THREE.Vector3();
   const mouthQuat = new THREE.Quaternion();
+  const ballBlockers = [dog.ballBlocker];
 
   // ===========================================================================
   // 6. SHADER WARM-UP, RESIZE & ANIMATION LOOP
@@ -668,15 +689,23 @@ async function boot(): Promise<void> {
       hoverPending = null;
     }
 
+    if (doorOpenWait >= 0) {
+      doorOpenWait += dt;
+      if (!dog.inDoorSweep() || doorOpenWait > DOOR_WAIT_MAX) {
+        doorOpenWait = -1;
+        shed.setDoorsOpen(true);
+      }
+    }
     shed.update(dt);
     ballSnapshot.state = ball.state;
+    dog.setDoorSwing(shed.doorSwing);
     dog.update(dt, elapsed, ballSnapshot, camera.position, fetchCallbacks);
     if (dog.carryingBall) {
       dog.getMouthBallTransform(mouthPos, mouthQuat);
       ball.syncCarriedTransform(mouthPos, mouthQuat);
     }
     environment.syncSun(lighting.sunLight);
-    environment.update(dt, elapsed, shed.doorsOpen);
+    environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
     lighting.update(elapsed);
 
     controls.update();
@@ -734,20 +763,20 @@ async function boot(): Promise<void> {
       startDrag: (x: number, z: number) => {
         const now = performance.now() / 1000;
         if (!ball.beginDrag(x, z, now)) return false;
-        ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), now, shed.doorsOpen);
+        ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), now, doorsWanted);
         dog.onBallDragStart(ball.position);
         return true;
       },
-      moveDrag: (x: number, z: number) => ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), performance.now() / 1000, shed.doorsOpen),
+      moveDrag: (x: number, z: number) => ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), performance.now() / 1000, doorsWanted),
       release: () => {
         if (ball.state !== 'dragging') return;
-        ball.endDrag(performance.now() / 1000 + 1, false, shed.doorsOpen);
+        ball.endDrag(performance.now() / 1000 + 1, false, doorsWanted);
         dog.onBallReleased(ball.position);
       },
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
     };
-    Object.assign(window, { __tj: { renderer, scene, camera, controls, quality, dog, environment, fetch, getSettings: () => settings } });
+    Object.assign(window, { __tj: { renderer, scene, camera, controls, quality, dog, environment, shed, fetch, getSettings: () => settings } });
   }
   await loader.finish();
 }

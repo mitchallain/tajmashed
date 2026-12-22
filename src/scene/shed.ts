@@ -14,6 +14,8 @@ export interface ShedController {
   interiorBulbMat: THREE.MeshStandardMaterial;
   doorsOpen: boolean;
   doorOpenProgress: number;
+  /** Eased leaf angle as a fraction of fully open (0..1). */
+  doorSwing: number;
   setDoorsOpen: (open: boolean) => void;
   toggleDoors: () => boolean;
   setSoffitLightsIntensity: (factor: number) => void;
@@ -1991,6 +1993,9 @@ export function createShed(textures: TextureBundle): ShedController {
     },
     get doorOpenProgress() {
       return doorOpenProgress;
+    },
+    get doorSwing() {
+      return doorOpenProgress * doorOpenProgress * (3 - 2 * doorOpenProgress);
     },
     setDoorsOpen(open: boolean) {
       doorsOpen = open;
