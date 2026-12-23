@@ -5,28 +5,28 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, after session 11):** `master` at `f3b7c10`, pushed to
+**State (2026-12-22, after session 11):** `master` at `52758a0` (rain mode, committed, pushed and
+deployed), then a docs commit for `TODO.md` / this file. Earlier this session `f3b7c10`, pushed to
 `git@github.com:mitchallain/tajmashed.git` (remote `origin`, added this session) and deployed to
-**https://mitchallain.github.io/tajmashed/** (`npm run deploy`, see §5). **Uncommitted in the
-working tree: rain mode** (session 11, below) plus the wind level fix; ask before committing.
+**https://mitchallain.github.io/tajmashed/** (`npm run deploy`, see §5). Rain mode and the wind fix are
+committed (`52758a0`) and live.
 
 **Session 11:**
 - Committed and pushed session 10's polish (`1b4bcd4`), added `scripts/deploy-pages.sh`
   (`npm run deploy`, `f3b7c10`) and deployed: GitHub turned Pages on for `gh-pages` by itself.
 - **Wind ~25 % quieter** (the user found it 20–30 % too loud): `WIND_LEVEL = 0.75` in
-  `soundscape.ts` (the wind bed only; leaves, birds, crickets unchanged). Uncommitted.
-- **Rain mode** (uncommitted, the user said "work on rain"): `R` / `☂ Rain` button, remembered
+  `soundscape.ts` (the wind bed only; leaves, birds, crickets unchanged).
+- **Rain mode** (`52758a0`, the user said "work on rain"): `R` / `☂ Rain` button, remembered
   (`tajmashed.rain.v1`), `?rain=on|off`; Christmas and rain switch each other off. See §3 "Session
   11: rain mode". Built from `TODO.md`'s rain idea, except the pup sheltering *inside* the shed
   (it shelters under the eaves instead; going indoors needs a walkable interior, §2 item 11).
 
-**Resume with:** ask whether to commit session 11 (suggested message: `feat: rain mode (wet
-yard, puddles, drips, sheltering pup) and quieter wind`; leave `TODO.md` out), then user review
-of rain in a browser (`R`, day / golden / night, sound on with `M`, a fetch in the rain, doors
-open and closed), then redeploy with `npm run deploy` if wanted. Earlier reviews are still pending
+**Resume with:** user review of rain on the live site (`R`, day / golden / night, sound on with
+`M`, a fetch in the rain, doors open and closed), then the user's new `TODO.md` items (barking,
+tail-wag frequency, more realistic flowers) and the MacBook follow-up (§2 item 2). Earlier reviews are still pending
 (sessions 6–10, below).
 
-**Checks on the session 11 working tree (all passing):** `npm test` 61/61 (2 new rain tests);
+**Checks on session 11 (`52758a0`, all passing):** `npm test` 61/61 (2 new rain tests);
 `npm run build` clean (main chunk 1026 KB / 296 KB gzip); `tsc --noUnusedLocals
 --noUnusedParameters` clean; node sims (`fetchslide.ts`, `idleR.ts`, `snowR.ts` seeds 1–3 × 300 s)
 identical to `f3b7c10`; dog mesh hashes identical to `doghash_postcleanup.json`; frozen-wind
@@ -57,12 +57,12 @@ have the fireflies **off by default**.
 
 Session 8's state below still applies (its features are committed in `4f61891`, review pending).
 
-`TODO.md` is **left uncommitted on purpose**. It holds the user's own edits (six open items, all
-already fixed, see step 1) plus a `## Feature Ideas` section that session 7 added at the user's
-request. Session 8 built two of its items (more dog behaviours, interactive grass) but did not
-tick them. The user said fireflies and snow don't occur where they live, but to keep the
-fireflies (already built) and keep snow in the list for a possible **Christmas mode**. Don't
-commit `TODO.md`, tick its boxes or rewrite it without asking.
+`TODO.md` is **committed** since session 11 (the user said to update it). Its open items are
+the user's: barking sound effects timed with a bark animation, Tuck's (the pup's) tail wagging a
+little too fast, and the yard's flowers looking cute but unrealistic. The user tested the 2016
+MacBook Pro: **Low worked okay, Medium didn't** (see §2 item 2). Done items moved to "Closed
+Todos" with notes and commit refs; the unbuilt parts of the rain / dog-behaviour / seasons ideas
+stay under Feature Ideas. Edit it freely, but keep the user's own wording.
 
 **Checks on session 10 (`1b4bcd4`, all passing):** `npm test` 59/59; `npm run build`
 clean (main chunk 997 KB / 287 KB gzip); `tsc --noUnusedLocals --noUnusedParameters` clean; node
@@ -124,8 +124,11 @@ pup behind the shed (camera beside it, not inside).
    - `?cam=quarter` / `?cam=front`: window and door glass reads dark, like `IMG_3781`.
    - Open and close the doors from inside: the room dims smoothly as they shut.
 
-   The user ticks the `TODO.md` boxes, or says you can.
-2. **Test on the 2016 MacBook Pro** (the user doesn't have it at hand yet). Check preset
+   (Session 11 ticked those `TODO.md` boxes with the user's go-ahead.)
+2. **The 2016 MacBook Pro** — the user has now tried it: Low worked okay, Medium didn't. Not yet
+   known: which preset auto-detect picked, the browser, frame rates. Worth asking, then making
+   sure that machine lands on Low (`detectGpu`) and that Medium's heavier knobs are the culprit.
+   Original plan: Check preset
    auto-detect in Chrome and Safari; an Intel Mac in Safari should start on **Low**, because there's
    no ASTC. Also check FPS with the stats overlay (`Q` → "Show frame rate") and load time, then
    tune `PRESETS` / `detectGpu` in `src/settings.ts`. Consider committing the profiling harness as
@@ -775,13 +778,13 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
-- **2026-12-22, session 11 (rain mode uncommitted; `1b4bcd4`, `f3b7c10` pushed):** pushed to
+- **2026-12-22, session 11 (`1b4bcd4`, `f3b7c10`, `52758a0`, all pushed and deployed):** pushed to
   GitHub, Pages deploy script and first deploy, wind 25 % quieter, rain mode (overcast rain sky,
   streaks, eave drips, splashes, wet glossy yard, brick puddles and lawn hollows with raindrop
   rings, the pup's wet coat, shake on getting home, sheltering under the eaves, rain sounds). See
   §1 for the checks.
 
-- **2026-12-22, session 10 (polish, uncommitted):** fireflies off by default (button, `F`,
+- **2026-12-22, session 10 (polish, `1b4bcd4`):** fireflies off by default (button, `F`,
   remembered), Santa hat tip flops sideways, fallen blooms buried by the snow, attract portrait
   kept out of obstacles, compact HUD on narrow screens, `mathUtil.ts`, Quality panel labels,
   `pnpm` out of the flake. See §1 for the checks.
