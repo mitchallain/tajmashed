@@ -5,11 +5,63 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, after session 12):** `master` has session 12 (Dog Realism Phase 1) committed
-on top of `a036e32` as `feat: dog realism phase 1 (coat, hair cards, head likeness, harness)`,
-together with the §1b plan in this file. **Not pushed, not deployed** (ask first; `git push origin
-master`, then `npm run deploy`). Still uncommitted: the user's new `TODO.md` item ("need to refine
-the interior slightly"), left for the user. The user hasn't reviewed Phase 1 in a browser yet.
+**State (2026-12-22, after session 13):** `master` has session 12 (Dog Realism Phase 1,
+`9846e82`) and session 13 (**Dog Realism Phase 2: gait, tail, poses**, the commit `feat: dog
+realism phase 2 (gait, tail, poses)` on top of it, with this file), both **pushed** to `origin`
+(`git@github.com:mitchallain/tajmashed.git`). **Not deployed:** the live site
+(https://mitchallain.github.io/tajmashed/) still shows session 11's `52758a0` (ask before `npm run
+deploy`). Still uncommitted and left for the user: their `TODO.md` item ("need to refine the
+interior slightly"). Neither Phase 1 nor Phase 2 has been reviewed in a browser by the user. The
+`TODO.md` tail-wag item is fixed but not ticked (close it once the user confirms the wag looks
+right). Local-only leftovers: the git-ignored `doglab.html` gained the grid / leg-close-up
+options (§5); the user's 5173 dev server may need a page reload (shared Vite cache, §5).
+
+**First thing next session:** ask the user for their browser review of Phases 1 and 2 (suggested
+checks below), offer `npm run deploy`, then start **Phase 3** (§1b).
+- Phase 2: hold the ball still near the pup (excited wag + rump wiggle), throw it and watch the
+  zoomies (gallop back flexion, launch lean, braking), let it nap (lie pose); `?debug` +
+  `doglab.html?pose=gallop&n=8&grid=4x2&zoom=0.62` for phase strips.
+- Phase 1: the open look-points in §1b (coat silkier than the photo, crown darker, beard tint).
+
+**Session 13 (Dog Realism Phase 2; details in §1b Phase 2 "Done" and the design doc's "Gait
+engine"):**
+- **Tail wag:** 1.25 → 3.8 Hz (was 1.6 → 7.5) and, the real culprit, an **accumulated wag
+  phase**: `sin(time × TAU × wagF)` with `wagF` following the excitement jumped the phase by
+  `time × ΔwagF` whenever the excitement moved, so the old wag averaged 8–14 Hz (up to the 30 Hz
+  sampling limit) while the excitement changed, at any time into the session. Softer tail
+  springs, a sickle curl along the tail, an excited whole-rump wiggle with the wag.
+- **Gallop / canter:** stronger pelvis tuck and loin rounding, loin rise, trunk shortening /
+  lengthening, whole-body pitch oscillation, neck reaching with the extended suspension, the
+  head counter-nodding (head pitch wobble 5.8° → 1.7° over a gallop stride).
+- **Walk / trot:** the neck base dips twice a stride while the head stays level (head pitch
+  wobble 3.4–4.7° → ~1°), lateral weight shift toward the supporting paws (walk), hip / withers
+  roll at the trot.
+- **Legs:** softer carpal fold envelope, fore paw reach-and-retract before touchdown, longer hind
+  push-off (`MAX_STANCE_SWEEP_HIND` 0.165 → 0.178, hind stride spots −0.036).
+- **Momentum lean** from measured forward acceleration: nose-down launch, haunches-down braking
+  (pivoting about the withers).
+- **Slip fix found on the way:** a trailing planted paw now lifts when it reaches the slip clamp's
+  radius (it was dragged when it was the only paw down in the gallop). Paw slide is far lower
+  than at `9846e82`: fetch sim p99 7.1 → 2.8 mm, worst 6.0 → 3.0 cm, slides > 3 cm 116 → 0;
+  zoomies max 1.8–5.0 → 0.4–0.6 cm.
+- **Poses:** play-bow tail an arch instead of a pole (base ~50°, was ~73° at full excitement),
+  lie pose with uneven, toed-out fore paws and the tail curled round further.
+- **Debug treadmill on flat ground:** `doglab.html` stands the pup at the stoop, and the terrain
+  pitch sampled the step edge under swinging paws. That artefact (not the gait) made the plan's
+  "phase 0 residual sit pitch" and most of the "wrist Z-kink" in the baseline strips.
+
+**Checks on session 13 (all passing before the commit):** `npm test` 63/63 (2 new: wag rate in range
+and no buzz with a changing excitement at t = 300 s, which fails on `9846e82`; launch / brake lean
+signs and finiteness); `tsc --noUnusedLocals --noUnusedParameters` clean; `npm run build` clean
+(main chunk 1034 KB / 299 KB gzip); dog mesh hashes identical to `doghash_phase1.json` (rig motion
+only); node sims `idleR.ts` / `snowR.ts` seeds 1–3 × 300 s: identical behaviour state timelines to
+`9846e82`, no NaN, never out of the yard; 16/16 scripted fetches (home 9.4–14.4 s), clean console;
+live follow-camera fetch sequence and an excited wag burst checked. No shader or draw-call change,
+so GPU timing wasn't re-measured. Renders and tools in `/tmp/tjd_p2/` (§5).
+
+**Session 12 state:** `master` has session 12 (Dog Realism Phase 1) committed on top of `a036e32`
+as `feat: dog realism phase 1 (coat, hair cards, head likeness, harness)`, together with the §1b
+plan in this file.
 
 **Session 12 (Dog Realism Phase 1: appearance, coat, likeness; details in §1b Phase 1 "Done"):**
 - Fur shells: lock-coherent colour (cells stretched along each part's comb flow, ragged edges),
@@ -59,10 +111,11 @@ committed (`52758a0`) and live.
   (it shelters under the eaves instead; going indoors needs a walkable interior, §2 item 11).
 
 **Resume with:** **Dog Realism Plan (§1b below, agreed with user)** — one focused session per
-phase: Phase 1 (Appearance, Coat & Likeness) is **done and committed** (user's browser review
-pending; tuning requests likely on the open look-points in §1b); next **Phase 2 (Gait, Tail Physics & Pose Realism)**, then
-**Phase 3 (Barking & Lifelike Behaviors)**. Phases 2 & 3 also close
-two open `TODO.md` items (tail-wag frequency and timed bark animation + audio). Still pending after
+phase: Phase 1 (Appearance, Coat & Likeness) is **done and committed**; Phase 2 (Gait, Tail
+Physics & Pose Realism) is **done, committed and pushed** (both await the user's browser review); next
+**Phase 3 (Barking & Lifelike Behaviors)**, which closes the `TODO.md` barking item. Phase 3's
+head tilt / ear work should build on the wag phase accumulator (`wagPhase`) and the momentum
+terms (`accelS`, `launch`, `brake`) now in `dogGait.ts`. Still pending after
 or alongside: more realistic yard flowers (`TODO.md`), the 2016 MacBook Pro follow-up (§2 item 2),
 and user reviews of rain / sessions 6–10.
 
@@ -280,6 +333,23 @@ deviations / notes for later:
 - Open look-points for the user: overall coat is softer / silkier than the wiry photo coat (scruff
   count kept at 260, shorter and flatter); the crown is still darker than `IMG_2428`'s silvery
   taupe; the beard picks up a green-grey tint from the lawn bounce in shade (pre-existing).
+
+**Phase 2 done (session 13, committed and pushed, see §1 "Session 13"):** all four items, with these
+deviations / notes for later:
+- The wag frequency TODO was mostly the phase jump bug, not only the 7.5 Hz cap (see §1).
+- The rump wiggle also runs in the play bow (full) and while begging (45 %); never moving, lying,
+  asleep or shaking.
+- Braking pitches about the withers, not the pelvis (pitching about the pelvis lifted the
+  shoulders ~2.5 cm and the fore paws were dragged).
+- Bisecting the slide regression the lean caused turned up the slip-clamp drag (§1), fixed for
+  every gait; the slide numbers are now well below the Phase 1 baseline.
+- The carpal fold change is modest: with the treadmill artefact gone, the fold read fine; the
+  fold envelope and pastern target were softened only a little.
+- Resting hock / stifle angles and `createStandPose` are unchanged (the stand looked fine once
+  the tail carried a curve).
+- Open look-points for the user: wag amplitude / rate at full excitement, the rump wiggle size,
+  how much the back rounds in the gallop, the lean on launches and stops (watch zoomies), the lie
+  pose's tail curl.
 
 ---
 
@@ -943,6 +1013,21 @@ turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for 
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths. Session 12 added
 `&focus=head` (four head close-ups: front, front 3/4, right side, high 3/4; use `zoom=3`).
 
+**Session 13 tooling: `/tmp/tjd_p2/`** (local only): `base/` (renders at `9846e82` with the
+treadmill terrain fix patched in), `v1/`, `v2/` (working tree), `cmp_*.png` / `cmpv_*.png`
+(side-by-side), `live/` + `live_sheet.png` (follow-camera fetch), `wag/` + `wag_sheet.png`
+(excited wag from above), `steps/fetchside.json` and `steps/wag.json` (for `/tmp/tjnew/run.mjs`),
+`tools/sbs.py` (side-by-side PNGs), `sim/spine.ts` (per gait over a stride: loin bend, trunk
+pitch, head pitch / height, trunk length; `ROOT=` for A/B), `sim/tail.ts` (tail segment
+elevation / yaw per pose), `sim/chirp.ts` (wag rate with a changing excitement at t0 = 0 / 60 /
+300 s), `/tmp/tjsim/fsdbg2.ts` (needed a temporary `globalThis.__gd` hook in `dogGait.ts`, since
+removed). `/tmp/tjnew/lab2.mjs` is `lab.mjs` with the viewport forced to 1200 × 900 (`lab.mjs`
+captured 1200 × 757 and cut off the bottom row of panels). `doglab.html` gained `grid=CxR`
+(panel grid), `n=` (evenly spaced phases), `view=front|left|rear`, `dt=` (time steps between
+panels instead of phases) and `focus=legs&fz=` (a leg close-up). **Careful:** a second Vite
+server on the base worktree (symlinked `node_modules`) re-optimised the shared
+`node_modules/.vite` cache once (`RoomEnvironment`); the user's 5173 server may need a reload.
+
 **Session 12 tooling: `/tmp/tjd_p1/`** (local only): `base/` (before renders), `a*/`, `final*/`,
 `live*/` (scene shots), `steps/wx.json` (rain with a forced soaked coat via a `quality.render`
 wrapper, Christmas, night at `cam=pup`), `steps/pant.json` (head-follow camera through a fetch:
@@ -1031,7 +1116,14 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
-- **2026-12-22, session 12 (Dog Realism Phase 1, committed, not pushed, pending review):** silky lock-based
+- **2026-12-22, session 13 (Dog Realism Phase 2, committed and pushed with session 12, not deployed, pending review):** tail wag at
+  1.25–3.8 Hz with an accumulated phase (the old wag buzzed at 8–14 Hz whenever the excitement
+  changed), sickle tail carriage and rump wiggle, deeper gallop spine flexion with body pitch and a
+  steadied head, walk / trot head stabilisation, weight shift and trot roll, fore paw reach and a
+  softer carpal fold, longer hind push-off, launch / brake lean, play-bow and lie pose polish, a
+  paw-drag fix (trailing paws lift at the slip clamp's radius), flat debug treadmill. See §1.
+
+- **2026-12-22, session 12 (Dog Realism Phase 1, `9846e82`, pushed in session 13, pending review):** silky lock-based
   coat shading with smooth grizzle and a strand highlight, feathery hair cards kept off the
   harness and lips, broader head with flared hooded ears, taupe crown, feathered blaze, tan brows,
   black lip line with the mouth interior only when open, warm irises, worn denim harness sitting

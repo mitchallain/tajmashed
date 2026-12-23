@@ -239,6 +239,71 @@ describe('canine gait biomechanics and analytical IK', () => {
     for (const r of [lie, sleep, sniff]) for (const p of r.paws) assert.ok(Number.isFinite(p.x + p.y + p.z) && p.y < 0.03 && p.y > -0.01, `paw on the ground ${p.y}`);
   });
 
+  it('wags at a dog-like rate (calm ~1.3 Hz, excited ~3.8 Hz) with no buzz when the excitement changes', () => {
+    const tailYaw = (skel: ReturnType<typeof createDogSkeleton>): number => new THREE.Euler().setFromQuaternion(skel.localQuat[BONE.TAIL1]).y;
+    /** Wag rate from sign changes of the tail's swing (about its mean) over `secs`, after a settle. */
+    const wagHz = (excitementAt: (t: number) => number, t0: number, secs: number): { hz: number; maxHz: number } => {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      const root = new THREE.Vector3(0, 0, 4);
+      gait.resetFeetToWorld(root, 0);
+      const dt = 1 / 60;
+      const ys: number[] = [];
+      for (let i = 0; i < (2 + secs) * 60; i++) {
+        const t = t0 + i * dt;
+        gait.update(dt, t, root, 0, baseCmd({ excitement: excitementAt(t - t0) }), skel);
+        if (i >= 120) ys.push(tailYaw(skel));
+      }
+      const mean = ys.reduce((a, b) => a + b, 0) / ys.length;
+      const flips: number[] = [];
+      for (let i = 1; i < ys.length; i++) if (Math.sign(ys[i] - mean) !== Math.sign(ys[i - 1] - mean)) flips.push(i * dt);
+      let minGap = Infinity;
+      for (let i = 1; i < flips.length; i++) minGap = Math.min(minGap, flips[i] - flips[i - 1]);
+      return { hz: flips.length / 2 / secs, maxHz: 1 / (2 * minGap) };
+    };
+    const calm = wagHz(() => 0.2, 0, 6);
+    const excited = wagHz(() => 1, 0, 6);
+    assert.ok(calm.hz > 1.0 && calm.hz < 2.0, `calm wag ${calm.hz.toFixed(2)} Hz`);
+    assert.ok(excited.hz > 3.0 && excited.hz < 4.3, `excited wag ${excited.hz.toFixed(2)} Hz`);
+    // Excitement rising and falling five minutes into a session: the wag speeds up and slows down
+    // smoothly (a rate multiplied by the clock jumped the phase into a buzz)
+    const swing = wagHz((t) => 0.6 + 0.4 * Math.sin(t * 1.7), 300, 6);
+    assert.ok(swing.maxHz < 5, `wag half-cycles as fast as ${swing.maxHz.toFixed(1)} Hz`);
+  });
+
+  it('leans into a sprint launch and sits back braking, finite throughout', () => {
+    const skel = createDogSkeleton();
+    const gait = createDogGaitEngine();
+    const root = new THREE.Vector3(0, 0, 0);
+    gait.resetFeetToWorld(root, 0);
+    const dt = 1 / 60;
+    const pe = new THREE.Vector3();
+    const ne = new THREE.Vector3();
+    const trunkPitch = (): number => {
+      skel.getBoneWorldPos(BONE.PELVIS, pe);
+      skel.getBoneWorldPos(BONE.NECK, ne);
+      return Math.atan2(ne.y - pe.y, ne.z - pe.z);
+    };
+    let v = 0;
+    const phases: Record<string, number[]> = { launch: [], cruise: [], brake: [] };
+    for (let i = 0; i < 300; i++) {
+      // 0.5 s still, speed up at 6 m/s² to a trot of 1.8 m/s, cruise, then brake at 7 m/s²
+      const t = i * dt;
+      const a = t < 0.5 ? 0 : t < 0.8 ? 6 : t < 3 ? 0 : 7 * -1;
+      v = Math.max(0, Math.min(1.8, v + a * dt));
+      root.z += v * dt;
+      gait.update(dt, t, root, 0, baseCmd({ speed: v }), skel);
+      for (const m of skel.boneMatrices) assert.ok(m.elements.every(Number.isFinite));
+      if (t > 0.6 && t < 0.85) phases.launch.push(trunkPitch());
+      else if (t > 2.2 && t < 3) phases.cruise.push(trunkPitch());
+      else if (t > 3.08 && t < 3.3) phases.brake.push(trunkPitch());
+    }
+    const avg = (a: number[]): number => a.reduce((s, x) => s + x, 0) / a.length;
+    // + = nose up
+    assert.ok(avg(phases.launch) < avg(phases.cruise) - 0.02, `launch ${avg(phases.launch).toFixed(3)} vs cruise ${avg(phases.cruise).toFixed(3)}`);
+    assert.ok(avg(phases.brake) > avg(phases.cruise) + 0.02, `brake ${avg(phases.brake).toFixed(3)} vs cruise ${avg(phases.cruise).toFixed(3)}`);
+  });
+
   it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();

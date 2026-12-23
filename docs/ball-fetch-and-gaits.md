@@ -152,9 +152,37 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
 
 - Inside-lead switching on curves; ±4% per-stride jitter.
 - **Effective duty factor = min(β, stance sweep · f / v)** with stance sweeps fore 0.19 m / hind
-  0.165 m: the table's speeds imply ~0.28 m sweeps for 0.19 m legs, which would force foot
-  sliding. Consequence: canter/gallop show more airborne time than the table. Measured stance slip:
-  0 at walk/trot, ≤ 0.025 m canter/gallop.
+  0.178 m: the table's speeds imply ~0.28 m sweeps for 0.19 m legs, which would force foot
+  sliding. Consequence: canter/gallop show more airborne time than the table. Hind stride spots
+  sit 3.6 cm behind the standing spots, so the hind paws push off well behind the hip. A trailing
+  planted paw lifts when it leaves the leg's reach **or** reaches the slip clamp's radius (fore
+  0.12 m / hind 0.13 m from its stride spot): otherwise a paw that is the only one down (gallop)
+  was dragged by the clamp. Measured slip (`/tmp/tjsim/fetchslide.ts`, 8 seeds of fetches):
+  p99 2.8 mm, worst 3.0 cm (it was 7.1 mm / 6.0 cm).
+- **Torso:** lumbar flexion follows `flex = cos(2π(phase − 0.94))` (gathered at 0.94, extended at
+  0.44) scaled by the regime's spine amplitude: the pelvis tucks (−0.65 · A), the loin rounds
+  (+0.95 · A) and rises (4 cm · A), the trunk shortens gathered / lengthens extended (lumbar and
+  thorax slide 2.2 / 1.2 cm · A), extension 0.75 × flexion. The gallop also pitches the whole
+  body ±0.055 rad (`GALLOP_BODY_PITCH`: nose up off the hind push-off, down over the fore stance).
+  At walk and trot the body shifts ≤ 9 mm toward the supporting paws (`WEIGHT_SHIFT_X`, the sum of
+  each paw's pull toward its side around mid-stance: walk only in practice, the trot's diagonal
+  pairs cancel) and the trot rolls the hips / withers ±0.028 rad with the hind / fore stance.
+- **Head carriage:** at walk and trot the base of the neck dips twice a stride with the fore
+  stance while the head counter-pitches (head pitch varies ≤ 1° over a stride, was 3–5°); at the
+  canter / gallop the neck reaches out with the extended suspension (`neckNod`) and the head
+  counters it and the body pitch.
+- **Momentum lean:** forward acceleration along the heading (from the measured root velocity,
+  smoothed, ignored in jumps and 0.35 s after one) pitches the body 0.014 rad per m/s²: up to
+  0.09 nose-down launching (haunches crouch 8 mm, neck reaches), up to 0.1 nose-up braking,
+  pivoting about the withers (the haunches drop, the chest stays over the bracing fore legs; a
+  pivot about the pelvis lifted the shoulders out of the fore legs' reach). Off while posed.
+- **Fore swing:** the carpus folds quickly after lift-off, holds, and opens out by 82 % of the
+  swing (`smoothstep(0, 0.26) × (1 − smoothstep(0.4, 0.82))`, 0.72 toward a folded pastern); at a
+  trot and faster the paw reaches up to 2.2 cm past its landing spot in late swing and is drawn
+  back onto it as it comes down (swing-leg retraction, `foreReach`).
+- **Debug treadmill** (`setDebugPose` gaits) runs on flat ground: the terrain pitch used to sample
+  the yard under the swinging paws wherever the pup stood (the stoop's step edge pitched the
+  `doglab.html` phase strips).
 - Gait regime comes from the commanded speed; landing prediction from measured root velocity.
 - Stance feet are locked in world space; swings follow asymmetric arcs; landing targets are
   clamped to leg reach; pastern/metatarsus pendulum rotation; bounce lowest at mid-stance.
@@ -177,6 +205,16 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   along the model frame).
 - Ballistic jumps from exact `from → to` targets (stoop leaps, step hops, pounces). Springs are
   sub-stepped (≤ 16 ms) and NaN-guarded; everything stays finite at `dt = 0.05` with 180° turns.
+- **Tail:** a travelling wave down `TAIL0`–`TAIL3` (springs 5 + 0.8 i Hz, damping 0.5). The wag
+  rate is `lerp(WAG_HZ_CALM 1.25, WAG_HZ_EXCITED 3.8, excitement)` Hz (×0.65 galloping), eased,
+  and its **phase is accumulated** (`wagPhase`): `sin(time × rate)` jumped the phase by
+  `time × Δrate` whenever the excitement moved, so a wag that should have been 1–4 Hz buzzed at
+  8–14 Hz once the page had run a while (`tests/dogGait.test.ts`). Amplitude 0.14–0.5 rad. The base
+  pitch rises with excitement (less in the play bow, whose high rump already lifts it) and the
+  later segments curl up (`curl`, 0.05–0.2 rad each, less at speed), so the tail is carried in a
+  sickle arc rather than as a stick. At excitement > 0.55 the whole rump wiggles with the wag
+  (`WIGGLE_YAW` 0.075 / `WIGGLE_ROLL` 0.04 rad on the pelvis, mostly taken back by the loin;
+  less sitting, none lying or moving).
 - **Petting inputs** (optional `GaitCommand` fields): `petWeight` sweeps the ears back (+0.5 rad
   on the ear spring), `headTilt` rolls the head toward the hand, and `kickWeight` / `kickSide`
   drive the scratch reflex: one hind paw lifts ~5 cm and paddles forward at 7 Hz. Like the tippy
@@ -185,7 +223,8 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   2–7 s).
 - **Lying, sleeping, sniffing** (optional `GaitCommand` fields):
   - `lieWeight` blends in a third pose, `createLiePose()` (sphinx: belly down, elbows down with
-    the forearms flat, hind legs folded beside the flanks, tail along the ground), next to the sit
+    the forearms flat, the fore paws a little uneven and toed out, hind legs folded beside the
+    flanks, tail along the ground curled round toward the left hind foot), next to the sit
     and the play bow. It eases in slowly (2.4 s⁻¹) and out quickly (4.5 s⁻¹); `poseWeight` is
     `max(sit, bow, lie)`, so a lying pup gets up before it moves. Paws shuffle onto the lying spots
     like onto the sit's.

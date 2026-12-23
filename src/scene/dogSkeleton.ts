@@ -625,23 +625,25 @@ export function createLiePose(): DogPose {
       [BONE.THORAX, [-0.03, 0, 0]],
       [BONE.NECK, [-0.18, 0, 0]],
       [BONE.HEAD_ANCHOR, [0.1, 0, 0]],
-      [BONE.TAIL0, [0.1, -0.25, 0]],
-      [BONE.TAIL1, [-0.08, -0.32, 0]],
-      [BONE.TAIL2, [-0.04, -0.36, 0]],
-      [BONE.TAIL3, [0, -0.32, 0]],
+      // Tail tucked round toward the left hind foot, lying on the ground
+      [BONE.TAIL0, [0.06, -0.42, 0]],
+      [BONE.TAIL1, [-0.1, -0.5, 0]],
+      [BONE.TAIL2, [-0.04, -0.5, 0]],
+      [BONE.TAIL3, [0, -0.44, 0]],
     ],
     paws: [
       // LH: folded beside the flank, hock on the ground behind, foot flat and forward
       { paw: [0.078, 0.012, -0.068], distal: [0.1, 0.1, -1], toe: [0, -0.05, 1] },
-      // LF: elbow on the ground, forearm flat, paw stretched forward
-      { paw: [0.05, 0.012, 0.178], distal: [0, 0.16, -1], toe: [0, -0.1, 1] },
+      // LF: elbow on the ground, forearm flat, paw forward. The two fore paws rest a little
+      // unevenly (one ahead, toes turned out a touch), not side by side like a statue.
+      { paw: [0.054, 0.012, 0.171], distal: [0.04, 0.16, -1], toe: [0.17, -0.1, 1] },
       { paw: [-0.078, 0.012, -0.068], distal: [-0.1, 0.1, -1], toe: [0, -0.05, 1] },
-      { paw: [-0.05, 0.012, 0.178], distal: [0, 0.16, -1], toe: [0, -0.1, 1] },
+      { paw: [-0.045, 0.012, 0.186], distal: [-0.02, 0.17, -1], toe: [-0.08, -0.12, 1] },
     ],
   });
 }
 
-/** Play bow: chest and elbows down, forearms flat, rump high, head up, tail raised. */
+/** Play bow: chest and elbows down, forearms flat, rump high, head up, tail raised in an arch. */
 export function createPlayBowPose(): DogPose {
   return buildPose({
     rootOffset: [0, 0.012, 0.0],
@@ -651,10 +653,11 @@ export function createPlayBowPose(): DogPose {
       [BONE.THORAX, [-0.02, 0, 0]],
       [BONE.NECK, [-0.55, 0, 0]],
       [BONE.HEAD_ANCHOR, [-0.2, 0, 0]],
-      [BONE.TAIL0, [0.95, 0, 0]],
-      [BONE.TAIL1, [0.25, 0, 0]],
-      [BONE.TAIL2, [0.1, 0, 0]],
-      [BONE.TAIL3, [0.05, 0, 0]],
+      // Raised in an arch off the high rump (not a pole: the live carriage adds to this)
+      [BONE.TAIL0, [0.5, 0, 0]],
+      [BONE.TAIL1, [0.1, 0, 0]],
+      [BONE.TAIL2, [0.05, 0, 0]],
+      [BONE.TAIL3, [0.02, 0, 0]],
     ],
     paws: [
       { paw: [0.052, 0.012, -0.15], distal: [0, 0.94, -0.34], toe: [0, -0.05, 1] },
