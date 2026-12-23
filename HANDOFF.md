@@ -5,11 +5,38 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, after session 10):** `master` at `ce7f693` plus **uncommitted session 10
-polish** in the working tree (see "Session 10" below; ask before committing). Session 9's
-`9e3fe48` (Christmas mode + GTAO twig-speck fix) is not pushed, review pending.
+**State (2026-12-22, after session 11):** `master` at `f3b7c10`, pushed to
+`git@github.com:mitchallain/tajmashed.git` (remote `origin`, added this session) and deployed to
+**https://mitchallain.github.io/tajmashed/** (`npm run deploy`, see §5). **Uncommitted in the
+working tree: rain mode** (session 11, below) plus the wind level fix; ask before committing.
 
-**Session 10 (polish, uncommitted):** the user asked to polish the previous sessions' work and to
+**Session 11:**
+- Committed and pushed session 10's polish (`1b4bcd4`), added `scripts/deploy-pages.sh`
+  (`npm run deploy`, `f3b7c10`) and deployed: GitHub turned Pages on for `gh-pages` by itself.
+- **Wind ~25 % quieter** (the user found it 20–30 % too loud): `WIND_LEVEL = 0.75` in
+  `soundscape.ts` (the wind bed only; leaves, birds, crickets unchanged). Uncommitted.
+- **Rain mode** (uncommitted, the user said "work on rain"): `R` / `☂ Rain` button, remembered
+  (`tajmashed.rain.v1`), `?rain=on|off`; Christmas and rain switch each other off. See §3 "Session
+  11: rain mode". Built from `TODO.md`'s rain idea, except the pup sheltering *inside* the shed
+  (it shelters under the eaves instead; going indoors needs a walkable interior, §2 item 11).
+
+**Resume with:** ask whether to commit session 11 (suggested message: `feat: rain mode (wet
+yard, puddles, drips, sheltering pup) and quieter wind`; leave `TODO.md` out), then user review
+of rain in a browser (`R`, day / golden / night, sound on with `M`, a fetch in the rain, doors
+open and closed), then redeploy with `npm run deploy` if wanted. Earlier reviews are still pending
+(sessions 6–10, below).
+
+**Checks on the session 11 working tree (all passing):** `npm test` 61/61 (2 new rain tests);
+`npm run build` clean (main chunk 1026 KB / 296 KB gzip); `tsc --noUnusedLocals
+--noUnusedParameters` clean; node sims (`fetchslide.ts`, `idleR.ts`, `snowR.ts` seeds 1–3 × 300 s)
+identical to `f3b7c10`; dog mesh hashes identical to `doghash_postcleanup.json`; frozen-wind
+screenshots with rain off against `f3b7c10` at the same noise as base-vs-base (front 0.307 vs 0.307
+mean); 16/16 scripted fetches with rain off; with rain on 15/16 within the script's 20 s window
+(each return is ~2–3 s longer for the shake; the 16th came home at ~19 s in a rerun: long zoomies,
+no hang); clean console; Low preset day / night checked; HUD at 560–1280 px checked (the hint
+line now stacks at ≤ 1100 px, was 1060, since the corner row is a button wider).
+
+**Session 10 (polish, committed in `1b4bcd4`):** the user asked to polish the previous sessions' work and to
 have the fireflies **off by default**.
 - Fireflies: off by default, with a `✦ Fireflies` button (top right) and the `F` key; the choice
   is stored in `localStorage` (`tajmashed.fireflies.v1`); `?fireflies=on|off` for one visit;
@@ -22,21 +49,11 @@ have the fireflies **off by default**.
   the snowman, and pushes the camera clear each frame (a pup behind the shed used to put the
   camera inside it).
 - HUD on narrow screens: at ≤ 900 px the bottom panel is compact rows (label left, controls
-  right), so the pup on the step stays visible from the front camera; at ≤ 1060 px the hint line
-  stacks under the title instead of running under the corner buttons.
+  right), so the pup on the step stays visible from the front camera; at ≤ 1100 px (1060 before
+  session 11) the hint line stacks under the title instead of running under the corner buttons.
 - Cleanup (behaviour-neutral, §2 item 3): shared `src/scene/mathUtil.ts`; Quality panel labels
   are `<label>`s (click the text to flip a switch) with hints as `aria-describedby`; `pnpm`
-  dropped from `flake.nix`. The user picked Christmas mode from `TODO.md`'s Feature Ideas
-(toggle only, a full blanket of snow, all the decorations with multicolour bulbs, overcast soft
-light, every pup addition; "yes love it" for the outfit, so a Santa hat was built and a plaid scarf
-kept as an option). Rain and golden-hour light shafts come later.
-
-**Resume with:** ask whether to commit session 10's polish (suggested message: `polish:
-fireflies off by default, Santa hat, buried blooms, attract portrait, narrow HUD, cleanup`), then
-user review in a browser of the fireflies toggle (`F` at `?time=night`), the narrow HUD (resize
-below 900 px) and Christmas mode (`C` or the `❄ Christmas` button, top
-right, day and night, sounds via `M`, pup snow play & shake-off) plus the pending session 6–8
-reviews below.
+  dropped from `flake.nix`.
 
 Session 8's state below still applies (its features are committed in `4f61891`, review pending).
 
@@ -47,7 +64,7 @@ tick them. The user said fireflies and snow don't occur where they live, but to 
 fireflies (already built) and keep snow in the list for a possible **Christmas mode**. Don't
 commit `TODO.md`, tick its boxes or rewrite it without asking.
 
-**Checks on the session 10 working tree (all passing):** `npm test` 59/59; `npm run build`
+**Checks on session 10 (`1b4bcd4`, all passing):** `npm test` 59/59; `npm run build`
 clean (main chunk 997 KB / 287 KB gzip); `tsc --noUnusedLocals --noUnusedParameters` clean; node
 sims bit-identical to `ce7f693` (`fetchslide.ts`, `idleR.ts` and `snowR.ts` seeds 1–3 × 300 s;
 `snowR.ts` is `snow.ts` with `ROOT`); dog mesh hashes identical to `doghash_postcleanup.json`;
@@ -212,6 +229,26 @@ pup behind the shed (camera beside it, not inside).
      the sniff spots are the liriope, the shed and the blooms), camellia petals falling (the shrub
      is behind the front camera; dead oak leaves instead), dream twitches while asleep.
    - `sound.sniff` / `sound.sigh` were checked for errors and levels with the analyser only.
+11. **Session 11 (rain) follow-ups:**
+   - User review in a browser; nobody has heard the rain (hiss, patter, roof drumming, drips,
+     splashy steps, the wet shake). Measured only: outside −29 dB RMS (dry yard −38), inside the
+     shed −31 dB with the roof drumming on top, peaks ≤ 0.23. Knobs: the `rain * …` gains and
+     `roofNear` in `soundscape.ts` `update()`.
+   - Not built: the pup sheltering *inside* the shed with the doors open (needs a walkable floor
+     in `getYardSurface`, a doorway notch in the shed's collision box and a walk-in path from
+     the top step; the router can't target points inside `SHED_BOX`). It shelters at
+     `ASIDE_DRY_POS` under the eaves instead. Also not built: wet-grass droop, rain on the window
+     glass, drips from the tree canopy, puddle reflections of the shed (puddles mirror the sky IBL;
+     `tjReflOcc` darkens them at grazing angles to stand in for the trees / fence).
+   - Only the outer ~1.5 brick rows are out from under the roof, so the brick puddles are small;
+     the lawn hollows (`POOLS` in `rainShader.ts`) carry the puddle look. Their places were picked
+     for the front camera.
+   - Cost (High, `cam=front`, GPU clocks were high that day so absolute numbers ran ~0.5 ms above
+     §4's): rain on adds +0.15 … +0.39 ms (≈ +0.23) and 3 draws; the particles are within noise,
+     nearly all of it is the wet shading. The pool shape has an early-out away from the hollows
+     (it ran per grass vertex: that alone was ~0.3 ms).
+   - Switching rain on holds the picture while the rain variant compiles (like Christmas mode).
+
 7. Known limitations (product calls, see `docs/ball-fetch-and-gaits.md`):
    - While dragging, the ball floats ~100–150 px above the cursor from the front camera.
    - Door keep-outs are circles, not the leaves.
@@ -400,6 +437,47 @@ pup behind the shed (camera beside it, not inside).
   them at ≤ 560 px). The subtitle's hints are `.hint` spans with `.sep` dots; ≤ 1060 px stacks
   them.
 
+**Session 11: rain mode (`src/rain.ts`)**
+- **Switch:** `R` or `#btn-rain`; `localStorage` `tajmashed.rain.v1`; `?rain=on|off` for one visit.
+  A remembered rain loses to a remembered Christmas at load; `?rain=on` wins. `setRain` /
+  `setChristmas` in `main.ts` switch each other off. Eased amounts: `weather` (5 s in / 7 s out),
+  `fall` (waits for the clouds; 3 s / 2.5 s), `wet` (16 s / 80 s), `puddles` (60 s / 45 s), and
+  the pup's `coat` (soaks in 9 s out in the rain, dries over 180 s, a shake sheds 70 %).
+- **Zero cost when off:** the define `TJ_RAIN` (`setRainShaders` → `setLitDefine` in the new
+  `src/scene/shaderDefines.ts`, which Christmas's `setXmasShaders` / `excludeFromSnow` now use too,
+  behaviour-neutral). Same compile-and-hold switching as Christmas (`rain.holding`).
+- **Wet look (`src/scene/rainShader.ts`, `rainUniforms.ts`):** patches `lights_pars_begin` and
+  `lights_physical_fragment` (runs before the snow patch) and appends to `lights_fragment_maps`
+  (`radiance *= tjReflOcc` for puddles). Uniforms `tjRain` (wet, puddles, time, intensity) and
+  `tjCoat` (pup) on `ShaderLib.standard` / `physical`. Out under the sky (`tjRainOpen`, the roof
+  cover with a ±4 cm ragged edge) porous surfaces darken ×0.56 and roughness drops (0.16 up-facing,
+  0.46 vertical). Defines: `TJ_NO_RAIN` (pup, ball), `TJ_RAIN_SOFT` (`markSoftWet`: all
+  double-sided environment materials and the lawn soil: roughness ≥ 0.52, else wet grass and the
+  soil between blades read as frost), `TJ_RAIN_PUDDLES` (bricks, step treads: noise puddles),
+  `TJ_RAIN_POOLS` (lawn soil: the four `POOLS` hollows, filling from the middle), `TJ_WET_COAT`
+  (dog materials with roughness ≥ 0.7: fur, shells, tufts, harness; ×0.6, roughness → 0.44).
+  Puddles: flat water with two layers of raindrop rings (`tjPuddleNormal`), roughness 0.035.
+  The grass sinks in the filled hollows (`grass.ts` vertex, `puddleGlsl()` shared).
+- **Particles (`src/scene/rainfall.ts`):** streaks (16 000 instanced camera-facing quads, wrapped
+  26 × 12 × 26 m box centred 7 m ahead of the camera, ≥ 1.3 px wide and faded by coverage, hidden
+  under the roof; **`DoubleSide` matters**: single-sided, every quad was culled), drips off both
+  side eaves (0.12 m apart, timed in the shader), splashes (Points: 2600 random sites re-hashed per
+  cycle around the camera on roof / bricks / lawn heights from `tjGroundY`, plus one under each
+  drip in sync), and a CPU spray pool (shake-off, paws, the ball). Soffit beams light the drops at
+  night (`uSoffit` from `syncFixtureLights`). Streak / splash counts follow the grass density knob.
+- **Sky (`lighting.ts`):** `setRain(a)`: a darker rain palette than the snow's, sun ×0.07 (barely a
+  shadow), hemisphere ×2.25, fog 0.024–0.032, no stars. Fireflies × (1 − weather); blowing leaves
+  off while it rains.
+- **Pup:** see `docs/ball-fetch-and-gaits.md` ("In the rain"). `dog.setRaining`, `dog.setCoatWet`;
+  shake on `settle()` when the coat is > 0.3; `ASIDE_DRY_POS` with the doors open; naps on the dry
+  bricks (`pickNapSpot` null while raining or the lawn is wet). No RNG unless raining.
+- **Sound:** `setRain(fall)`: hiss + rumble + a 4 s synthesised patter loop (outdoor bus) and a
+  roof drumming loop (its own panner straight to the master, louder inside the shed), drips (plips
+  at the eaves within 12 m), birds −92 %, crickets −75 %; splashy `footfall` / `land` /
+  `ballImpact` (`wet`), a spray swish in `shake(pos, wet)`.
+- Debug: `__tj.rain` (`state`, `coat`, `rainfall`), `__tj.rainState`, `__tj.coatState`,
+  `__tj.setRain(on, instant)`.
+
 **Settings (`src/settings.ts`)**
 - Presets Low / Medium / High / Ultra plus per-knob overrides, stored in `localStorage` under
   `tajmashed.quality.v1` as `{ settings, userChosen }`.
@@ -567,6 +645,19 @@ notes):
 - Step files: `pet.json`, `petclose2.json` (kick close-up), `photo*.json`, `attract.json`,
   `selffetch.json`, `sound2.json`, `interact.json` (real-mouse ball drag + dog tap), `pause.json`.
 
+**Session 11 tooling: `/tmp/tjr/`** (local only): step files for `/tmp/tjnew/run.mjs`: `r1`–`r9.json`
+(rain day / night / quarter, bricks and eave close-ups, fetch in the rain, toggles and Christmas
+exclusivity, shake, a state log of one fetch), `mf.json` (multifetch, add `&rain=on`),
+`gpu_r.js` + `pre_rn.js` (gpu.js with rain on), `gpu_parts.js` (rain cost by part), `snd.json`
+(rain levels with `PRE=/tmp/tjnew/audiotap.js`), `lowshot.json`, `w_*.json` (HUD widths).
+**Careful:** editing a source file while a scripted run is going makes Vite reload the page and
+breaks the run (it happened to a multifetch).
+
+**Deploy:** `scripts/deploy-pages.sh` (`npm run deploy`, in the Nix shell) builds with
+`--base=/<repo>/`, adds `.nojekyll`, and force-pushes a one-commit `gh-pages` branch to `origin`
+(message `deploy: <source rev>`; it warns when the tree is dirty, which `TODO.md` always makes it).
+Overrides: `BASE`, `REMOTE`, `BRANCH`. Live at https://mitchallain.github.io/tajmashed/.
+
 **Session 10 tooling: `/tmp/tjp/`** (local only): `survey*.json`, `hat.json` (head close-ups
 from four sides, Christmas on), `top.json` (top-down on the apron), `ff.json` (fireflies key and
 storage), `att.json` (attract portrait with the pup behind the shed), `qp.json` (Quality panel
@@ -605,10 +696,10 @@ for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths
 `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`, `cycle=1` (day
 cycle on), `attract=off|<idle seconds>`, `idle=on|off` (idle activities and blowing leaves; off
 with `debug` unless `on`), `xmas=on|off` (Christmas mode for one visit, not saved),
-`fireflies=on|off` (for one visit, not saved; off by default).
+`fireflies=on|off` (for one visit, not saved; off by default), `rain=on|off` (for one visit).
 
 **Keys:** `H` toggles the HUD; `Q` toggles the Quality panel; `M` sound; `P` photo mode (`P` / `Esc`
-leave it); `C` toggles Christmas mode; `F` toggles the fireflies.
+leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the fireflies.
 
 ## 6. Repository map
 
@@ -621,6 +712,12 @@ leave it); `C` toggles Christmas mode; `F` toggles the fireflies.
 - `src/attract.ts`: attract mode (idle cinematic shots, invisible thrower).
 - `src/christmas.ts`: Christmas mode controller (eased snow/weather/lights/decor transitions,
   shader-variant switching, footprint switching).
+- `src/rain.ts`: rain mode controller (eased weather / rain / wetness / puddles, the pup's coat,
+  shader-variant switching).
+- `src/scene/rainShader.ts`, `rainUniforms.ts`, `rainfall.ts`: the wet look, puddles and lawn
+  hollows, the pup's wet coat; streaks, drips, splashes and spray.
+- `src/scene/shaderDefines.ts`: switching a define on every lit material (Christmas and rain).
+- `scripts/deploy-pages.sh`: build and publish to GitHub Pages.
 - `src/audio/soundscape.ts`: procedural Web Audio soundscape.
 - `src/scene/fireflies.ts`: night fireflies.
 - `src/scene/snowUniforms.ts`, `snowShader.ts`, `snowfall.ts`, `xmasLights.ts`, `xmasDecor.ts`,
@@ -677,6 +774,12 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-22, session 11 (rain mode uncommitted; `1b4bcd4`, `f3b7c10` pushed):** pushed to
+  GitHub, Pages deploy script and first deploy, wind 25 % quieter, rain mode (overcast rain sky,
+  streaks, eave drips, splashes, wet glossy yard, brick puddles and lawn hollows with raindrop
+  rings, the pup's wet coat, shake on getting home, sheltering under the eaves, rain sounds). See
+  §1 for the checks.
 
 - **2026-12-22, session 10 (polish, uncommitted):** fireflies off by default (button, `F`,
   remembered), Santa hat tip flops sideways, fallen blooms buried by the snow, attract portrait

@@ -95,6 +95,10 @@ export interface DogController {
   setSnowing(on: boolean): void;
   /** The snowflake the pup is watching, or null. */
   readonly snowFlake: SnowFlakeSnapshot | null;
+  /** It's raining (rain mode): it keeps under the roof when left to itself. */
+  setRaining(on: boolean): void;
+  /** How wet the coat is 0..1 (a soaked pup shakes when it gets home). */
+  setCoatWet(wet: number): void;
   /** How hard the pup is shaking itself off right now, 0..1. */
   readonly shakeAmount: number;
   /** Follows the head (skull frame: +Y up, +Z the nose), for things worn on it. */
@@ -2807,6 +2811,12 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     },
     get snowFlake() {
       return behavior.snowFlake;
+    },
+    setRaining(on: boolean) {
+      behavior.setRaining(on);
+    },
+    setCoatWet(wet: number) {
+      behavior.setCoatWet(wet);
     },
     get shakeAmount() {
       return lastCmd?.shakeWeight ?? 0;

@@ -157,6 +157,10 @@ export interface DogBehaviorController {
   setSnowing(on: boolean): void;
   /** The snowflake being watched in SNOW_PLAY, or null. */
   readonly snowFlake: SnowFlakeSnapshot | null;
+  /** It's raining (rain mode): the pup keeps under the roof when left to itself. */
+  setRaining(on: boolean): void;
+  /** How wet the coat is 0..1: a soaked pup shakes it off when it gets home. */
+  setCoatWet(wet: number): void;
   triggerHappy(): void;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
@@ -187,6 +191,10 @@ const MOUTH_UP = 0.26;
 const CATCH_DIST = 0.28;
 const REST_YAW_STEP = -0.82;
 const REST_YAW_ASIDE = -1.27;
+/** In the rain with the doors open: the resting spot beside the steps, but tucked in under the eaves. */
+const ASIDE_DRY_POS: Readonly<{ x: number; y: number; z: number }> = Object.freeze({ x: ASIDE_POS.x, y: ASIDE_POS.y, z: SHED.halfD + 0.24 });
+/** A coat wetter than this gets a shake on arriving home. */
+const WET_SHAKE = 0.3;
 /** Angular acceleration limit for turning (rad/s²). */
 const YAW_ACCEL = 30;
 export const JAW_CARRY = 0.6;
@@ -364,6 +372,9 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let snapCaught = false;
   /** Shake-off timer (s into the shake), -1 when not shaking. */
   let shakeT = -1;
+  // Rain
+  let raining = false;
+  let coatWet = 0;
 
   const cmd: GaitCommand = {
     speed: 0,
@@ -400,7 +411,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     if (s !== 'SNOW_PLAY' && s !== 'NAPPING') shakeT = -1;
   };
 
-  const home = (): { x: number; y: number; z: number } => (doorsOpen ? ASIDE_POS : STEP_POS);
+  const home = (): { x: number; y: number; z: number } => (doorsOpen ? (raining ? ASIDE_DRY_POS : ASIDE_POS) : STEP_POS);
   const restYaw = (): number => (doorsOpen ? REST_YAW_ASIDE : REST_YAW_STEP);
   const fwdX = (): number => Math.sin(yaw);
   const fwdZ = (): number => Math.cos(yaw);
@@ -593,6 +604,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING' || lyingDown()) && jumpLeft <= 0 && !carrying;
 
   const settle = (): void => {
+    if (coatWet > WET_SHAKE) {
+      // Home, out of the rain, and soaked: shake it off before sitting down
+      startShake();
+      return;
+    }
     enter('IDLE_STOOP');
     speed = 0;
     sitting = false;
@@ -760,6 +776,18 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     flake.snapped = false;
   };
 
+  /** A shake-off right here (SNOW_PLAY's last phase; no flakes). Then home, which is where it is. */
+  function startShake(): void {
+    snowPhase = 'shake';
+    snowPhaseT = 0;
+    snowT = 0;
+    flakesLeft = 0;
+    shakeT = 0;
+    sitting = false;
+    resetSniff();
+    enter('SNOW_PLAY');
+  }
+
   /** Shake-off envelope 0..1 for the gait (`u` = time into the shake / SHAKE_DUR). */
   const shakeEnvelope = (u: number): number => smoothstep(0, 0.12, u) * (1 - smoothstep(0.78, 1, u));
 
@@ -767,9 +795,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   const startIdleActivity = (ball: BallSnapshot): boolean => {
     const choices: Array<[() => void, number]> = [];
     if (ignoredFor > selfFetchAfter && canSelfFetch(ball)) choices.push([startSelfFetch, 3]);
-    choices.push([startWander, 3]);
-    choices.push([startNap, 1.2 + tired * 4]);
-    if (tired < 0.5) choices.push([startFreeZoomies, 1]);
+    // (in the rain: mostly a nap somewhere dry, now and then a quick look round the wet yard)
+    choices.push([startWander, raining ? 1 : 3]);
+    choices.push([startNap, raining ? 3 + tired * 4 : 1.2 + tired * 4]);
+    if (tired < 0.5) choices.push([startFreeZoomies, raining ? 0.4 : 1]);
     if (snowing) choices.push([() => startSnowPlay(), 3.5]);
     let total = 0;
     for (const [, w] of choices) total += w;
@@ -859,6 +888,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       snowing = on;
       // Nothing left to snap at: home
       if (!on && state === 'SNOW_PLAY' && snowPhase !== 'shake' && jumpLeft <= 0) finishOuting();
+    },
+    setRaining(on: boolean) {
+      if (on === raining) return;
+      raining = on;
+      // Resting beside the steps with the doors open: tuck in under the eaves (or back out after)
+      if (doorsOpen && state === 'IDLE_STOOP' && jumpLeft <= 0) beginReturn(true);
+    },
+    setCoatWet(wet: number) {
+      coatWet = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
     },
     get snowFlake() {
       flakeSnap.active = flake.active;

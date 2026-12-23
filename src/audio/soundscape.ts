@@ -15,6 +15,9 @@ import type { BallImpactSurface } from '../scene/ball';
 // - Christmas mode's snow (setSnow) hushes the yard (snow soaks up sound: softer, duller wind,
 //   fewer birds, no crickets) and makes the pup's steps crunch; it also snaps at snowflakes and
 //   shakes itself off.
+// - Rain mode (setRain): the hiss of rain on the yard, the patter of drops on leaves and the lawn,
+//   the drumming on the metal roof (loud inside the shed, where the rest is muffled), drips off the
+//   eaves, birds sheltering (silent) and few crickets; splashy steps and a wet shake.
 //
 // The AudioContext is only created by setEnabled(true), which must first run inside a user
 // gesture (browsers' autoplay rules). While off, the context is suspended (no CPU).
@@ -40,17 +43,19 @@ export interface Soundscape {
   /** Turn sound on / off (fades). Returns false if Web Audio is unavailable. */
   setEnabled(on: boolean): boolean;
   update(dt: number, f: SoundFrame): void;
-  /** `snow`: it landed in snow. */
-  ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, snow?: boolean): void;
-  /** `snow`: the paw went into snow (a crunch). */
-  footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, snow?: boolean): void;
-  land(pos: THREE.Vector3, surface: SurfaceKind, snow?: boolean): void;
+  /** `snow`: it landed in snow; `wet`: on wet ground in the rain (a splash). */
+  ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, snow?: boolean, wet?: boolean): void;
+  /** `snow`: the paw went into snow (a crunch); `wet`: onto wet ground (a splash). */
+  footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, snow?: boolean, wet?: boolean): void;
+  land(pos: THREE.Vector3, surface: SurfaceKind, snow?: boolean, wet?: boolean): void;
+  /** How hard it's raining 0..1 (rain mode). */
+  setRain(amount: number): void;
   /** Snow cover 0..1 (Christmas mode). */
   setSnow(amount: number): void;
   /** The jaws snapping shut on (or just missing) a snowflake. */
   snap(pos: THREE.Vector3, caught: boolean): void;
-  /** A shake-off: the coat flapping, the tag jingling. */
-  shake(pos: THREE.Vector3): void;
+  /** A shake-off: the coat flapping, the tag jingling; `wet` 0..1: water flying off it. */
+  shake(pos: THREE.Vector3, wet?: number): void;
   /** A burst of quick sniffs at the pup's nose. */
   sniff(pos: THREE.Vector3): void;
   /** The contented sigh of a pup lying down. */
@@ -79,7 +84,13 @@ interface Cricket {
 const MASTER_LEVEL = 1.4;
 /** Distance (m) at which the yard's one-shots play at full level (the default camera is ~10 m out). */
 const EVENT_REF = 3;
+/** Level of the wind bed (pink noise); 0.75 ≈ −2.5 dB after the first listen (it was too loud). */
+const WIND_LEVEL = 0.75;
 const WIND_DIR = new THREE.Vector2(1, 0.35).normalize();
+/** Rain mode: where water drips off the side eaves (x, the drip's y, z range) and the roof's centre. */
+const DRIP_X = SHED.halfW + SHED.sideOverhang + 0.03;
+const DRIP_Z: [number, number] = [-SHED.halfD - SHED.backOverhang, SHED.halfD + SHED.frontOverhang];
+const ROOF_POS: [number, number, number] = [0, SHED.gablePeakY - 0.4, 0];
 const DOOR_POS: [number, number, number] = [SHED.door.centerX, 1.1, SHED.halfD + 0.05];
 
 /** Perches in the yard's trees (see environment.ts): live oak, right tree, pecan, camellia, far line. */
@@ -149,6 +160,10 @@ export function createSoundscape(): Soundscape {
   let pantFilter: BiquadFilterNode;
   let pantPanner: PannerNode;
   let rubGain: GainNode;
+  let rainHissGain: GainNode;
+  let rainRumbleGain: GainNode;
+  let patterGain: GainNode;
+  let roofGain: GainNode;
 
   /** Door swing seen last frame (NaN until the first update, so sound turned on with the doors open stays quiet). */
   let lastSwing = NaN;
@@ -160,6 +175,8 @@ export function createSoundscape(): Soundscape {
   // Rate limit for paw steps (a gallop lands ~12 paws a second)
   let stepBudget = 0;
   let snow = 0;
+  let rain = 0;
+  let dripAt = 0;
 
   const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 
@@ -470,6 +487,79 @@ export function createSoundscape(): Soundscape {
       r.connect(rf).connect(rubGain).connect(pantPanner);
       r.start(0, 2.1);
     }
+
+    // Rain: a hiss (white noise, the top end), a soft rumble (the pink), the patter of separate
+    // drops on leaves and the lawn, and drumming on the standing-seam roof (both synthesised once
+    // as 4 s loops of random drop impacts)
+    {
+      const hiss = noiseSource(true);
+      const hp = c.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 650;
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 7500;
+      rainHissGain = c.createGain();
+      rainHissGain.gain.value = 0;
+      hiss.connect(hp).connect(lp).connect(rainHissGain).connect(outdoor);
+      hiss.start(0, 0.4);
+      const rumble = c.createBufferSource();
+      rumble.buffer = pink;
+      rumble.loop = true;
+      const rlp = c.createBiquadFilter();
+      rlp.type = 'lowpass';
+      rlp.frequency.value = 900;
+      rainRumbleGain = c.createGain();
+      rainRumbleGain.gain.value = 0;
+      rumble.connect(rlp).connect(rainRumbleGain).connect(outdoor);
+      rumble.start(0, 1.9);
+
+      /** `perSec` drops a second, each a decaying ping between `f0` and `f1` Hz lasting ~`decay` s. */
+      const drops = (channels: number, perSec: number, f0: number, f1: number, decay: number, thud: number): AudioBuffer => {
+        const len = rate * 4;
+        const buf = c.createBuffer(channels, len, rate);
+        for (let ch = 0; ch < channels; ch++) {
+          const out = buf.getChannelData(ch);
+          const n = Math.floor(perSec * 4);
+          for (let k = 0; k < n; k++) {
+            const t0 = Math.floor(Math.random() * len);
+            const a = Math.pow(Math.random(), 2.2);
+            const fr = f0 * Math.pow(f1 / f0, Math.random());
+            const dk = decay * (0.5 + Math.random());
+            const w = (2 * Math.PI * fr) / rate;
+            const m = Math.floor(rate * dk * 5);
+            for (let i = 0; i < m; i++) {
+              const e = Math.exp(-i / (rate * dk));
+              // the drop's tick (a few samples of noise), its ring, and a little body to it
+              const tick = i < 24 ? (Math.random() * 2 - 1) * (1 - i / 24) : 0;
+              const v = a * (Math.sin(w * i) * e * 0.6 + tick * 0.5 + thud * Math.sin(w * 0.18 * i) * e);
+              out[(t0 + i) % len] += v;
+            }
+          }
+          let peak = 1e-6;
+          for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(out[i]));
+          for (let i = 0; i < len; i++) out[i] /= peak;
+        }
+        return buf;
+      };
+      const patter = c.createBufferSource();
+      patter.buffer = drops(2, 220, 1800, 7000, 0.0025, 0);
+      patter.loop = true;
+      patterGain = c.createGain();
+      patterGain.gain.value = 0;
+      patter.connect(patterGain).connect(outdoor);
+      patter.start(0, 0.3);
+      // The roof: metal pings with a hollow thump, heard from the roof itself (inside the shed it's
+      // right overhead and not muffled)
+      const roof = c.createBufferSource();
+      roof.buffer = drops(1, 170, 700, 3400, 0.007, 0.5);
+      roof.loop = true;
+      roofGain = c.createGain();
+      roofGain.gain.value = 0;
+      const roofPanner = makePanner(ROOF_POS[0], ROOF_POS[1], ROOF_POS[2], 2.5);
+      roof.connect(roofGain).connect(roofPanner).connect(master);
+      roof.start(0, 1.1);
+    }
   }
 
   function ensureContext(): boolean {
@@ -567,13 +657,34 @@ export function createSoundscape(): Soundscape {
       const tw = f.elapsed * 0.9;
       const gust = valueNoise2(camPos.x * 0.22 - WIND_DIR.x * tw, camPos.z * 0.22 - WIND_DIR.y * tw);
       const wind = 0.12 + gust * gust * 0.75;
-      windGain.gain.setTargetAtTime((0.035 + wind * 0.15) * (1 - 0.35 * snow), now, 0.3);
+      windGain.gain.setTargetAtTime((0.035 + wind * 0.15) * WIND_LEVEL * (1 - 0.35 * snow), now, 0.3);
       windFilter.frequency.setTargetAtTime((240 + wind * 650) * (1 - 0.35 * snow), now, 0.3);
       flutter += (0.55 + Math.random() * 0.45 - flutter) * Math.min(1, dt * 7);
       leafGain.gain.setTargetAtTime(wind * wind * 0.16 * flutter * (1 - 0.6 * snow), now, 0.08);
 
-      // Birds by day (a few, in the snow)
-      birdBus.gain.setTargetAtTime(f.day * (1 - 0.6 * snow), now, 0.5);
+      // Rain: inside the shed the metal roof drums right overhead (and the yard is muffled, see above)
+      const roofNear = inside ? 3.2 - 1.6 * f.doorSwing : 1;
+      rainHissGain.gain.setTargetAtTime(rain * 0.07, now, 0.4);
+      rainRumbleGain.gain.setTargetAtTime(rain * 0.08, now, 0.4);
+      patterGain.gain.setTargetAtTime(rain * 0.05, now, 0.4);
+      roofGain.gain.setTargetAtTime(rain * 0.07 * roofNear, now, 0.4);
+      // Drips off the eaves, now and then, where they'd be heard
+      if (rain > 0.1 && now >= dripAt) {
+        dripAt = now + rand(0.08, 0.3) / rain;
+        const side = Math.random() < 0.5 ? -1 : 1;
+        const dz = rand(DRIP_Z[0], DRIP_Z[1]);
+        if (Math.hypot(side * DRIP_X - camPos.x, dz - camPos.z) < 12) {
+          const d = at([side * DRIP_X, 0.05, dz], EVENT_REF);
+          const t = now + 0.02;
+          // a plip: the bubble's ring rising in pitch, and the splash
+          const f0 = rand(700, 1400);
+          tone(d, t, f0, f0 * rand(1.5, 2.2), rand(0.012, 0.03), 0.001, 0.04);
+          noiseBurst(d, t, 'bandpass', rand(2500, 4500), 1.5, rand(0.006, 0.015), 0.001, 0.02);
+        }
+      }
+
+      // Birds by day (a few, in the snow; none in the rain)
+      birdBus.gain.setTargetAtTime(f.day * (1 - 0.6 * snow) * (1 - 0.92 * rain), now, 0.5);
       for (const b of BIRDS) {
         if (now < b.nextAt - 0.1) continue;
         const start = Math.max(now + 0.05, b.nextAt);
@@ -582,7 +693,7 @@ export function createSoundscape(): Soundscape {
       }
 
       // Crickets after dusk (not in the snow)
-      const crickets = f.night * (1 - snow);
+      const crickets = f.night * (1 - snow) * (1 - 0.75 * rain);
       cricketBus.gain.setTargetAtTime(crickets, now, 0.5);
       chorusGain.gain.setTargetAtTime(crickets * 0.03, now, 0.5);
       for (const k of CRICKETS) {
@@ -634,11 +745,13 @@ export function createSoundscape(): Soundscape {
       }
       lastSwing = f.doorSwing;
     },
-    ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, inSnow = false) {
+    ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, inSnow = false, wet = false) {
       if (!ctx || !enabled || ctx.state !== 'running' || speed < 0.4) return;
       const t = ctx.currentTime + 0.004;
       const v = Math.min(1, speed / 4);
       const d = at(pos, EVENT_REF);
+      // On wet ground: a splash with it
+      if (wet && surface !== 'wall' && surface !== 'dog') noiseBurst(d, t + 0.002, 'bandpass', rand(1600, 2600), 1, 0.12 * v, 0.002, 0.06);
       if (inSnow && surface !== 'wall' && surface !== 'dog') {
         // A soft "pumf" into the snow
         noiseBurst(d, t, 'lowpass', 380, 0.7, 0.32 * v, 0.004, 0.08);
@@ -667,12 +780,14 @@ export function createSoundscape(): Soundscape {
           break;
       }
     },
-    footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, inSnow = false) {
+    footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, inSnow = false, wet = false) {
       if (!ctx || !enabled || ctx.state !== 'running' || stepBudget < 1) return;
       stepBudget -= 1;
       const t = ctx.currentTime + 0.003;
       const v = 0.45 + Math.min(1, speed / 4) * 0.55;
       const d = at(pos, EVENT_REF);
+      // A wet slap of the pad (more of a splash at speed)
+      if (wet) noiseBurst(d, t + 0.002, 'bandpass', rand(1500, 2800), 1.1, 0.04 * v * (0.6 + Math.min(1, speed / 3)), 0.002, 0.035);
       if (inSnow) {
         // Crunch: a soft thump and the squeak of snow packing under the pad
         noiseBurst(d, t, 'lowpass', 520, 0.7, 0.05 * v, 0.004, 0.05);
@@ -688,10 +803,11 @@ export function createSoundscape(): Soundscape {
       }
       if (!hind && speed > 1.4 && Math.random() < 0.3) tagJingle(pos, 0.6 + Math.random() * 0.4);
     },
-    land(pos: THREE.Vector3, surface: SurfaceKind, inSnow = false) {
+    land(pos: THREE.Vector3, surface: SurfaceKind, inSnow = false, wet = false) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
       const t = ctx.currentTime + 0.003;
       const d = at(pos, EVENT_REF);
+      if (wet) noiseBurst(d, t + 0.003, 'bandpass', 1900, 0.9, 0.1, 0.003, 0.08);
       noiseBurst(d, t, 'lowpass', 220, 0.7, 0.14, 0.003, 0.07);
       if (inSnow) {
         for (let k = 0; k < 4; k++) noiseBurst(d, t + 0.004 + k * rand(0.01, 0.02), 'bandpass', rand(1200, 2600), 2.2, 0.05, 0.002, 0.025);
@@ -705,6 +821,9 @@ export function createSoundscape(): Soundscape {
     setSnow(amount: number) {
       snow = Math.min(1, Math.max(0, Number.isFinite(amount) ? amount : 0));
     },
+    setRain(amount: number) {
+      rain = Math.min(1, Math.max(0, Number.isFinite(amount) ? amount : 0));
+    },
     snap(pos: THREE.Vector3, caught: boolean) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
       // Teeth clacking shut (a duller one when it got the flake)
@@ -713,11 +832,13 @@ export function createSoundscape(): Soundscape {
       noiseBurst(d, t, 'highpass', caught ? 2600 : 3400, 0.8, 0.07, 0.0005, 0.012);
       tone(d, t, caught ? 520 : 760, 380, 0.06, 0.001, 0.035);
     },
-    shake(pos: THREE.Vector3) {
+    shake(pos: THREE.Vector3, wet = 0) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
       // The coat flapping twice a cycle at the shake's ~4.6 Hz, swelling and dying away
       const d = at(pos, EVENT_REF);
       const t0 = ctx.currentTime + 0.05;
+      // A wet coat: the spray of water flung off it
+      if (wet > 0.05) noiseBurst(d, t0 + 0.1, 'highpass', 2200, 0.7, 0.07 * Math.min(1, wet * 1.5), 0.35, 0.9);
       const n = 11;
       for (let i = 0; i < n; i++) {
         const env = Math.sin((Math.PI * (i + 0.5)) / n);

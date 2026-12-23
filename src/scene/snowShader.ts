@@ -24,6 +24,7 @@
 import * as THREE from 'three';
 import { ROOF_COVER, SHED } from './dimensions';
 import { snowState } from './snowUniforms';
+import { markDefine, setLitDefine } from './shaderDefines';
 import { bulbGlsl, glowGlsl } from './xmasLights';
 
 export { snowState };
@@ -175,46 +176,12 @@ export function installSnowShader(): void {
  * recompile on their next use (see compileAsync).
  */
 export function setXmasShaders(root: THREE.Object3D, on: boolean): number {
-  const seen = new Set<THREE.Material>();
-  let changed = 0;
-  root.traverse((o) => {
-    const mat = (o as THREE.Mesh).material;
-    if (!mat) return;
-    for (const m of Array.isArray(mat) ? mat : [mat]) {
-      if (seen.has(m)) continue;
-      seen.add(m);
-      if (!(m as THREE.MeshStandardMaterial).isMeshStandardMaterial && !m.userData.tjXmasAware) continue;
-      const has = m.defines?.TJ_XMAS !== undefined;
-      if (has === on) continue;
-      if (on) m.defines = { ...(m.defines ?? {}), TJ_XMAS: '' };
-      else if (m.defines) {
-        const rest = { ...m.defines };
-        delete rest.TJ_XMAS;
-        m.defines = rest;
-      }
-      m.needsUpdate = true;
-      changed++;
-    }
-  });
-  return changed;
+  return setLitDefine(root, 'TJ_XMAS', on, 'tjXmasAware');
 }
 
 /** Keep the snow off these materials (the glow still reaches them). */
 export function excludeFromSnow(root: THREE.Object3D | THREE.Material): void {
-  const mark = (m: THREE.Material): void => {
-    if (m.defines?.TJ_NO_SNOW !== undefined) return;
-    m.defines = { ...(m.defines ?? {}), TJ_NO_SNOW: '' };
-    m.needsUpdate = true;
-  };
-  if (root instanceof THREE.Material) {
-    mark(root);
-    return;
-  }
-  root.traverse((o) => {
-    const mat = (o as THREE.Mesh).material;
-    if (!mat) return;
-    for (const m of Array.isArray(mat) ? mat : [mat]) mark(m);
-  });
+  markDefine(root, 'TJ_NO_SNOW');
 }
 
 export interface SnowPrintUniforms {

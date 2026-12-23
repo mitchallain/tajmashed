@@ -14,6 +14,9 @@ export interface LightingController {
   /** Christmas mode's snowy weather 0..1: an overcast sky, soft light, falling-snow haze. */
   setOvercast: (amount: number) => void;
   readonly overcast: number;
+  /** Rain mode's weather 0..1: low dark cloud, flat light, a grey haze of rain. */
+  setRain: (amount: number) => void;
+  readonly rain: number;
   /** Rough ambient light on a small bright particle (snowflakes): sky, hemisphere and a bit of sun. */
   getAmbientEstimate: (out: THREE.Color) => THREE.Color;
 }
@@ -243,17 +246,27 @@ export function createLighting(
   const sunOc = [new THREE.Color(0xe9edf3), new THREE.Color(0xeec7a2), new THREE.Color(0x8b9dbd)] as const;
   const hemiSkyOc = [new THREE.Color(0xc6ced8), new THREE.Color(0xd2b7a3), new THREE.Color(0x565a6e)] as const;
   const hemiGndOc = [new THREE.Color(0xb8bcc2), new THREE.Color(0x9a8d80), new THREE.Color(0x464a5a)] as const;
+  // Rain palette: darker, heavier cloud than the snow's, and no snow to bounce light up; the wet
+  // ground is dark (at night the cloud is almost black, the yard lit by the shed's lights)
+  const zenithRain = [new THREE.Color(0x646b74), new THREE.Color(0x58555c), new THREE.Color(0x15161b)] as const;
+  const horizRain = [new THREE.Color(0x9aa0a7), new THREE.Color(0x8a807b), new THREE.Color(0x272629)] as const;
+  const groundRain = [new THREE.Color(0x3a3d33), new THREE.Color(0x36322d), new THREE.Color(0x0b0d10)] as const;
+  const sunRain = [new THREE.Color(0xd6dbe2), new THREE.Color(0xd5b396), new THREE.Color(0x7e8ba6)] as const;
+  const hemiSkyRain = [new THREE.Color(0xaab3be), new THREE.Color(0xb09d90), new THREE.Color(0x343948)] as const;
+  const hemiGndRain = [new THREE.Color(0x4b5043), new THREE.Color(0x443d36), new THREE.Color(0x15181e)] as const;
   const ocTmp = new THREE.Color();
-  /** Blend `target` toward the overcast palette at the current time of day. */
-  const toOvercast = (pal: readonly [THREE.Color, THREE.Color, THREE.Color], target: THREE.Color): void => {
-    if (overcast <= 0) return;
+  /** Blend `target` toward a weather palette at the current time of day. */
+  const toPalette = (pal: readonly [THREE.Color, THREE.Color, THREE.Color], target: THREE.Color, amount: number): void => {
+    if (amount <= 0) return;
     lerpColor3(pal[0], pal[1], pal[2], currentT, ocTmp);
-    target.lerp(ocTmp, overcast);
+    target.lerp(ocTmp, amount);
   };
+  const toOvercast = (pal: readonly [THREE.Color, THREE.Color, THREE.Color], target: THREE.Color): void => toPalette(pal, target, overcast);
 
   let currentT = 0.18;
   let baseStarOpacity = 0;
   let overcast = 0;
+  let rain = 0;
 
   function setTimeOfDay(t: number): void {
     currentT = THREE.MathUtils.clamp(t, 0, 1);
@@ -318,10 +331,28 @@ export function createLighting(
       fog.color.copy(skyUniforms.uHorizonColor.value).multiplyScalar(0.92);
       fog.density = THREE.MathUtils.lerp(fog.density, THREE.MathUtils.lerp(0.03, 0.04, currentT), overcast);
     }
-    sunLight.shadow.radius = 2.5 + 6 * overcast;
+    if (rain > 0) {
+      toPalette(zenithRain, skyUniforms.uZenithColor.value, rain);
+      toPalette(horizRain, skyUniforms.uHorizonColor.value, rain);
+      toPalette(groundRain, skyUniforms.uGroundColor.value, rain);
+      toPalette(sunRain, skyUniforms.uSunColor.value, rain);
+      toPalette(sunRain, sunLight.color, rain);
+      toPalette(hemiSkyRain, hemiLight.color, rain);
+      toPalette(hemiGndRain, hemiLight.groundColor, rain);
+      // The sun is lost in the cloud: barely a shadow; the whole sky lights the yard, dimly
+      sunLight.intensity *= 1 - 0.93 * rain;
+      skyUniforms.uSunGlow.value *= 1 - 0.92 * rain;
+      skyUniforms.uSunDisc.value *= 1 - rain;
+      hemiLight.intensity *= 1 + 1.25 * rain;
+      fillLight.intensity += 0.05 * rain * (1 - THREE.MathUtils.smoothstep(currentT, 0.5, 0.8));
+      // The rain greys out the distance
+      fog.color.copy(skyUniforms.uHorizonColor.value).multiplyScalar(0.9);
+      fog.density = THREE.MathUtils.lerp(fog.density, THREE.MathUtils.lerp(0.024, 0.032, currentT), rain);
+    }
+    sunLight.shadow.radius = 2.5 + 6 * overcast + 7 * rain;
 
     skyUniforms.uSunDir.value.copy(sunLight.position).normalize();
-    baseStarOpacity = THREE.MathUtils.smoothstep(currentT, 0.62, 0.92) * (1 - overcast);
+    baseStarOpacity = THREE.MathUtils.smoothstep(currentT, 0.62, 0.92) * (1 - overcast) * (1 - rain);
     starMat.opacity = baseStarOpacity;
     envDirty = true;
   }
@@ -350,6 +381,15 @@ export function createLighting(
     },
     get overcast() {
       return overcast;
+    },
+    setRain(amount: number) {
+      const a = THREE.MathUtils.clamp(Number.isFinite(amount) ? amount : 0, 0, 1);
+      if (a === rain) return;
+      rain = a;
+      setTimeOfDay(currentT);
+    },
+    get rain() {
+      return rain;
     },
     getAmbientEstimate(out: THREE.Color) {
       const env = THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9));

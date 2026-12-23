@@ -32,7 +32,7 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/ball.ts` | `BallController` (`'free' \| 'dragging' \| 'carried'`), drag-plane projection, flick/tap handling, analytic bounce/roll physics, drop guide meshes |
 | `src/scene/dogSkeleton.ts` | 25 body + 2 head/jaw bones, rest landmarks, analytic skin weights, FK + bone matrices, two-bone leg IK (`solveLeg`), sit / stand / play-bow poses, head landmarks (`EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `JAW_HINGE`) |
 | `src/scene/dogGait.ts` | Gait oscillator (walk/trot/canter/rotary gallop), stance foot locking + swing arcs, jumps, tippy-taps, tail/ear/tag springs, jaw/pant |
-| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself, idle activities (strolls, naps, zoomies, leaf chases, snowflake play & shake-off) |
+| `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself, idle activities (strolls, naps, zoomies, leaf chases, snowflake play & shake-off), sheltering and shaking off in the rain |
 | `src/scene/blowingLeaves.ts` | Dead leaves falling off the live oak now and then and skittering across the lawn in the gusts (the pup may chase them) |
 | `src/scene/trample.ts` | Interactive grass and snow footprints: a top-down field of where the lawn is pressed flat or snow is dented, read by the grass and snow shaders |
 | `src/scene/santaHat.ts` | Christmas-mode Santa hat mounted on `dog.headAttachment` with a damped-pendulum floppy tip |
@@ -302,9 +302,20 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     Naps out in the open (`!underRoof`) and 45 % of fetches dropped out in the open also end in a
     shake while snowing; in snow `pickNapSpot` returns null so naps default to the dry bricks.
     Switching snow off mid-activity sends the pup home once not mid-jump or shaking.
+  - *In the rain* (`setRaining(true)` from rain mode, `src/rain.ts`): the idle choices lean to a
+    nap (weight 3 + 4 × tired; `pickNapSpot` returns null in the rain or on the wet lawn, so it naps
+    on the dry bricks under the eaves), strolls drop to weight 1 and free zoomies to 0.4. With the
+    doors open its resting spot is `ASIDE_DRY_POS` (beside the steps, tucked in to z = halfD + 0.24,
+    under the overhang) instead of `ASIDE_POS`; switching the rain on or off while it rests there
+    moves it. Rain mode tracks the coat (`setCoatWet(w)`: +fall / 9 per s out in the rain,
+    −1 / 180 per s otherwise); `settle()` with a coat wetter than `WET_SHAKE` (0.3) starts a
+    shake-off on the spot (`startShake()`: `SNOW_PLAY`'s `shake` phase with no flakes, activity
+    `snow:shake`) and settles after it. `dog.onShake` → `rain.shookOff()` sheds 70 % of the water
+    and throws the spray. No RNG is used for any of this, and `raining` / `coatWet` stay 0 without
+    rain mode, so the old paths are bit-identical.
   - Outings from the step start with a calm hop down toward where they're heading (`hopOff`).
     Each ends with `RETURNING` (an amble; a gallop after zoomies) and `settle()` re-rolls the
-    threshold. Debug: `startActivity('wander' | 'nap' | 'zoomies' | 'snow' | 'shake')`, `activity`
+    threshold (unless the coat is soaked: a shake first). Debug: `startActivity('wander' | 'nap' | 'zoomies' | 'snow' | 'shake')`, `activity`
     (e.g. `nap:sleep`, `snow:watch`).
   - **Nap spots** (`pickNapSpot` in `main.ts`): 48 random visible-yard points; in the sun (a ray
     toward the sun misses the shed's box and the tree crowns modelled as 7 spheres), scored by

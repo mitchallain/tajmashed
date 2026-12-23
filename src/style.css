@@ -103,6 +103,7 @@ body,
 
 /* Only the Show/Hide toggle stays visible while the HUD is hidden */
 .hud-hidden #btn-quality,
+.hud-hidden #btn-rain,
 .hud-hidden #btn-xmas,
 .hud-hidden #btn-fireflies,
 .hud-hidden #btn-sound,
@@ -771,7 +772,7 @@ label.qp-label {
 
 /* Narrow screens (all small-viewport overrides live here, after the rules they override) */
 /* The hints stack under the title before the corner buttons reach them */
-@media (max-width: 1060px) {
+@media (max-width: 1100px) {
   .hud-title .subtitle .hint {
     display: block;
     line-height: 1.5;

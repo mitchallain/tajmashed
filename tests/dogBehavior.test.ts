@@ -758,4 +758,59 @@ describe('stochastic fetch AI state machine', () => {
       assert.equal(beh.state, 'IDLE_STOOP');
     }
   });
+
+  it('in the rain: a soaked pup shakes off when it gets home, a dry one just sits', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    for (const [wet, doors] of [
+      [1, false],
+      [0, false],
+      [1, true],
+    ] as const) {
+      const beh = createDogBehavior(makeRng(11));
+      beh.setDoorsOpen(doors);
+      beh.setRaining(true);
+      const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(1.8, 0.068, 6.2), vel: new THREE.Vector3() };
+      // (settled at home first; doors open + rain moves it under the eaves)
+      let r = run(beh, ball, cam, 15, 0, { until: () => beh.state === 'IDLE_STOOP' });
+      beh.onBallReleased(ball.pos);
+      let dropped = false;
+      r = run(beh, ball, cam, 40, r.t, { onDrop: () => (dropped = true), until: () => dropped && beh.state === 'RETURNING' });
+      beh.setCoatWet(wet);
+      let shookAt: THREE.Vector3 | null = null;
+      r = run(beh, ball, cam, 30, r.t, {
+        onFrame: (c) => {
+          if ((c.shakeWeight ?? 0) > 0.5 && !shookAt) {
+            shookAt = beh.position.clone();
+            // (the shake sheds most of the water: rain mode lowers the coat)
+            beh.setCoatWet(0.25);
+          }
+        },
+        until: () => beh.state === 'IDLE_STOOP' && (wet === 0 || shookAt !== null),
+      });
+      run(beh, ball, cam, 2, r.t);
+      assert.equal(beh.state, 'IDLE_STOOP', `wet ${wet} doors ${doors}`);
+      assert.equal(shookAt !== null, wet > 0, `wet ${wet} doors ${doors}: shook`);
+      if (shookAt) assert.ok(underRoof((shookAt as THREE.Vector3).x, (shookAt as THREE.Vector3).z), 'shakes at home, out of the rain');
+      // home is under the roof either way
+      assert.ok(underRoof(beh.position.x, beh.position.z), `wet ${wet} doors ${doors}: rests under the roof`);
+    }
+  });
+
+  it('with the doors open, resting beside the steps tucks in under the eaves while it rains', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(5));
+    beh.setDoorsOpen(true);
+    let r = run(beh, ball, cam, 20, 0, { until: () => beh.state === 'IDLE_STOOP' });
+    run(beh, ball, cam, 1, r.t);
+    assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.1);
+    beh.setRaining(true);
+    r = run(beh, ball, cam, 1, r.t + 1);
+    r = run(beh, ball, cam, 20, r.t, { until: () => beh.state === 'IDLE_STOOP' });
+    assert.ok(beh.position.z < ASIDE_POS.z - 0.1 && underRoof(beh.position.x, beh.position.z + 0.15), `z ${beh.position.z}`);
+    beh.setRaining(false);
+    r = run(beh, ball, cam, 1, r.t);
+    run(beh, ball, cam, 20, r.t, { until: () => beh.state === 'IDLE_STOOP' });
+    assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.1);
+  });
 });

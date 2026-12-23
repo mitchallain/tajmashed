@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { ENV_UNIFORMS, GLSL_NOISE, fbm2, mulberry32 } from './noise';
 import { TRAMPLE_GLSL, type TrampleField } from './trample';
 import { ROOF_COVER } from './snowShader';
+import { puddleGlsl, rainState } from './rainShader';
 
 /** Axis-aligned ground rectangle (world XZ) where no grass may grow. */
 export interface GroundRect {
@@ -134,6 +135,7 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
     shader.uniforms.uTime = ENV_UNIFORMS.uTime;
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
     shader.uniforms.uSnow = ENV_UNIFORMS.uSnow;
+    shader.uniforms.tjRain = { value: rainState };
     shader.uniforms.uExcl = { value: excl };
     shader.uniforms.uGrassDensity = lodUniforms.uGrassDensity;
     shader.uniforms.uGrassLodStart = lodUniforms.uGrassLodStart;
@@ -156,7 +158,11 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
         varying float vGrassT;
         ${GLSL_NOISE}
         ${TRAMPLE_GLSL}
-        ${EXCLUSION_GLSL(excl.length)}`
+        ${EXCLUSION_GLSL(excl.length)}
+        #ifdef TJ_RAIN
+        uniform vec4 tjRain;
+        ${puddleGlsl()}
+        #endif`
       )
       .replace(
         '#include <beginnormal_vertex>',
@@ -186,6 +192,10 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
           float rOut = length(max(rq, 0.0)) + min(max(rq.x, rq.y), 0.0);
           gH = max(gH - uSnow * 0.092 * (0.78 + 0.44 * tjNoise(rootW * 1.3 + 3.0)) * smoothstep(-0.1, 0.2, rOut), 0.0);
         }
+        #endif
+        // Rain mode: the hollows fill with water and the grass in them goes under (a few stalks poke out)
+        #ifdef TJ_RAIN
+        if (tjRain.y > 0.0) gH *= 1.0 - 0.9 * tjPoolCover(rootW, tjRain.y) * tjRain.x;
         #endif
 
         // match the per-chunk blade thinning (see LOD_START / LOD_MIN) with wider blades
