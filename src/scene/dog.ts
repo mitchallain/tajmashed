@@ -1202,10 +1202,10 @@ const COAT_CHARCOAL: Vec3 = [0.15, 0.145, 0.145];
 const COAT_GREY: Vec3 = [0.4, 0.39, 0.38];
 const COAT_SILVER: Vec3 = [0.62, 0.605, 0.585];
 const COAT_TAN: Vec3 = [0.56, 0.44, 0.32];
-const COAT_EAR_TIP: Vec3 = [0.52, 0.48, 0.43];
+const COAT_EAR_TIP: Vec3 = [0.5, 0.48, 0.455];
 const COAT_TICK: Vec3 = [0.34, 0.335, 0.33];
-/** Warm taupe-grey of the grizzled crown and ear fringe (IMG_2428). */
-const COAT_TAUPE: Vec3 = [0.46, 0.425, 0.385];
+/** The crown's silvery taupe (IMG_2428), light enough to survive the shells' dark-coat grizzle. */
+const COAT_CROWN: Vec3 = [0.6, 0.575, 0.54];
 
 function writeCoatColor(out: FurSample, whiteness: number, speckle: number, warmth: number): void {
   const w = clamp01(whiteness);
@@ -1397,10 +1397,10 @@ function createHarnessTexture(): THREE.Texture {
 // ---------------------------------------------------------------------------
 
 // Head-local landmarks (origin at the top of the neck = HEAD_ANCHOR bone)
-const EYE_RADIUS = 0.0081;
-const EAR_ROOT: Vec3 = [0.04, 0.074, -0.006];
+const EYE_RADIUS = 0.0072;
+const EAR_ROOT: Vec3 = [0.04, 0.076, -0.012];
 /** Ear pivot yaw: the drop ears turn slightly forward to frame the face. */
-const EAR_YAW = 0.38;
+const EAR_YAW = 0.3;
 /** Extra outward roll of the ears at rest, so the feathered ears flare from the skull like a hood (IMG_2428). */
 const EAR_FLARE = 0.12;
 
@@ -1468,8 +1468,10 @@ function headSdfSolid(x: number, y: number, z: number): number {
   d = smin(d, sdRoundCone(x, y, z, [0, 0.006, 0.028], [0, 0.011, 0.078], 0.016, 0.0105), 0.014); // lower jaw
   d = smin(d, sdEllipsoid(ax, y, z, [0.031, 0.027, 0.021], [0.021, 0.021, 0.024]), 0.018); // cheeks
   d = smin(d, sdEllipsoid(ax, y, z, [0.021, 0.0605, 0.034], [0.016, 0.0075, 0.012]), 0.012); // brow ridge
-  // Eye sockets: eyes sit recessed under the brow, not bulging
-  d = smax(d, -sdSphere(ax, y, z, [EYE_CENTER[0], EYE_CENTER[1], EYE_CENTER[2] + 0.002], EYE_RADIUS + 0.0016), 0.003);
+  // Eye sockets: eyes sit recessed under the brow, not bulging. The opening is lower than the
+  // eyeball, so the lids cover its top and bottom and the eye shows as an almond, not a disc.
+  const r = EYE_RADIUS + 0.0016;
+  d = smax(d, -sdEllipsoid(ax, y, z, [EYE_CENTER[0], EYE_CENTER[1], EYE_CENTER[2] + 0.002], [r, r * 0.88, r]), 0.003);
   return d;
 }
 
@@ -1490,9 +1492,11 @@ function earCenterX(y: number): number {
 function earSdf(side: number): Sdf {
   return (x, y, z) => {
     const sx = x * side;
-    let d = sdEllipsoid(sx, y, z, [0.004, -0.004, 0], [0.011, 0.015, 0.021]);
-    d = smin(d, sdEllipsoid(sx, y, z, [0.018, -0.036, 0.005], [0.0085, 0.03, 0.026]), 0.016);
-    d = smin(d, sdEllipsoid(sx, y, z, [0.028, -0.072, 0.007], [0.0075, 0.026, 0.024]), 0.016);
+    // (slimmer front-to-back toward the tip, so in profile it hangs like a curtain of hair, not a
+    // round pad over the cheek)
+    let d = sdEllipsoid(sx, y, z, [0.004, -0.004, -0.002], [0.011, 0.015, 0.02]);
+    d = smin(d, sdEllipsoid(sx, y, z, [0.018, -0.036, 0.002], [0.0085, 0.03, 0.022]), 0.016);
+    d = smin(d, sdEllipsoid(sx, y, z, [0.027, -0.076, 0.001], [0.0075, 0.03, 0.0185]), 0.016);
     return d;
   };
 }
@@ -1662,15 +1666,24 @@ function createHeadBake(): FurBake {
     blendColor(out, mixColor(COAT_SILVER, COAT_WHITE, smoothstep(0.066, 0.046, y)), blaze * (1 - white) * 0.85);
     const whiteness = Math.max(white, blaze * 0.7);
 
-    // Grizzled grey under the eyes and down the cheeks where the black meets the white muzzle
-    const cheekGrey = gaussian(ax, y, z, [0.03, 0.031, 0.05], 0.012) * (1 - white * 0.5);
-    blendColor(out, COAT_GREY, cheekGrey * 0.6);
-    // Warm taupe-grey grizzled crown (IMG_2428)
-    const crown = smoothstep(0.056, 0.086, y) * (0.5 + 0.5 * valueNoise3(x * 80, y * 30, z * 80)) * (1 - blaze);
-    blendColor(out, COAT_TAUPE, crown * 0.5);
+    // White cheeks: the muzzle's white runs back under the eyes toward the ears (IMG_2428), so
+    // the side profile is white muzzle → grizzled cheek → ear, not a dark skull behind a white snout
+    const cheekWhite = patch(ax, y, z, [0.027, 0.017, 0.046], [0.017, 0.02, 0.028], 0.3) * (1 - white);
+    blendColor(out, mixColor(COAT_WHITE, COAT_SILVER, 0.35), cheekWhite * 0.9);
+    // Grizzled grey under the eyes where the dark eye patch meets the white
+    const cheekGrey = gaussian(ax, y, z, [0.03, 0.033, 0.046], 0.011) * (1 - white * 0.5);
+    blendColor(out, COAT_GREY, cheekGrey * 0.45);
+    // Silvery taupe grizzled crown (IMG_2428), reaching down the sides of the skull to the ear
+    // roots. (The shells re-darken anything darker than ~0.44 sRGB, so the crown's base must be
+    // light for it to read silver rather than charcoal; the streaks keep darker locks in it.)
+    const crownStreak = valueNoise3(x * 80, y * 30, z * 80);
+    const crown = smoothstep(0.05, 0.078, y + n * 0.004) * (0.55 + 0.45 * crownStreak) * (1 - blaze);
+    blendColor(out, COAT_CROWN, crown * 0.88);
+    const skullSide = smoothstep(0.026, 0.04, ax) * smoothstep(0.03, 0.05, y) * smoothstep(0.03, 0.005, z) * (1 - crown);
+    blendColor(out, mixColor(COAT_GREY, COAT_CROWN, crownStreak), skullSide * 0.6);
     // Warm tan brows and a wash of tan at the outer corners of the eyes
-    const brow = gaussian(ax, y, z, [0.019, 0.0625, 0.04], 0.0085) * (1 - blaze);
-    blendColor(out, COAT_TAN, brow * 0.72);
+    const brow = gaussian(ax, y, z, [0.019, 0.0625, 0.04], 0.0075) * (1 - blaze);
+    blendColor(out, COAT_TAN, brow * 0.5);
     const temple = gaussian(ax, y, z, [0.036, 0.042, 0.032], 0.009) * (1 - white);
     blendColor(out, COAT_TAN, temple * 0.4);
     // Dark patches around the eyes
@@ -1683,7 +1696,8 @@ function createHeadBake(): FurBake {
     // The mouth: a crisp black lip line along the slit; inside the lips (depth into the closed
     // head) gums and a hint of incisors at the front, the palate fading dark further back. With
     // the jaw shut only the black lips show.
-    const nearSlit = smoothstep(0.0052, 0.003, Math.abs(y - MOUTH_SLIT_Y)) * smoothstep(MOUTH_SLIT_Z0 + 0.002, MOUTH_SLIT_Z0 + 0.01, z);
+    // (a thin line: a wider bare band read as a dark underside to the muzzle in profile)
+    const nearSlit = smoothstep(0.0036, 0.0023, Math.abs(y - MOUTH_SLIT_Y)) * smoothstep(MOUTH_SLIT_Z0 + 0.002, MOUTH_SLIT_Z0 + 0.01, z);
     let mouth = 0;
     let inner = 0;
     if (nearSlit > 0) {
@@ -1709,19 +1723,26 @@ function createHeadBake(): FurBake {
     len += gaussian(ax, y, z, [0.02, 0.066, 0.036], 0.014) * 0.007; // brow fringe
     len += smoothstep(0.06, 0.09, y) * 0.006; // crown
     len += gaussian(ax, y, z, [0.036, 0.02, 0.03], 0.018) * 0.006; // cheeks
-    len += gaussian(x, y, z, [0, -0.008, 0.06], 0.02) * 0.0075; // beard
-    len += gaussian(ax, y, z, [0.016, 0.022, 0.078], 0.014) * 0.004; // mustache
+    len += gaussian(x, y, z, [0, -0.008, 0.06], 0.02) * 0.01; // beard
+    len += gaussian(ax, y, z, [0.025, 0.004, 0.048], 0.015) * 0.007; // white jowls (IMG_2428's fluffy lower cheeks)
+    len += gaussian(ax, y, z, [0.016, 0.022, 0.078], 0.014) * 0.005; // mustache
     len *= smoothstep(0.0098, 0.019, eyeDist);
+    // Short fur lying flat down the bridge, so there is a stop and the eyes show above the muzzle
+    const bridge = smoothstep(0.036, 0.046, y) * smoothstep(0.072, 0.058, y) * smoothstep(0.016, 0.006, ax) * smoothstep(0.036, 0.05, z);
+    len *= 1 - 0.45 * bridge;
     const noseDist = Math.hypot(x - NOSE_CENTER[0], y - NOSE_CENTER[1], z - NOSE_CENTER[2]);
     len *= smoothstep(0.0105, 0.0155, noseDist);
     len *= 0.82 + 0.36 * valueNoise3(x * 130, y * 130, z * 130);
     len *= 1 - mouth;
+    // (the upper lip's fur hangs over the lip line, but only just)
+    len *= mix(0.6, 1, smoothstep(0.0036, 0.009, Math.abs(y - MOUTH_SLIT_Y) + smoothstep(0.05, 0.04, z)));
     // Inside the lips (no fur): a negative length flags the mouth interior for the skin shader,
     // which keeps it dark while the jaw is shut (the slit is open geometry, so the gums and teeth
     // would otherwise show through it)
     out.length = mouth * inner > 0.001 ? -mouth * inner : len;
 
-    // Comb: crown back, brow fringe forward over the eyes, muzzle forward/out, cheeks & chin down
+    // Comb: crown back, brow fringe forward over the eyes, muzzle out and down (a forward comb
+    // made the mustache a beak in profile), cheeks & chin down
     const side = Math.sign(x || 0.001);
     const muzzle = smoothstep(0.05, 0.075, z) * smoothstep(0.05, 0.03, y);
     const lower = smoothstep(0.02, -0.005, y);
@@ -1730,12 +1751,15 @@ function createHeadBake(): FurBake {
     let cx = side * 0.5;
     let cy = -0.75;
     let cz = -0.3;
-    cx = mix(cx, side * 0.6, muzzle);
-    cy = mix(cy, -0.45, muzzle);
-    cz = mix(cz, 0.75, muzzle);
+    cx = mix(cx, side * 0.75, muzzle);
+    cy = mix(cy, -0.7, muzzle);
+    cz = mix(cz, 0.35, muzzle);
     cx = mix(cx, side * 0.25, lower);
     cy = mix(cy, -1, lower);
     cz = mix(cz, 0.3, lower);
+    cx = mix(cx, side * 0.1, bridge);
+    cy = mix(cy, -0.25, bridge);
+    cz = mix(cz, 0.95, bridge);
     cx = mix(cx, side * 0.3, browZone);
     cy = mix(cy, 0.05, browZone);
     cz = mix(cz, 0.9, browZone);
@@ -1754,9 +1778,11 @@ function createEarBake(side: number): FurBake {
     out.r = mix(COAT_BLACK[0], COAT_CHARCOAL[0], streak * 0.7);
     out.g = mix(COAT_BLACK[1], COAT_CHARCOAL[1], streak * 0.7);
     out.b = mix(COAT_BLACK[2], COAT_CHARCOAL[2], streak * 0.7);
-    // Charcoal leather-side fading to a warm silvery taupe toward the long fringe
-    blendColor(out, COAT_TAUPE, tipGrad * 0.7 + streak * 0.1);
-    blendColor(out, COAT_SILVER, tipGrad * streak * 0.3);
+    // Charcoal leather-side fading to grizzled grey and silver toward the long fringe (a taupe
+    // fringe read as a dark-brown pad in shade); the top shares the crown's silvery hood
+    blendColor(out, COAT_GREY, tipGrad * 0.6 + streak * 0.12);
+    blendColor(out, COAT_SILVER, tipGrad * streak * 0.45);
+    blendColor(out, COAT_CROWN, smoothstep(-0.018, 0.0, y) * (0.3 + 0.4 * streak));
     out.grizzle = 0.32 + tipGrad * 0.25;
     let len = mix(0.016, 0.021, smoothstep(-0.01, -0.08, y));
     len *= 0.84 + 0.32 * valueNoise3(x * 105 + side * 7, y * 105, z * 105);
@@ -1866,19 +1892,20 @@ function buildEarTuftCards(side: number): TuftCardSpec[] {
   const cards: TuftCardSpec[] = [];
   // Layered straight curtains on the outer face, hanging well past the leather (IMG_2428/IMG_3534)
   const rows = [
-    { y: -0.006, count: 6, zSpan: 0.03, rootCol: COAT_BLACK, tipCol: COAT_CHARCOAL },
-    { y: -0.026, count: 8, zSpan: 0.044, rootCol: COAT_BLACK, tipCol: COAT_EAR_TIP },
-    { y: -0.046, count: 9, zSpan: 0.048, rootCol: COAT_CHARCOAL, tipCol: COAT_EAR_TIP },
-    { y: -0.066, count: 9, zSpan: 0.046, rootCol: COAT_GREY, tipCol: COAT_SILVER },
-    { y: -0.084, count: 8, zSpan: 0.04, rootCol: COAT_GREY, tipCol: COAT_SILVER },
+    { y: -0.006, count: 6, zSpan: 0.03, rootCol: COAT_CHARCOAL, tipCol: COAT_GREY },
+    { y: -0.026, count: 8, zSpan: 0.04, rootCol: COAT_BLACK, tipCol: COAT_EAR_TIP },
+    { y: -0.046, count: 9, zSpan: 0.04, rootCol: COAT_CHARCOAL, tipCol: COAT_EAR_TIP },
+    { y: -0.066, count: 9, zSpan: 0.036, rootCol: COAT_GREY, tipCol: COAT_SILVER },
+    { y: -0.084, count: 8, zSpan: 0.03, rootCol: COAT_GREY, tipCol: COAT_SILVER },
   ];
   for (const row of rows) {
     for (let i = 0; i < row.count; i++) {
       const t = i / (row.count - 1) - 0.5;
       const y = row.y + (rng() - 0.5) * 0.006;
-      const z = 0.006 + t * row.zSpan + (rng() - 0.5) * 0.004;
+      const z = 0.002 + t * row.zSpan + (rng() - 0.5) * 0.004;
       const root = surfaceRoot(sdf, [side * earCenterX(y), y, z], [side, 0, 0]);
-      const tipY = -0.118 - rng() * 0.03;
+      // (ragged ends: the long wisps of IMG_2428 rather than a trimmed edge)
+      const tipY = -0.118 - rng() * rng() * 0.05;
       const length = Math.max(0.03, root[1] - tipY);
       const silverTip = rng() < 0.35;
       cards.push({
@@ -1899,7 +1926,7 @@ function buildEarTuftCards(side: number): TuftCardSpec[] {
   // Inner-edge locks so the ears frame the face from the front
   for (let i = 0; i < 6; i++) {
     const y = -0.03 - i * 0.011;
-    const root: Vec3 = [side * (earCenterX(y) - 0.004), y, 0.026 + (rng() - 0.5) * 0.004];
+    const root: Vec3 = [side * (earCenterX(y) - 0.004), y, 0.021 + (rng() - 0.5) * 0.004];
     cards.push({
       root,
       dir: [-side * 0.05, -1, 0.12],
@@ -1923,14 +1950,15 @@ function buildHeadTuftCards(): TuftCardSpec[] {
   const whiteish = (): Vec3 => mixColor(COAT_WHITE, COAT_SILVER, rng() * 0.45);
 
   for (const side of [-1, 1]) {
-    // Shaggy white mustache fanning forward, out and down from the whisker pads
+    // Shaggy white mustache fanning out and down from the whisker pads (more out than forward,
+    // so it frames the nose instead of jutting past it like a beak)
     for (let i = 0; i < 11; i++) {
       const u = i / 10;
       const origin: Vec3 = [side * mix(0.004, 0.012, u), mix(0.03, 0.014, u), 0.07];
       const root = surfaceRoot(headSdf, origin, [side * mix(0.35, 0.9, u), mix(0.6, -0.2, u), 0.7]);
       cards.push({
         root,
-        dir: [side * mix(0.35, 0.75, u), mix(-0.25, -0.7, u), mix(0.85, 0.4, u)],
+        dir: [side * mix(0.55, 0.85, u), mix(-0.4, -0.85, u), mix(0.6, 0.25, u)],
         outNormal: [side * 0.5, 0.2, 0.84],
         length: 0.026 + rng() * 0.012,
         width: 0.014 + rng() * 0.004,
@@ -1960,7 +1988,7 @@ function buildHeadTuftCards(): TuftCardSpec[] {
         cup: 0.002,
         twist: (rng() - 0.5) * 0.4,
         rootColor: u < 0.2 ? COAT_GREY : COAT_BLACK,
-        tipColor: tipPick < 0.4 ? COAT_TAN : tipPick < 0.75 ? COAT_SILVER : COAT_GREY,
+        tipColor: tipPick < 0.25 ? COAT_TAN : tipPick < 0.7 ? COAT_SILVER : COAT_GREY,
       });
     }
 
@@ -1980,8 +2008,8 @@ function buildHeadTuftCards(): TuftCardSpec[] {
         droop: 0.006,
         cup: 0.002,
         twist: (rng() - 0.5) * 0.4,
-        rootColor: COAT_BLACK,
-        tipColor: rng() < 0.5 ? COAT_TAUPE : COAT_CHARCOAL,
+        rootColor: COAT_CHARCOAL,
+        tipColor: rng() < 0.45 ? COAT_CROWN : rng() < 0.6 ? COAT_SILVER : COAT_GREY,
       });
     }
 
@@ -2002,6 +2030,29 @@ function buildHeadTuftCards(): TuftCardSpec[] {
         twist: (rng() - 0.5) * 0.4,
         rootColor: u < 0.4 ? COAT_GREY : COAT_SILVER,
         tipColor: u < 0.4 ? COAT_SILVER : whiteish(),
+      });
+    }
+  }
+
+  // Fluffy white jowls below the cheeks, so in profile the white muzzle carries a full beard
+  // rather than ending in a point (IMG_2428)
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      const u = i / 4;
+      const origin: Vec3 = [side * 0.012, mix(0.012, 0.0, u), mix(0.058, 0.036, u)];
+      const root = surfaceRoot(headSdf, origin, [side, -0.35, 0.15]);
+      cards.push({
+        root,
+        dir: [side * 0.4, -0.9, mix(0.25, -0.05, u)],
+        outNormal: [side * 0.85, -0.3, 0.3],
+        length: 0.026 + rng() * 0.012,
+        width: 0.016,
+        bend: 0.004,
+        droop: 0.005,
+        cup: 0.002,
+        twist: (rng() - 0.5) * 0.4,
+        rootColor: COAT_WHITE,
+        tipColor: whiteish(),
       });
     }
   }
@@ -2059,8 +2110,8 @@ function buildHeadTuftCards(): TuftCardSpec[] {
       droop: 0.007,
       cup: 0.002,
       twist: (rng() - 0.5) * 0.6,
-      rootColor: COAT_BLACK,
-      tipColor: rng() < 0.3 ? COAT_SILVER : rng() < 0.6 ? COAT_GREY : COAT_CHARCOAL,
+      rootColor: COAT_CHARCOAL,
+      tipColor: rng() < 0.4 ? COAT_SILVER : rng() < 0.7 ? COAT_CROWN : COAT_GREY,
     });
   }
 
@@ -2353,7 +2404,7 @@ const DOG_FUR_PARTS: DogFurPartId[] = ['body', 'head', 'earL', 'earR'];
 function furPartSpecs(harness: HarnessLayout): Record<DogFurPartId, FurPartSpec> {
   const ear = (side: number): FurPartSpec => ({
     sdf: earSdf(side),
-    min: [side > 0 ? -0.015 : -0.048, -0.108, -0.04],
+    min: [side > 0 ? -0.015 : -0.048, -0.12, -0.04],
     max: [side > 0 ? 0.048 : 0.015, 0.02, 0.045],
     cell: 0.0024,
     bake: createEarBake(side),
@@ -2617,9 +2668,10 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       const pupil = smoothstep(0.42, 0.34, angle);
       const iris = smoothstep(0.95, 0.82, angle);
       const limbus = smoothstep(0.62, 0.9, angle) * iris;
-      const r = mix(mix(mix(0.03, 0.27, iris), 0.1, limbus), 0.014, pupil);
-      const g = mix(mix(mix(0.026, 0.15, iris), 0.055, limbus), 0.012, pupil);
-      const b = mix(mix(mix(0.024, 0.075, iris), 0.03, limbus), 0.012, pupil);
+      // (dark: in IMG_2428 the irises read almost black-brown, the pupil barely separate)
+      const r = mix(mix(mix(0.025, 0.17, iris), 0.07, limbus), 0.012, pupil);
+      const g = mix(mix(mix(0.022, 0.095, iris), 0.04, limbus), 0.01, pupil);
+      const b = mix(mix(mix(0.02, 0.05, iris), 0.024, limbus), 0.01, pupil);
       colors[i * 3] = srgbToLinear(r);
       colors[i * 3 + 1] = srgbToLinear(g);
       colors[i * 3 + 2] = srgbToLinear(b);
@@ -2628,12 +2680,13 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   }
   const eyeMaterial = new THREE.MeshPhysicalMaterial({
     vertexColors: true,
-    roughness: 0.15,
+    roughness: 0.3,
     metalness: 0,
-    clearcoat: 1,
-    clearcoatRoughness: 0.03,
+    // (a softer coat than a mirror: the full-strength one gave glassy doll eyes in 3/4 views)
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.07,
   });
-  const catchlightGeo = new THREE.SphereGeometry(EYE_RADIUS * 0.12, 10, 8);
+  const catchlightGeo = new THREE.SphereGeometry(EYE_RADIUS * 0.1, 10, 8);
   const catchlightMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x6c7078, roughness: 0.2 });
   const eyes: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
@@ -2642,6 +2695,9 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     eye.name = 'DogEye';
     eye.position.set(side * EYE_CENTER[0], EYE_CENTER[1], EYE_CENTER[2]);
     eye.rotation.y = side * 0.3;
+    // (forward along its gaze by the radius it lost, so the smaller eye still meets the lids)
+    eye.position.x += side * Math.sin(0.3) * 0.0006;
+    eye.position.z += Math.cos(0.3) * 0.0006;
     headModel.add(eye);
     const cl = new THREE.Mesh(catchlightGeo, catchlightMat);
     cl.position.set(0.0028, 0.0034, 0.0085).normalize().multiplyScalar(EYE_RADIUS * 0.99);

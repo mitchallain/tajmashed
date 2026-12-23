@@ -2,7 +2,11 @@
 
 - [ ] need barking sound effects timed with bark animation
 - [ ] Tuck's (the dog) tail wags a little too quickly, like the frequency is wrong
-- [ ] The flowers in the yard are cute but unrealistic
+  - Slowed to 1.25–3.8 Hz and a phase-jump buzz fixed (`25599e4`); waiting for your check before ticking
+- [ ] The flowers in the yard are cute but unrealistic for South Louisiana this time of year
+- [ ] need to refine the interior slightly
+- [ ] wind sounds too much like waves (volume changes are too extreme) - and in general wind is too loud
+  - Only the level was lowered so far (~25 % quieter, `52758a0`); the gusts' swell is untouched
 
 ## Feature Ideas
 

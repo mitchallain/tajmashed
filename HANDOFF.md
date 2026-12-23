@@ -5,19 +5,56 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-23, after session 14):** `master` has sessions 12 (Phase 1, `9846e82`), 13
-(Phase 2, `25599e4`) and 14 (**black-flicker fix + ball lunge**, the commit `fix: black flicker
-on adaptive-resolution steps; feat: pup lunges at the ball` on top, with this file), all
-**pushed** to `origin` (`git@github.com:mitchallain/tajmashed.git`) and **deployed** to
-https://mitchallain.github.io/tajmashed/ (`npm run deploy` from session 14's commit). Still
-uncommitted and left for the user: their `TODO.md` item ("need to refine the interior slightly").
-The `TODO.md` tail-wag item is fixed but not ticked (close it once the user confirms the wag looks
-right). Neither Phase 1 nor Phase 2 nor the lunge has been reviewed in a browser by the user.
+**State (2026-12-23, after session 15):** `master` has sessions 12 (Phase 1, `9846e82`), 13
+(Phase 2, `25599e4`), 14 (black-flicker fix + ball lunge, `0fbb65e`) and 15 (**dog appearance
+pass**, the commit `feat: dog appearance pass (side profile, silvery crown, smaller darker eyes)`
+on top, with this file and `TODO.md`), all **pushed** to `origin`
+(`git@github.com:mitchallain/tajmashed.git`) and **deployed** to
+https://mitchallain.github.io/tajmashed/ (`npm run deploy` from session 15's commit). The working
+tree is clean. `TODO.md` now carries the user's new items (interior, wind) as committed; the
+tail-wag item is fixed but not ticked (close it once the user confirms the wag looks right). None
+of Phase 1, Phase 2, the lunge or the appearance pass has been reviewed in a browser by the user.
+
+**Session 15 (`src/scene/dog.ts`; committed, pushed, deployed):** the user asked for the
+**appearance pass** from session 14's review (items 1–3: head side profile, crown colour, eyes),
+then to commit, push, deploy and update this file and `TODO.md`.
+- **Why the crown stayed charcoal:** the shell shader re-darkens any bake colour under ~0.44 sRGB
+  (`isDark`, linear lum < 0.16), so a 50 % taupe blend over black came back near-black. The crown
+  now blends to a new, lighter `COAT_CROWN` (0.6, 0.575, 0.54) at up to 88 % with streaks, reaching
+  lower (y 0.05) and down the sides of the skull to the ear roots; crown and hood cards have
+  charcoal roots and silver / crown tips. `COAT_TAUPE` is gone (unused).
+- **Side profile:** white cheeks under the eyes (`cheekWhite` patch) and fluffy white jowls (longer
+  fur + 5 jowl cards a side) so the muzzle carries a beard instead of ending in a point; muzzle comb
+  and mustache cards point out and down instead of forward (the "beak"); the bare black lip band is
+  thinner (±3.6 mm, was ±5.2 mm) and the upper-lip fur hangs just over it (the "dark underside").
+  Ears: root 6 mm further back and 2 mm higher (`EAR_ROOT` [0.04, 0.076, −0.012]), less forward
+  turn (`EAR_YAW` 0.38 → 0.3), slimmer and 8 mm longer leather, ragged card ends, grey / silver
+  fringe instead of taupe (read as dark brown in shade), crown colour at the root. Ear bake box
+  extended to y −0.12 for the longer leather.
+- **Eyes:** `EYE_RADIUS` 0.0081 → 0.0072, the eyeball 0.6 mm forward along its gaze, an almond
+  socket (opening 0.88× as tall, so the lids cover the top and bottom), darker iris, roughness
+  0.3 / clearcoat 0.65 / clearcoat roughness 0.07 (was 0.15 / 1 / 0.03), smaller catchlight. A short,
+  flat-lying fur patch down the bridge (a stop) keeps the eyes visible above the muzzle from the
+  front. Tan brows toned down (0.5, narrower; tan on 25 % of brow cards, was 40 %).
+- **Unchanged:** `EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `MOUTH_SLIT_*`, skull / muzzle SDF
+  (except the socket), body, harness, gait, behaviour. Review items 4 (head fur cards as shingles up
+  close) and 5 (gallop back, play-bow tail) were not touched.
+- **Seen once, not reproduced:** one doglab `sit` render (`/tmp/tjap/v4/sit.png`, front 3/4 panel)
+  showed the pup's left ear as bare leather with its cards hanging apart from it; 7 reruns and a
+  forced outward ear roll (`doglab.html?earflip=0.9`, also on the base) were all normal. Watch for it.
+- **Checks (all passing):** `npm test` 64/64; `tsc --noUnusedLocals --noUnusedParameters` clean;
+  `npm run build` clean (main chunk 1036 KB / 300 KB gzip); dog mesh hashes: head and ear skins /
+  tufts change by design, body, body tufts and harness identical to `doghash_phase1.json` (new
+  baseline `/tmp/tjprof/doghash_appearance.json`); 16/16 scripted fetches (home 8.7–15.9 s), clean
+  console; doglab head close-ups / sit / stand / gallop / bow / lie and live yard renders (fetch
+  profile follow-cam, home portraits, Christmas hat, rain, night) against `0fbb65e`. GPU not
+  re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
 **First thing next session:** ask the user
-1. whether the black flicker is gone (live site or 5173 after a reload), and how the lunge looks;
-2. whether to do the **appearance pass** from session 14's review (below: head side profile,
-   crown colour, eyes) before or after **Phase 3** (§1b).
+1. how the appearance pass looks (`?cam=pup`, throw the ball and watch the profile; compare with
+   `IMG_2428`);
+2. whether the black flicker is gone (live site or 5173 after a reload), and how the lunge looks;
+3. whether to go on with **Phase 3** (§1b), or first review items 4–5 (below).
 - Phase 2 checks still open: hold the ball still near the pup (excited wag + rump wiggle), throw
   it and watch the zoomies (gallop back flexion, launch lean, braking), let it nap (lie pose);
   `?debug` + `doglab.html?pose=gallop&n=8&grid=4x2&zoom=0.62` for phase strips.
@@ -47,7 +84,8 @@ review Phases 1 and 2):**
   ball 1.5–9 cm. Plain catch kept for bouncing balls, the steps, after a miss, a ball under the
   chin (the throw beside the step, (−1, 2.9), lands the pup on top of the ball: still the old
   29 cm snap, now eased). No RNG. The gallop neck carriage and look-at pitch fade under the lunge.
-- **Review of Phases 1 and 2 (renders in `/tmp/tjrev/`, not acted on, for the user to decide):**
+- **Review of Phases 1 and 2 (renders in `/tmp/tjrev/`; items 1–3 addressed in session 15;
+  4–5 still open):**
   1. Head side profile, the most visible issue (every running shot): dark round skull with a big
      dark-brown oval ear over the cheek ("headphones"), grey mustache sticking forward like a
      beak with a dark underside; `IMG_2428` has the white blaze / muzzle flowing into a silvery
@@ -159,8 +197,11 @@ committed (`52758a0`) and live.
 phase: Phase 1 (Appearance, Coat & Likeness) is **done and committed**; Phase 2 (Gait, Tail
 Physics & Pose Realism) is **done, committed, pushed and deployed** (both await the user's
 browser review); session 14 added the ball lunge and listed appearance follow-ups (§1 "Session
-14"; the user picks whether they come before Phase 3); next **Phase 3 (Barking & Lifelike
-Behaviors)**, which closes the `TODO.md` barking item. Phase 3's head tilt / ear work should build
+14"), session 15 did items 1–3 of them (§1 "Session 15"; items 4–5 open); next **Phase 3
+(Barking & Lifelike Behaviors)**, which closes the `TODO.md` barking item. Also open in `TODO.md`
+(the user's, added session 15): refine the interior slightly, and the wind "sounds too much like
+waves (volume changes are too extreme)" and is still too loud (session 11 only lowered
+`WIND_LEVEL` to 0.75 in `soundscape.ts`; the swell depth needs work too). Phase 3's head tilt / ear work should build
 on the wag phase accumulator (`wagPhase`) and the momentum terms (`accelS`, `launch`, `brake`) in
 `dogGait.ts`; the terrier catch head-shake (Phase 3 item 3) should start after `LUNGE_SCOOP`, on
 the lunge's catch. Still pending after
@@ -1060,6 +1101,13 @@ turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for 
 `?pose=sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`, or `&phases=a,b,c,d`
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths. Session 12 added
 `&focus=head` (four head close-ups: front, front 3/4, right side, high 3/4; use `zoom=3`).
+
+**Session 15 tooling: `/tmp/tjap/`** (local only): `base/` (doglab renders at `0fbb65e`),
+`v1/`–`v4/`, `final/` (working tree), `live_base/` / `live_v4/` (fetch profile follow-cam,
+`steps/fetch2.json`), `live_xmas|rain|night/` (`steps/portrait.json`: head portraits at home),
+`crop.py`, `grid.py`, `sheet2.py` (crops, grids, A|B sheets), `cmp_final_head.png` /
+`cmp_final_body.png`. `doglab.html` gained `focus=head2` (left side, photo-like 3/4 from above,
+rear 3/4, eye-level near-side 3/4) and `earflip=<rad>` (rolls both ears out and freezes the dog).
 
 **Session 14 tooling** (local only):
 - `/tmp/tjflick/`: `detect.js` (as `PRE`: after each rAF callback reads 9 pixels of the default
