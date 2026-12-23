@@ -5,8 +5,45 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, after session 11):** `master` at `52758a0` (rain mode, committed, pushed and
-deployed), then a docs commit for `TODO.md` / this file. Earlier this session `f3b7c10`, pushed to
+**State (2026-12-22, after session 12):** `master` has session 12 (Dog Realism Phase 1) committed
+on top of `a036e32` as `feat: dog realism phase 1 (coat, hair cards, head likeness, harness)`,
+together with the §1b plan in this file. **Not pushed, not deployed** (ask first; `git push origin
+master`, then `npm run deploy`). Still uncommitted: the user's new `TODO.md` item ("need to refine
+the interior slightly"), left for the user. The user hasn't reviewed Phase 1 in a browser yet.
+
+**Session 12 (Dog Realism Phase 1: appearance, coat, likeness; details in §1b Phase 1 "Done"):**
+- Fur shells: lock-coherent colour (cells stretched along each part's comb flow, ragged edges),
+  smooth taupe / silver grizzle per lock instead of per-strand binary speckle, lighter roots in
+  white fur, Kajiya-Kay strand highlight on dark fur (shells and cards, via a wrapped `RE_Direct`).
+- Hair cards: feathery multi-lock texture, mip-compensated alpha, flatter scruff (`lift`), fewer
+  / shorter on legs and belly, none across the harness straps or the lip line.
+- Head: broader, flatter crown; broader whisker pads; ears 3 mm higher, flared 0.12 rad out, a
+  "hood" of crown hair over the ear roots; taupe crown and ear fringe; feathered silver blaze;
+  warm tan brows and temples; grizzled muzzle bridge; warm brown irises; shorter mustache / beard
+  fur. Mouth: black lip line; the interior (gums, incisors) shows only as the jaw opens
+  (`uMouthShut`, negative `furLength` flag).
+- Harness: worn slate-denim twill with a faded print, flat-shaded webbing, 3.8 mm lift, coat
+  full-length just past the strap edges (it sits in the fur).
+- Body: lower, ragged saddle edge; tapered tail with flag-like plume; `SIGMA.torso` 0.04 → 0.052
+  (no back crease behind the shoulders in the bow / trot). Santa hat lowered 3 mm for the new crown.
+- **Not changed:** `NOSE_CENTER`, `EYE_CENTER`, `BALL_SOCKET`, `MOUTH_SLIT_*` (the muzzle was
+  broadened, not shortened, so the ball-carry fit stands; the "shorter muzzle" read comes from
+  shorter mustache fur).
+
+**Checks on session 12 (working tree, all passing):** `npm test` 61/61; `tsc --noUnusedLocals
+--noUnusedParameters` clean; `npm run build` clean (main chunk 1032 KB / 299 KB gzip, +6 KB);
+clean console (High, `xmas=on`, `rain=on&quality=low`); 16/16 scripted fetches (home in
+8–15.4 s); GPU A/B against `a036e32`, interleaved runs: `cam=pup` High 1.15 → 1.26 ms, `cam=front`
+High 1.10 → 1.12 ms, `cam=pup` Low 0.59 → 0.65 ms, draws unchanged (243 / 344). Dog mesh hashes
+change by design: new baseline `/tmp/tjprof/doghash_phase1.json`. Gait / behaviour untouched
+(the `SIGMA` change only feeds `computeBodySkinWeights`, used by `dog.ts` alone), so the node sims
+weren't rerun. Visual checks: `doglab.html` sit / stand / bow / lie / sleep / trot / gallop and a
+new head close-up (`focus=head`), live `cam=pup` day / golden / night, Low, rain with a soaked coat,
+Christmas hat close-ups, an open-mouth carry / pant close-up. Renders in `/tmp/tjd_p1/`
+(`base/` = before, `final*/`, `live*/`).
+
+**Session 11 follow-up state:** `52758a0` (rain mode) was committed, pushed and
+deployed, then a docs commit for `TODO.md` / this file. Earlier this session `f3b7c10`, pushed to
 `git@github.com:mitchallain/tajmashed.git` (remote `origin`, added this session) and deployed to
 **https://mitchallain.github.io/tajmashed/** (`npm run deploy`, see §5). Rain mode and the wind fix are
 committed (`52758a0`) and live.
@@ -21,10 +58,13 @@ committed (`52758a0`) and live.
   11: rain mode". Built from `TODO.md`'s rain idea, except the pup sheltering *inside* the shed
   (it shelters under the eaves instead; going indoors needs a walkable interior, §2 item 11).
 
-**Resume with:** user review of rain on the live site (`R`, day / golden / night, sound on with
-`M`, a fetch in the rain, doors open and closed), then the user's new `TODO.md` items (barking,
-tail-wag frequency, more realistic flowers) and the MacBook follow-up (§2 item 2). Earlier reviews are still pending
-(sessions 6–10, below).
+**Resume with:** **Dog Realism Plan (§1b below, agreed with user)** — one focused session per
+phase: Phase 1 (Appearance, Coat & Likeness) is **done and committed** (user's browser review
+pending; tuning requests likely on the open look-points in §1b); next **Phase 2 (Gait, Tail Physics & Pose Realism)**, then
+**Phase 3 (Barking & Lifelike Behaviors)**. Phases 2 & 3 also close
+two open `TODO.md` items (tail-wag frequency and timed bark animation + audio). Still pending after
+or alongside: more realistic yard flowers (`TODO.md`), the 2016 MacBook Pro follow-up (§2 item 2),
+and user reviews of rain / sessions 6–10.
 
 **Checks on session 11 (`52758a0`, all passing):** `npm test` 61/61 (2 new rain tests);
 `npm run build` clean (main chunk 1026 KB / 296 KB gzip); `tsc --noUnusedLocals
@@ -141,6 +181,213 @@ pup behind the shed (camera beside it, not inside).
 - Reproduce a bug before fixing it (headless Chrome or the node sim, §5).
 - Prove "no visual change" claims: dog mesh hashes plus a frozen-wind screenshot diff against the
   base commit.
+
+## 1b. Active Plan — Dog Realism (Phases 1–3)
+
+Agreed priority with the user: make Tuck's appearance, gait, and behaviors substantially more
+realistic across three focused sessions (one phase per session, with visual verification in
+`doglab.html` and live yard renders after each). Always inspect `images/IMG_2428.jpeg` (head/coat
+portrait) and `images/IMG_3534.jpeg` (full-body sit & harness) before tuning.
+
+**Baseline renders:** saved during planning in `/tmp/tjd_inspect/` (`sit.png`, `stand.png`,
+`trot.png`, `gallop.png`, `bow.png`, `lie.png`; plus `/tmp/tjprof/pup.png`). Regenerate anytime
+against the dev server on 5180 with:
+
+```
+mkdir -p /tmp/tjd_inspect && OUT=/tmp/tjd_inspect PORT=9391 nix develop --command node /tmp/tjnew/lab.mjs \
+  sit:pose=sit stand:pose=stand trot:'pose=trot&phases=0,0.25,0.5,0.75' \
+  gallop:'pose=gallop&phases=0,0.25,0.5,0.75' bow:pose=playBow lie:pose=lie
+```
+
+*(Note: in `trot.png` panel 0 (`phase=0`), check whether `doglab.html` snaps out of the initial
+settled sit pose before taking phase 0 — the top-left panel showed residual sit pitch while
+0.25/0.5/0.75 were clean.)*
+
+### Phase 1 — Appearance, Coat & Likeness (`src/scene/dog.ts`, `src/scene/dogSkeleton.ts`)
+
+**Observed issues (renders vs. `IMG_2428.jpeg` & `IMG_3534.jpeg`):**
+1. **Spiky, triangular hair cards:** `createFurTuftTexture()` draws opaque strands tapering to a
+   sharp point (`alphaTest: 0.45`), and `buildBodyTuftCards()` / `scatterScruffCards()` place
+   individual cards poking outward (`lift: 0.35`, `width: 0.013–0.02`) along the belly, muzzle
+   chin, rear thighs, and right through the blue neck strap — reading like white/grey triangles or
+   icicles rather than soft, wispy flyaway fur.
+   - *Fix:* Redraw `createFurTuftTexture()` as a finer, feathery multi-strand bundle with varied
+     strand lengths, delicate irregular wispy tips, and softer density tapering (no solid triangular
+     wedge). Reduce outward `lift` and align cards more tangentially to the comb direction; add a
+     harness-clearance exclusion so chest/neck tuft cards never poke through the blue neck strap;
+     tone down `scatterScruffCards` count/scale on the belly and legs so the silhouette reads soft
+     and shaggy instead of spiky.
+2. **Noisy "static" dark coat:** In `createFurShellMaterial()`, `vFurRest * 680.0` isotropic 3D
+   Worley cells combined with binary `step(furRnd.y, vFurGrizzle)` turn dark fur on the crown,
+   ears, and back into high-contrast white/silver single-pixel speckles ("dandruff / TV static")
+   instead of Tuck's silky, directional charcoal/warm-grey/silver locks (`IMG_2428.jpeg`).
+   - *Fix:* Anisotropically stretch the strand-sampling coordinates along `furComb` (flowing locks
+     instead of round dots). Replace the hard `step()` grizzle with smooth per-lock color variation
+     (blending charcoal, warm taupe-grey, and soft silver streaks along the comb/lock ID) and add a
+     subtle Kajiya-Kay-style tangential specular sheen so fur catches daylight like silky hair
+     instead of matte noise. Keep `vFurRest` unskinned so strands never swim.
+3. **Head, ears & muzzle likeness (`IMG_2428.jpeg`):**
+   - *Skull & ears:* Current `headSdf` has a tall, narrow dome with ears hanging low/flat beside a
+     visible crease. Broaden and slightly flatten the crown, raise/blend the ear roots (`EAR_ROOT`,
+     `earSdf`) so the lush feathered ears flare smoothly out from the brow/sides like Tuck's soft
+     hood silhouette, and soften the outer ear fringe from charcoal to warm silvery-taupe.
+   - *Muzzle & mouth:* Current muzzle (`headSdf`) sticks out like a round puffball and reveals a
+     pink mouth slit from the front even when closed (`MOUTH_SLIT_Y`). Make the muzzle slightly
+     shorter and broader into wispy white cheek furnishings; keep the resting lip line crisp dark
+     black so pink mouth interior only shows when the jaw opens (panting, barking, carrying). Add
+     subtle tiny lower teeth/gum hint inside the lower jaw if visible when open (`IMG_2428`).
+   - *Markings & eyes:* Soften the forehead blaze (`createHeadBake`) from a razor-sharp stripe into
+     a feathered silver-white transition down onto the nose bridge; warm up the subtle wheat/tan
+     brow highlights and adjust eye spacing/recess (`EYE_CENTER`) for Tuck's warm, expressive gaze.
+   - *Invariant:* Re-run `tests/dogSkeleton.test.ts` — `BALL_SOCKET`, `NOSE_CENTER`, `EYE_CENTER`,
+     and `MOUTH_SLIT_Y` have explicit carry-fit assertions (nose resting on ball, ball below eyes,
+     both jaws gripping rear). Keep them satisfied if head landmarks shift.
+4. **Harness integration & color (`IMG_3534.jpeg`):**
+   - Desaturate `createHarnessTexture()` from bright blue + stark white bars to weathered slate /
+     denim blue with subtler woven piping/print. Reduce strap `lift` (`strapRibbon`) slightly and
+     soften the fur-shortening falloff (`createStandingBodyBake`) so the harness looks nestled into
+     the chest ruff and back fur rather than hovering above it.
+5. **Body silhouette, saddle, tail & spine skinning:**
+   - Extend the black saddle slightly further down the upper side/shoulder with a softer feathered
+     irregular edge (`createSeatedBodyBake`) to match `IMG_3534.jpeg`.
+   - Give the resting tail (`TAIL_REST`, `TAIL_RADII`, `buildTailTuftCards`) a sleeker, natural
+     plume taper instead of a thick uniform bottle-brush.
+   - Fix the upper-back skinning crease visible behind the shoulders in `bow.png` and `trot.png`
+     by smoothing torso weight falloff (`SIGMA.torso` / thorax-lumbar transition in
+     `computeBodySkinWeights` in `dogSkeleton.ts`).
+
+**Phase 1 verification:**
+- Side-by-side visual check of `doglab.html` (`sit`, `stand`, `bow`, `lie`) and live scene
+  (`?cam=pup`, `?cam=front`, `?cam=quarter`, golden hour, night, rain wet coat, Christmas snow)
+  against `IMG_2428.jpeg` and `IMG_3534.jpeg`.
+- `npm test` (especially `dogSkeleton.test.ts` ball-carry & skin-weight normalization), `npm run
+  build`, `tsc --noUnusedLocals --noUnusedParameters`.
+- Verify GTAO pre-pass (`userData.aoMaterial`), shadow depth pass (`customDepthMaterial`), fur LOD
+  (`updateLod` coarse/fine switch), and draw-call / GPU budget stay on par with baseline.
+
+**Phase 1 done (session 12, committed, see §1 "Session 12"):** all five items, with these
+deviations / notes for later:
+- The plan's per-fragment anisotropic stretch along `furComb` would amplify the comb's fbm noise
+  into ~4× coordinate distortion (aliasing); a constant per-part flow axis
+  (`*_FUR_FLOW`) is used instead, plus a per-strand jittered lock lookup that hides the cell grid.
+- The KK highlight is one lobe and only on dark fur (two lobes on every fur fragment cost
+  +0.5 ms at `cam=pup`; now +0.1 ms).
+- The muzzle wasn't shortened (landmarks and the carry fit unchanged); the head reads shorter
+  through shorter mustache / beard fur and broader pads. `EYE_CENTER` unchanged; the gaze change
+  is the iris (warm brown, limbal ring, smaller pupil).
+- The strap fur falloff was tightened, not softened: a wide falloff left the strap in a trench and
+  it read as a cord. Full length again at 13.5 mm from the strap centreline.
+- Open look-points for the user: overall coat is softer / silkier than the wiry photo coat (scruff
+  count kept at 260, shorter and flatter); the crown is still darker than `IMG_2428`'s silvery
+  taupe; the beard picks up a green-grey tint from the lawn bounce in shade (pre-existing).
+
+---
+
+### Phase 2 — Gait, Tail Physics & Pose Realism (`src/scene/dogGait.ts`, `src/scene/dogSkeleton.ts`)
+
+**Observed issues (`trot.png`, `gallop.png`, `bow.png`, `lie.png`, `TODO.md`):**
+1. **Tail wag frequency (`TODO.md` open item) & rump coupling:**
+   - In `dogGait.ts`, `wagF = lerp(1.6, 7.5, excitement) * ...` whips at **7.5 Hz** at high
+     excitement — far too fast (reads like vibration).
+   - *Fix:* Recalibrate to **`lerp(1.25, 3.8, excitement)` Hz** (calm ~1.3–1.6 Hz, happy/excited
+     ~3.2–3.8 Hz), with a slightly softer spring lag down `TAIL0`–`TAIL3` and a subtle sinusoidal
+     pelvis/hip yaw + roll wiggle coupled to excited wags (`excitement > 0.55`, stronger when
+     standing/begging/greeting).
+   - Also soften the tail elevation/curve in `createPlayBowPose()` (`dogSkeleton.ts`) and
+     `createStandPose()` so the tail forms a natural arched sickle plume rather than a stiff 90°
+     vertical pole or straight horizontal stick.
+2. **Gallop & trot spine flexion and head carriage:**
+   - In `gallop.png`, the back stays nearly ruler-flat (opposing pelvis/lumbar/thorax pitches
+     largely cancel visually) and the head stays rigid and upright.
+   - *Fix:* Rebalance `pelvisPitch` / `lumbarPitch` / `thoraxPitch` during canter & rotary gallop
+     so gathered flexion visibly rounds the loin while extended suspension stretches the trunk
+     forward; add coordinated neck extension and subtle counter-phase head nod during gallop, plus
+     a clean 2× stride-frequency head stabilization/bob at walk and trot.
+3. **Leg extension, carpal fold & weight shift:**
+   - Soften the sharp front wrist Z-kink during mid-swing (`distalM` / `fold` blend in `dogGait.ts`)
+     so the forepaw folds gracefully under the forearm and extends smoothly ahead of the shoulder
+     before touchdown.
+   - Improve hind push-off extension (slightly fuller rearward sweep before lift-off without
+     breaking the stance-slip bound) and adjust resting hock/stifle angles if needed so `stand` and
+     `trot` read athletically rather than cramped.
+   - Add subtle lateral weight shift (pelvis/thorax roll + X-sway toward the supporting stance side)
+     at walk and trot so the body clearly carries weight over planted paws.
+4. **Momentum lean (acceleration / braking) & pose polish:**
+   - Measure forward acceleration along the body heading in `dogGait.ts` (smoothed, clamped) to
+     drive subtle sprint-launch pitch (nose slightly forward/low, haunches driving) and hard-braking
+     pitch (haunches dropping back, forelegs bracing during zoomies turns and `DROP_BALL`).
+   - Soften `createLiePose()` (`dogSkeleton.ts`) so the forepaws rest slightly angled/relaxed rather
+     than rigidly parallel, and slightly tuck the curled tail.
+
+**Phase 2 verification:**
+- Phase-strip renders in `doglab.html` (`walk`, `trot`, `canter`, `gallop` at `phases=0,0.25,0.5,0.75`,
+  plus `sit`, `playBow`, `lie`, `sleep`, `sniff`, `jump`).
+- `npm test` (`dogGait.test.ts`: stance slip < 0.015 m, stop-drop, turn-on-spot stepping, tippy-tap
+  no-ratchet, landing slip < 0.004 m, lie/sleep/sniff heights, `dt = 0.05` finiteness; add a unit
+  test asserting tail wag frequency stays in the realistic range and no bone NaN under accel/brake).
+- Node sims (`/tmp/tjsim/fetchslide.ts`, `idleR.ts`, `snowR.ts` across seeds) for zero NaN, zero
+  out-of-yard, and minimal paw slide, plus live browser `multifetch.js` (16/16 fetches).
+
+---
+
+### Phase 3 — Barking & Lifelike Behaviors (`src/scene/dogBehavior.ts`, `src/scene/dogGait.ts`, `src/scene/dog.ts`, `src/audio/soundscape.ts`, `src/main.ts`)
+
+**Goals (including the `TODO.md` open item on barking):**
+1. **Barking animation timed with Web Audio bark sound (`TODO.md`):**
+   - *Animation (`dogGait.ts` + `dogBehavior.ts`):* Add optional `barkWeight` (0..1 pulse) and
+     `barkIntensity` fields to `GaitCommand` plus an `onBark(mouthPos, intensity, pitch)` callback
+     chain (`dogBehavior` → `dog` → `main` → `soundscape`). Each bark pulse (~0.16–0.22 s) drives
+     a coordinated physical impulse: crisp jaw pop (fast open ~0.42–0.55 rad, brief hold, snappy
+     shut), quick upward/forward head-neck jerk, slight ear flare, subtle thorax/shoulder recoil
+     ("woof" push from the chest), and a tiny front-end bounce. Trigger in natural 1–3 bark bursts
+     with organic gaps (0.18–0.35 s) during: excited `ANTICIPATING` (e.g., ball shaken or held),
+     `BEGGING` / `playBowTease`, happy click (`triggerHappy`), or alert `LEAF_CHASE` notice —
+     never while `carryingBall`, sleeping, or spamming nonstop (rate-limited with a cooldown).
+   - *Audio (`soundscape.ts`):* Implement `sound.bark(pos, intensity, kind)` using a procedural
+     **vocal-tract model** (not a bare oscillator): pitch-dropping sawtooth/glottal pulse train
+     (fundamental ~340–480 Hz dropping ~30–40 % over 110–160 ms, tuned for a ~15–20 lb
+     terrier/corgi mix) mixed with breathy/raspy aspiration noise, routed through 2–3 parallel
+     formant bandpass filters (~650 Hz, ~1350 Hz, ~2600 Hz) with a sharp chest-push attack and
+     clean decay, subtle per-bark pitch/formant/duration jitter, and positioned via `at(pos, EVENT_REF)`
+     so it muffles naturally indoors. Verify levels and spectrum with `/tmp/tjnew/audiotap.js`
+     (no clipping, comfortable level relative to ambience).
+2. **Expressive micro-behaviors & idle life (`dogBehavior.ts`, `dogGait.ts`, `dog.ts`):**
+   - **Curiosity head tilts:** 15–25° head roll (`headTilt`) + perked ears when the pointer hovers
+     near Tuck (`attentionLeft > 0`), when the ball is held still in `ANTICIPATING`, or briefly when
+     noticing a sound/leaf.
+   - **Asymmetric & mood-driven ears:** Allow left/right ear pitch/roll targets (`earAlert`, subtle
+     occasional independent ear flick/twitch in `dogGait.ts`) — ears perk forward when alert/tracking,
+     sweep back when happy/petted/zooming, relax wide when sleepy.
+   - **Idle organic actions (while resting at `IDLE_STOOP` or napping):**
+     - Occasional **seated ear-scratch** (reuses/adapts the hind-leg scratch-kick motion with the
+       head tilted toward the scratching hind paw for 1.5–2.5 s).
+     - Occasional **air-scenting** (lifting the nose briefly into the breeze with tiny nose bobs)
+       and a **yawn** (wide slow jaw open + head back + curl tongue) when waking from a nap before
+       the play-bow stretch.
+     - **Dream twitches** while asleep (`nap:sleep`): subtle sporadic small paw/ear/tail twitches.
+3. **More natural fetch & yard exploration (`dogBehavior.ts`):**
+   - **Dynamic ball-drag response:** Track ball motion during `ANTICIPATING` — if the user holds the
+     ball still, Tuck drops into a focused crouch/stalk with a curiosity tilt; if shaken briskly,
+     he tippy-taps, bows, or lets out an excited 1–2 bark burst.
+   - **Terrier catch head-shake:** On catching the ball (when not perched on the steps), optionally
+     give a brief ~0.35 s playful prey-shake of the head before launching into zoomies.
+   - **Curved sniffing meanders & freeze-and-listen:** During `WANDERING`, weave the nose left–right
+     along a slightly curved path rather than marching on straight ruler lines between stops, and
+     occasionally freeze mid-stroll for ~1.5 s (head up, ears perked, tail still) as if listening
+     to a yard sound before resuming.
+   - *RNG discipline:* Keep new idle/bark RNG calls guarded cleanly so existing deterministic
+     `dogBehavior.test.ts` suites (fetch cycle, behind-shed routing, step-ball, door clearance,
+     sit-before-turn, two-hop climb) stay green; add unit tests for bark timing/cooldown/no-bark-
+     while-carrying, curiosity tilt, dream twitches, and ear-scratch.
+
+**Phase 3 verification:**
+- `npm test` (all existing + new behavior/bark tests), `npm run build`, `tsc --noUnusedLocals
+  --noUnusedParameters`.
+- Node sims (`idleR.ts`, `snowR.ts` 300 s × 3 seeds) + `multifetch.js` (16/16 fetches, clean console).
+- Headless Chrome screenshots of bark pose, curiosity head tilt, seated ear-scratch, yawn/stretch,
+  and audio check via `/tmp/tjnew/audiotap.js` (bark event RMS/peak/bands, no clipping).
+- Update `TODO.md` (with user confirmation) to close the tail-wag and barking items once reviewed,
+  and update `docs/ball-fetch-and-gaits.md`.
 
 ## 2. Backlog (optional, nothing blocking)
 
@@ -693,7 +940,13 @@ turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for 
 
 **Local, git-ignored:** `doglab.html` (excluded via `.git/info/exclude`), a 2×2 dog-only lab:
 `?pose=sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`, or `&phases=a,b,c,d`
-for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths.
+for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths. Session 12 added
+`&focus=head` (four head close-ups: front, front 3/4, right side, high 3/4; use `zoom=3`).
+
+**Session 12 tooling: `/tmp/tjd_p1/`** (local only): `base/` (before renders), `a*/`, `final*/`,
+`live*/` (scene shots), `steps/wx.json` (rain with a forced soaked coat via a `quality.render`
+wrapper, Christmas, night at `cam=pup`), `steps/pant.json` (head-follow camera through a fetch:
+open-mouth carry), `/tmp/tjprof/doghash_phase1.json` (new dog mesh hash baseline).
 
 **URL params:** `cam=front|quarter|interior|pup`, `time=afternoon|golden|night`, `doors=open`,
 `hud=hidden`, `quality=low|medium|high|ultra`, `debug`, `pos=x,y,z&tgt=x,y,z`, `cycle=1` (day
@@ -777,6 +1030,12 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-22, session 12 (Dog Realism Phase 1, committed, not pushed, pending review):** silky lock-based
+  coat shading with smooth grizzle and a strand highlight, feathery hair cards kept off the
+  harness and lips, broader head with flared hooded ears, taupe crown, feathered blaze, tan brows,
+  black lip line with the mouth interior only when open, warm irises, worn denim harness sitting
+  in the coat, ragged saddle edge, plume tail, smoother back skinning. See §1.
 
 - **2026-12-22, session 11 (`1b4bcd4`, `f3b7c10`, `52758a0`, all pushed and deployed):** pushed to
   GitHub, Pages deploy script and first deploy, wind 25 % quieter, rain mode (overcast rain sky,

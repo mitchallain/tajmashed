@@ -118,6 +118,23 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   shells and tufts stay `noAO`.
 - Coat markings are baked by carrying each standing vertex through the sit-pose skinning into the
   original seated bake, so the page-load sit matches the photo-tuned coat exactly.
+- Coat shading (fur shells): strands sit in **locks**, cells stretched ~3× along each part's
+  dominant comb direction (`BODY_FUR_FLOW` / `HEAD_FUR_FLOW` / `EAR_FUR_FLOW`, a constant
+  linear map, so the comb's noise can't distort it). Each strand takes the colour of the lock its
+  root falls in (jittered, so lock edges are ragged): black to charcoal per lock, and a
+  `furGrizzle`-weighted share of locks fading to taupe / silver toward the tips (faint grey
+  ticking on white). No per-strand binary grizzle (it read as static). Dark fur, shells and
+  hair cards alike, gets a Kajiya-Kay strand highlight: `RE_Direct` is wrapped
+  (`FUR_SHEEN_GLSL`), so it is shadowed and masked like the rest of the direct light; it is
+  skipped on white fur, where it barely shows (≈ +0.1 ms at `cam=pup` High).
+- Hair cards use a feathery multi-lock texture with an alpha boost per mip level (distant cards
+  keep their wisps under the alpha test). Scruff cards lie close to the coat (`lift`), thin out on
+  the legs and belly (`lowDamp`), and no card may pass within `STRAP_CLEARANCE` of a harness
+  strap.
+- Mouth: the head SDF's mouth slit is open geometry. The bake colours a black lip band for the
+  first ~6 mm inside the lips, then teeth at the front and gums / palate, and flags the interior
+  with a **negative `furLength`**; the head skin material darkens it by `uMouthShut` (from the jaw
+  angle), so the closed mouth shows only a dark lip line and the pink appears as the jaw opens.
 - **Ball carry:** `BALL_SOCKET = (0, -0.026, 0.132)` head-local with the jaw at `JAW_CARRY = 0.6`
   rad. The ball (much bigger than the gape) sits ahead of the muzzle, the nose resting on it, both
   jaws gripping its rear, its top below the eyes (unit-tested in `dogSkeleton.test.ts`).

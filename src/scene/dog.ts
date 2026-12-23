@@ -696,31 +696,68 @@ varying vec3 vFurViewDir;
 varying vec3 vFurWorldNorm;
 `;
 
-function createFurSkinMaterial(skin?: SkinBinding): THREE.MeshStandardMaterial {
+/**
+ * Kajiya-Kay strand highlight for hair (shells and cards), added to every direct light after the
+ * standard physical BRDF, so it is shadowed and masked exactly like the rest of the lighting.
+ * `vHairTanView` is the view-space strand direction; `tjFurSheen` is set per fragment in
+ * color_fragment (0 = none).
+ */
+const FUR_SHEEN_GLSL = /* glsl */ `
+float tjFurSheen = 0.0;
+vec3 tjFurTint = vec3(1.0);
+void RE_Direct_Fur( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight ) {
+  RE_Direct_Physical( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  if ( tjFurSheen <= 0.0 || dot( directLight.color, vec3( 1.0 ) ) < 1e-4 ) return;
+  // One lobe, shifted slightly toward the root, white at its peak and tinted by the hair around it
+  float th = dot( normalize( vHairTanView ) - geometryNormal * 0.1, normalize( directLight.direction + geometryViewDir ) );
+  float sk = pow( max( 0.0, 1.0 - th * th ), 24.0 );
+  float wrapNL = clamp( dot( geometryNormal, directLight.direction ) * 0.6 + 0.4, 0.0, 1.0 );
+  reflectedLight.directSpecular += directLight.color * ( wrapNL * tjFurSheen * sk ) * mix( tjFurTint, vec3( 1.0 ), sk );
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Fur
+`;
+
+/**
+ * The skin under the fur shells. `mouthShut` (head only, 1 = jaw closed) darkens the mouth
+ * interior, which the head bake flags with a negative fur length.
+ */
+function createFurSkinMaterial(skin?: SkinBinding, mouthShut?: { value: number }): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
   material.onBeforeCompile = (shader) => {
     if (skin) injectSkinning(shader, skin, { position: true, normal: true });
+    if (mouthShut) shader.uniforms.uMouthShut = mouthShut;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nattribute float furLength;\nvarying float vFurLength;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\nvFurLength = furLength;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying float vFurLength;`)
+      .replace('#include <common>', `#include <common>\nvarying float vFurLength;${mouthShut ? '\nuniform float uMouthShut;' : ''}`)
       .replace(
         '#include <color_fragment>',
-        `#include <color_fragment>\ndiffuseColor.rgb *= mix(1.0, 0.74, smoothstep(0.002, 0.01, vFurLength));`
+        `#include <color_fragment>
+diffuseColor.rgb *= mix(1.0, 0.74, smoothstep(0.002, 0.01, vFurLength));${
+          mouthShut ? '\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.0025, 0.002, 0.002), clamp(-vFurLength, 0.0, 1.0) * uMouthShut);' : ''
+        }`
       );
   };
-  material.customProgramCacheKey = () => `tj-dog-fur-skin-v4-${skin?.key ?? 'rigid'}`;
+  material.customProgramCacheKey = () => `tj-dog-fur-skin-v5-${skin?.key ?? 'rigid'}${mouthShut ? '-mouth' : ''}`;
   return material;
 }
 
-function createFurShellMaterial(timeUniform: { value: number }, shellCountUniform: { value: number }, skin?: SkinBinding): THREE.MeshStandardMaterial {
+/**
+ * Fur shells. `flow` is the part's dominant comb direction (rest frame): lock cells are stretched
+ * along it so neighbouring strands share a colour and read as combed locks, not isolated dots.
+ */
+function createFurShellMaterial(timeUniform: { value: number }, shellCountUniform: { value: number }, skin: SkinBinding | undefined, flow: Vec3, lockScale: number): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
+  const flowDir = new THREE.Vector3(...flow).normalize();
   material.onBeforeCompile = (shader) => {
     // Normals (lighting) are skinned here; positions/combs are skinned inside begin_vertex below
     if (skin) injectSkinning(shader, skin, { position: false, normal: true });
     shader.uniforms.uFurTime = timeUniform;
     shader.uniforms.uFurShellCount = shellCountUniform;
+    shader.uniforms.uFurFlow = { value: flowDir };
+    shader.uniforms.uFurLockScale = { value: lockScale };
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -730,6 +767,7 @@ uniform float uFurShellCount;
 attribute float furLength;
 attribute vec3 furComb;
 attribute float furGrizzle;
+varying vec3 vHairTanView;
 ${FUR_COMMON_GLSL}`
       )
       .replace(
@@ -746,7 +784,10 @@ vec3 furNrm = normalize(mat3(tjSkin) * normal);
 vec3 furCmb = mat3(tjSkin) * furComb;` : `vec3 furPos = position;
 vec3 furNrm = normal;
 vec3 furCmb = furComb;`}
-vec3 transformed = furPos + furLength * (furNrm * furH + (furCmb * 0.95 + furGravity * 0.32 + furSway) * drape);
+vec3 furBend = furCmb * 0.95 + furGravity * 0.32 + furSway;
+vec3 transformed = furPos + furLength * (furNrm * furH + furBend * drape);
+// Strand direction at this height (d transformed / d furH): out of the skin at the root, along the comb at the tip
+vHairTanView = normalize(mat3(modelViewMatrix) * (furNrm + furBend * (2.0 * furH)));
 // Strands are anchored to the UNSKINNED rest pose so they never swim over the moving skin
 vFurRest = position;
 vFurH = furH;
@@ -760,6 +801,9 @@ vFurWorldNorm = normalize(mat3(modelMatrix) * furNrm);`
       .replace(
         '#include <common>',
         `#include <common>
+uniform vec3 uFurFlow;
+uniform float uFurLockScale;
+varying vec3 vHairTanView;
 ${FUR_COMMON_GLSL}
 vec3 furHash3(vec3 p) {
   p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -767,17 +811,21 @@ vec3 furHash3(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }`
       )
+      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
 if (vFurLength * vFurH < 0.0003) discard;
 
-// Clumped soft shaggy strands: macro lock pull + fine fiber lattice
-vec3 lockQ = vFurRest * 165.0;
+// Locks: coarse cells, stretched ~3x along the part's comb flow (a constant linear map, so no
+// distortion), pull their strands together toward the tips and share one colour.
+vec3 flowRest = vFurRest - uFurFlow * (dot(vFurRest, uFurFlow) * 0.7);
+vec3 lockQ = flowRest * uFurLockScale;
 vec3 lockCell = floor(lockQ);
 vec3 lockCenter = lockCell + 0.5 + (furHash3(lockCell) - 0.5) * 0.65;
 vec3 lockPull = (lockCenter - lockQ) * (0.24 * vFurH);
 
+// Strands: a jittered fibre lattice inside the locks
 vec3 furQ = vFurRest * 680.0 + lockPull * 2.0;
 vec3 furCell = floor(furQ);
 vec3 furDir = sign(furQ - furCell - 0.5);
@@ -791,7 +839,11 @@ for (int i = 0; i < 8; i++) {
 }
 furBest = sqrt(furBest);
 vec3 furRnd = furHash3(furBestCell + 19.19);
-vec3 lockRnd = furHash3(lockCell + 7.31);
+// Each strand takes its colour from the lock its root falls in, jittered by up to half a lock, so
+// lock edges are ragged at strand scale instead of straight grid lines
+vec3 strandRest = (furBestCell + 0.5 - lockPull * 2.0) / 680.0;
+vec3 strandLockQ = (strandRest - uFurFlow * (dot(strandRest, uFurFlow) * 0.7)) * uFurLockScale + (furRnd - 0.5) * 1.1;
+vec3 lockRnd = furHash3(floor(strandLockQ) + 7.31);
 
 float furStrandLen = mix(0.38, 1.0, mix(sqrt(furRnd.x), lockRnd.x, 0.35));
 float furT = vFurH / furStrandLen;
@@ -800,27 +852,39 @@ float furPx = length(fwidth(furQ));
 float furRadius = mix(0.8, 0.18, pow(furT, 0.9)) + furPx * 0.45;
 if (furBest > furRadius) discard;
 
-// Salt-and-pepper grizzle (LINEAR color space): a fraction of strands are silver in dark fur
-// and grey-ticked in white fur.
+// Grizzle (LINEAR colour): whole locks, not single strands. In dark fur each lock is black to
+// charcoal, and a grizzle-weighted share of locks fades to warm taupe / soft silver toward the
+// tips; in white fur the same locks get a faint grey ticking.
 float furLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
 float isDark = smoothstep(0.16, 0.03, furLum);
 float isLight = smoothstep(0.25, 0.6, furLum);
-float grizzlePick = step(furRnd.y, vFurGrizzle) * smoothstep(0.15, 0.8, vFurH);
-vec3 silverCol = mix(vec3(0.07, 0.066, 0.062), vec3(0.24, 0.228, 0.214), furRnd.z);
-diffuseColor.rgb = mix(diffuseColor.rgb, silverCol, grizzlePick * isDark * 0.85);
-vec3 tickCol = mix(vec3(0.08, 0.078, 0.076), vec3(0.22, 0.215, 0.21), furRnd.z);
-diffuseColor.rgb = mix(diffuseColor.rgb, tickCol, grizzlePick * isLight * 0.7);
+float furG = clamp(vFurGrizzle, 0.0, 1.0);
+float grizzleLock = smoothstep(1.0 - furG * 1.25, 1.3 - furG * 1.25, lockRnd.z);
+float tipT = smoothstep(0.3, 1.0, furT);
+float strandJit = 0.7 + 0.3 * furRnd.y;
+vec3 lockDark = mix(diffuseColor.rgb, vec3(0.014, 0.0135, 0.013), lockRnd.x * 0.5);
+vec3 grizzleCol = mix(vec3(0.075, 0.062, 0.05), vec3(0.19, 0.18, 0.168), lockRnd.y);
+vec3 darkCol = mix(lockDark, grizzleCol, grizzleLock * tipT * strandJit * 0.8);
+vec3 lightCol = diffuseColor.rgb * mix(1.0, 0.68, grizzleLock * tipT * 0.55);
+diffuseColor.rgb = mix(diffuseColor.rgb, darkCol, isDark);
+diffuseColor.rgb = mix(diffuseColor.rgb, lightCol, isLight);
 
-// Gentle per-lock tonal variation and root-to-tip shading
-diffuseColor.rgb *= mix(0.86, 1.07, mix(furRnd.z, lockRnd.y, 0.45));
-diffuseColor.rgb *= mix(0.72, 1.03, smoothstep(0.0, 0.8, vFurH));
+// Gentle per-lock tone and root-to-tip shading (lighter at the roots of white fur, so the gaps
+// between strands don't read as dark specks)
+diffuseColor.rgb *= mix(0.9, 1.06, mix(lockRnd.y, furRnd.z, 0.3));
+diffuseColor.rgb *= mix(mix(0.72, 0.86, isLight), 1.02, smoothstep(0.0, 0.8, vFurH));
 
-// Soft backlit silky rim sheen on outer tips
+// Soft backlit rim on the outer tips
 float rim = pow(1.0 - clamp(abs(dot(normalize(vFurWorldNorm), normalize(vFurViewDir))), 0.0, 1.0), 2.5);
-diffuseColor.rgb += mix(vec3(0.012, 0.011, 0.009), vec3(0.038, 0.035, 0.031), 1.0 - isDark) * rim * furT;`
+diffuseColor.rgb += mix(vec3(0.008, 0.0075, 0.007), vec3(0.03, 0.028, 0.025), 1.0 - isDark) * rim * furT;
+
+// Silky strand highlight on the dark coat's outer strands (on white fur it barely shows, so it is
+// skipped there: most of the pup is white and the highlight costs a little per light)
+tjFurSheen = 0.06 * (1.0 - smoothstep(0.08, 0.25, furLum)) * smoothstep(0.15, 0.85, furT);
+tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`
       );
   };
-  material.customProgramCacheKey = () => `tj-dog-fur-shell-v5-${skin?.key ?? 'rigid'}`;
+  material.customProgramCacheKey = () => `tj-dog-fur-shell-v6-${skin?.key ?? 'rigid'}`;
   return material;
 }
 
@@ -887,51 +951,55 @@ function createFurTuftTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.clearRect(0, 0, w, h);
     const rng = mulberry32(42109);
-
-    // Draw 115 crisp, fully opaque silky strands bundled at root (y = h) tapering to fine distinct pointed tips
-    // No blurry radial fog -> alphaTest cuts clean individual silky hairs!
     ctx.lineCap = 'round';
-    for (let i = 0; i < 115; i++) {
-      const t = i / 114;
-      const spread = (t - 0.5) * 1.44 + (rng() - 0.5) * 0.12;
-      const rootX = w * (0.5 + spread * 0.36);
-      const rootY = h * (0.99 + rng() * 0.03);
-
-      const centerFactor = 1 - Math.min(1, Math.abs(spread) * 1.05);
-      const tipY = h * (0.04 + (1 - centerFactor) * 0.44 + rng() * 0.22);
-      const flare = spread * (20 + rng() * 24);
-      const wave = (rng() - 0.5) * 26;
-
-      const cp1X = rootX + flare * 0.32 + wave * 0.45;
-      const cp1Y = mix(rootY, tipY, 0.36);
-      const cp2X = rootX + flare * 0.78 - wave * 0.3;
-      const cp2Y = mix(rootY, tipY, 0.74);
-      const tipX = rootX + flare + (rng() - 0.5) * 12;
-
-      const lum = Math.round(188 + rng() * 67);
-      // Draw tapered strand in 3 nested segments (thick opaque root -> medium mid -> razor-fine silky tip)
-      const segments: Array<[number, number, number]> = [
-        [0.0, 0.58, 3.8 + rng() * 3.0],
-        [0.45, 0.85, 2.2 + rng() * 1.8],
-        [0.75, 1.0, 1.1 + rng() * 1.0],
-      ];
-      for (const [s0, s1, lw] of segments) {
-        const p = (u: number): [number, number] => {
+    // A feathery bundle of fine opaque strands (alphaTest keeps them crisp): a few sub-locks, each
+    // with its own wave and length, so the card reads as soft wisps with ragged, uneven ends
+    // rather than one solid tapering wedge. Roots along the bottom edge (v = 0).
+    const clumps = 6;
+    for (let c = 0; c < clumps; c++) {
+      const cx = 0.5 + (c / (clumps - 1) - 0.5) * 0.56 + (rng() - 0.5) * 0.06;
+      const clumpLen = 0.5 + rng() * 0.45;
+      const drift = (rng() - 0.5) * 0.18 + (cx - 0.5) * 0.35;
+      const wave = (rng() - 0.5) * 0.12;
+      const strands = 24 + Math.floor(rng() * 10);
+      for (let i = 0; i < strands; i++) {
+        const rootX = w * (cx + (rng() - 0.5) * 0.15);
+        const rootY = h * (1.0 + rng() * 0.02);
+        // Varied lengths: most strands stop short of the lock's end, a few wisps run past it
+        let len = clumpLen * (0.45 + 0.55 * Math.sqrt(rng()));
+        if (rng() < 0.12) len = Math.min(0.97, len * 1.25);
+        const tipY = rootY - len * h;
+        const tipX = mix(rootX, w * (cx + drift), 0.55) + (rng() - 0.5) * 14;
+        const sway = wave * w + (rng() - 0.5) * 8;
+        const cp1X = mix(rootX, tipX, 0.33) + sway;
+        const cp1Y = mix(rootY, tipY, 0.33);
+        const cp2X = mix(rootX, tipX, 0.7) - sway * 0.6;
+        const cp2Y = mix(rootY, tipY, 0.7);
+        const at = (u: number): [number, number] => {
           const om = 1 - u;
-          const x = om * om * om * rootX + 3 * om * om * u * cp1X + 3 * om * u * u * cp2X + u * u * u * tipX;
-          const y = om * om * om * rootY + 3 * om * om * u * cp1Y + 3 * om * u * u * cp2Y + u * u * u * tipY;
-          return [x, y];
+          return [
+            om * om * om * rootX + 3 * om * om * u * cp1X + 3 * om * u * u * cp2X + u * u * u * tipX,
+            om * om * om * rootY + 3 * om * om * u * cp1Y + 3 * om * u * u * cp2Y + u * u * u * tipY,
+          ];
         };
-        const [x0, y0] = p(s0);
-        const [xm, ym] = p((s0 + s1) * 0.5);
-        const [x1, y1] = p(s1);
-        const brightness = Math.min(255, Math.round(lum * mix(0.86, 1.08, s1)));
-        ctx.strokeStyle = `rgba(${brightness},${brightness},${brightness},1.0)`;
-        ctx.lineWidth = lw;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.quadraticCurveTo(xm, ym, x1, y1);
-        ctx.stroke();
+        const lum = 175 + rng() * 80;
+        const rootW = 2.1 + rng() * 1.3;
+        // Taper in 6 steps from a fine root to a hair-thin tip
+        const steps = 6;
+        for (let k = 0; k < steps; k++) {
+          const u0 = k / steps;
+          const u1 = (k + 1) / steps;
+          const [x0, y0] = at(u0);
+          const [xm, ym] = at((u0 + u1) * 0.5);
+          const [x1, y1] = at(u1);
+          const b = Math.min(255, Math.round(lum * mix(0.88, 1.06, u1)));
+          ctx.strokeStyle = `rgb(${b},${b},${b})`;
+          ctx.lineWidth = Math.max(0.8, rootW * (1 - 0.72 * u1));
+          ctx.beginPath();
+          ctx.moveTo(x0, y0);
+          ctx.quadraticCurveTo(xm, ym, x1, y1);
+          ctx.stroke();
+        }
       }
     }
   }
@@ -972,6 +1040,7 @@ function buildTuftCardsGeometry(cards: TuftCardSpec[], weightFn?: WeightFn): THR
   const vN = new THREE.Vector3();
   const skinIdx: number[] = [];
   const skinWts: number[] = [];
+  const tans: number[] = [];
 
   for (const card of cards) {
     // Every vertex of a card shares the weights at its root: cards move rigidly, never shear
@@ -1032,6 +1101,8 @@ function buildTuftCardsGeometry(cards: TuftCardSpec[], weightFn?: WeightFn): THR
           skinWts.push(...sw.weights);
         }
         normals.push(vN.x, vN.y, vN.z);
+        // Strand direction along the card (with its bend), for the hair highlight
+        tans.push(vDir.x + vOrthoNorm.x * card.bend * 2 * v / card.length, vDir.y + vOrthoNorm.y * card.bend * 2 * v / card.length - card.droop * 2 * v / card.length, vDir.z + vOrthoNorm.z * card.bend * 2 * v / card.length);
         uvs.push(u, v);
         colors.push(srgbToLinear(rCol * rootAO), srgbToLinear(gCol * rootAO), srgbToLinear(bCol * rootAO));
       }
@@ -1054,6 +1125,7 @@ function buildTuftCardsGeometry(cards: TuftCardSpec[], weightFn?: WeightFn): THR
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('hairTan', new THREE.Float32BufferAttribute(tans, 3));
   if (weightFn) {
     geo.setAttribute('skinIndex', new THREE.Float32BufferAttribute(skinIdx, 4));
     geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWts, 4));
@@ -1076,24 +1148,35 @@ function createTuftCardMaterial(tuftTex: THREE.Texture, timeUniform: { value: nu
     if (skin) injectSkinning(shader, skin, { position: true, normal: true });
     shader.uniforms.uFurTime = timeUniform;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uFurTime;\nvarying float vCardTip;`)
+      .replace('#include <common>', `#include <common>\nuniform float uFurTime;\nattribute vec3 hairTan;\nvarying float vCardTip;\nvarying vec3 vHairTanView;`)
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
 vCardTip = uv.y;
+vHairTanView = normalize(mat3(modelViewMatrix) * (${skin ? 'mat3(tjSkin) * hairTan' : 'hairTan'}));
 float cardSway = uv.y * uv.y * 0.0018;
 transformed.x += sin(uFurTime * 1.9 + position.y * 38.0 + position.z * 26.0) * cardSway;
 transformed.z += cos(uFurTime * 1.4 + position.x * 34.0 + position.y * 22.0) * cardSway;`
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying float vCardTip;`)
+      .replace('#include <common>', `#include <common>\nvarying float vCardTip;\nvarying vec3 vHairTanView;`)
+      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-diffuseColor.rgb *= mix(0.94, 1.07, vCardTip);`
+diffuseColor.rgb *= mix(0.94, 1.07, vCardTip);
+// Fine strands average away in the smaller mips; boost alpha with the mip level so distant cards
+// keep their wisps instead of dissolving under the alpha test
+{
+  vec2 texel = vMapUv * 256.0;
+  float mipLevel = 0.5 * log2(max(max(dot(dFdx(texel), dFdx(texel)), dot(dFdy(texel), dFdy(texel))), 1.0));
+  diffuseColor.a = min(1.0, diffuseColor.a * (1.0 + mipLevel * 0.32));
+}
+tjFurSheen = 0.05 * (1.0 - smoothstep(0.08, 0.25, dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)))) * smoothstep(0.1, 0.7, vCardTip);
+tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`
       );
   };
-  mat.customProgramCacheKey = () => `tj-dog-tuft-cards-v3-${skin?.key ?? 'rigid'}`;
+  mat.customProgramCacheKey = () => `tj-dog-tuft-cards-v4-${skin?.key ?? 'rigid'}`;
   return mat;
 }
 
@@ -1121,6 +1204,8 @@ const COAT_SILVER: Vec3 = [0.62, 0.605, 0.585];
 const COAT_TAN: Vec3 = [0.56, 0.44, 0.32];
 const COAT_EAR_TIP: Vec3 = [0.52, 0.48, 0.43];
 const COAT_TICK: Vec3 = [0.34, 0.335, 0.33];
+/** Warm taupe-grey of the grizzled crown and ear fringe (IMG_2428). */
+const COAT_TAUPE: Vec3 = [0.46, 0.425, 0.385];
 
 function writeCoatColor(out: FurSample, whiteness: number, speckle: number, warmth: number): void {
   const w = clamp01(whiteness);
@@ -1233,9 +1318,13 @@ function strapRibbon(sdf: Sdf, points: THREE.Vector3[], closed: boolean, width: 
     b.crossVectors(n, t).normalize();
     n.crossVectors(t, b).normalize();
     const u = arc / 0.05;
+    // Edge, flat top and edge as separate faces (split vertices), so the webbing shades flat
+    // instead of like a rounded cord
     const profile: Array<[number, number, number]> = [
       [-0.5, lift, 0],
       [-0.5, lift + thickness, 0.15],
+      [-0.5, lift + thickness, 0.15],
+      [0.5, lift + thickness, 0.85],
       [0.5, lift + thickness, 0.85],
       [0.5, lift, 1],
     ];
@@ -1245,9 +1334,9 @@ function strapRibbon(sdf: Sdf, points: THREE.Vector3[], closed: boolean, width: 
     }
   }
   for (let r = 0; r < ringCount - 1; r++) {
-    for (let f = 0; f < 3; f++) {
-      const a = r * 4 + f;
-      const c = (r + 1) * 4 + f;
+    for (const f of [0, 2, 4]) {
+      const a = r * 6 + f;
+      const c = (r + 1) * 6 + f;
       indices.push(a, c, a + 1, a + 1, c, c + 1);
     }
   }
@@ -1265,21 +1354,28 @@ function createHarnessTexture(): THREE.Texture {
   canvas.height = 32;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Denim-blue webbing with light piping and a pale printed lettering band (IMG_3534)
-    ctx.fillStyle = '#3d5b8e';
+    // Worn slate-denim webbing (IMG_3534): muted blue with a woven twill, soft grey-blue piping
+    // and a faded print, nothing bright
+    const base = '#46597a';
+    ctx.fillStyle = base;
     ctx.fillRect(0, 0, 128, 32);
-    ctx.fillStyle = '#8ea6cc';
+    const rng = mulberry32(77);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 128; x += 2) {
+        const twill = (x + y * 2) % 8 < 4 ? 0.07 : -0.05;
+        const v = twill + (rng() - 0.5) * 0.08;
+        ctx.fillStyle = v > 0 ? `rgba(200,212,230,${v.toFixed(3)})` : `rgba(14,20,34,${(-v).toFixed(3)})`;
+        ctx.fillRect(x, y, 2, 1);
+      }
+    }
+    ctx.fillStyle = 'rgba(150,166,190,0.75)';
     ctx.fillRect(0, 1, 128, 2);
     ctx.fillRect(0, 29, 128, 2);
-    const rng = mulberry32(77);
-    ctx.fillStyle = '#c6d3e8';
+    ctx.fillStyle = 'rgba(166,182,206,0.68)';
     for (let x = 3; x < 124; ) {
       const glyphW = 3 + Math.floor(rng() * 4);
       const tall = rng() < 0.5;
-      ctx.fillRect(x, tall ? 10 : 12, glyphW, tall ? 12 : 8);
-      ctx.fillStyle = '#3d5b8e';
-      ctx.fillRect(x + 1, 14, Math.max(1, glyphW - 2), 2);
-      ctx.fillStyle = '#c6d3e8';
+      ctx.fillRect(x, tall ? 11 : 13, glyphW, tall ? 10 : 6);
       x += glyphW + 2 + (rng() < 0.18 ? 6 : 0);
     }
   }
@@ -1302,11 +1398,18 @@ function createHarnessTexture(): THREE.Texture {
 
 // Head-local landmarks (origin at the top of the neck = HEAD_ANCHOR bone)
 const EYE_RADIUS = 0.0081;
-const EAR_ROOT: Vec3 = [0.041, 0.071, -0.006];
+const EAR_ROOT: Vec3 = [0.04, 0.074, -0.006];
 /** Ear pivot yaw: the drop ears turn slightly forward to frame the face. */
 const EAR_YAW = 0.38;
+/** Extra outward roll of the ears at rest, so the feathered ears flare from the skull like a hood (IMG_2428). */
+const EAR_FLARE = 0.12;
 
-const TAIL_RADII = [0.019, 0.021, 0.02, 0.017, 0.012];
+/** Dominant comb direction per furred part (rest frame), for the shells' lock stretch. */
+const BODY_FUR_FLOW: Vec3 = [0, -0.7, -0.7];
+const HEAD_FUR_FLOW: Vec3 = [0, -0.85, -0.5];
+const EAR_FUR_FLOW: Vec3 = [0, -1, 0];
+
+const TAIL_RADII = [0.019, 0.019, 0.017, 0.0135, 0.009];
 
 function bodySdf(x: number, y: number, z: number): number {
   const ax = Math.abs(x);
@@ -1355,22 +1458,26 @@ function bodySdf(x: number, y: number, z: number): number {
   return smax(d, -y + 0.002, 0.006);
 }
 
-function headSdf(x: number, y: number, z: number): number {
+/** The head without the mouth slit (also gives the bake the depth inside the lips). */
+function headSdfSolid(x: number, y: number, z: number): number {
   const ax = Math.abs(x);
-  let d = sdEllipsoid(x, y, z, [0, 0.048, 0], [0.045, 0.041, 0.047]); // rounded terrier skull
+  let d = sdEllipsoid(x, y, z, [0, 0.046, -0.002], [0.048, 0.039, 0.047]); // broad, slightly flat terrier skull
   d = smin(d, sdEllipsoid(x, y, z, [0, 0.01, -0.012], [0.036, 0.032, 0.034]), 0.02); // jaw hinge / upper neck
-  d = smin(d, sdRoundCone(x, y, z, [0, 0.03, 0.034], [0, 0.027, 0.086], 0.022, 0.0185), 0.016); // medium muzzle
-  d = smin(d, sdSphere(ax, y, z, [0.012, 0.019, 0.077], 0.0135), 0.01); // whisker pads
+  d = smin(d, sdRoundCone(x, y, z, [0, 0.03, 0.034], [0, 0.027, 0.086], 0.023, 0.019), 0.016); // medium muzzle
+  d = smin(d, sdSphere(ax, y, z, [0.0135, 0.019, 0.075], 0.0142), 0.01); // whisker pads
   d = smin(d, sdRoundCone(x, y, z, [0, 0.006, 0.028], [0, 0.011, 0.078], 0.016, 0.0105), 0.014); // lower jaw
-  d = smin(d, sdEllipsoid(ax, y, z, [0.03, 0.026, 0.022], [0.02, 0.021, 0.024]), 0.018); // cheeks
+  d = smin(d, sdEllipsoid(ax, y, z, [0.031, 0.027, 0.021], [0.021, 0.021, 0.024]), 0.018); // cheeks
   d = smin(d, sdEllipsoid(ax, y, z, [0.021, 0.0605, 0.034], [0.016, 0.0075, 0.012]), 0.012); // brow ridge
   // Eye sockets: eyes sit recessed under the brow, not bulging
   d = smax(d, -sdSphere(ax, y, z, [EYE_CENTER[0], EYE_CENTER[1], EYE_CENTER[2] + 0.002], EYE_RADIUS + 0.0016), 0.003);
+  return d;
+}
+
+function headSdf(x: number, y: number, z: number): number {
   // Mouth slit along the lip line so the skinned lower jaw can drop open without tearing the muzzle
   const slitHalf = 0.0021 * smoothstep(MOUTH_SLIT_Z0, MOUTH_SLIT_Z0 + 0.014, z);
   const slit = Math.max(Math.abs(y - MOUTH_SLIT_Y) - slitHalf, MOUTH_SLIT_Z0 - z);
-  d = smax(d, -slit, 0.0012);
-  return d;
+  return smax(headSdfSolid(x, y, z), -slit, 0.0012);
 }
 
 // Ear flap centerline (ear-local, matching earSdf) used to root hair cards on the flap surface
@@ -1440,13 +1547,15 @@ function createSeatedBodyBake(): FurBake {
   return (x, y, z, _nx, _ny, nz, out) => {
     const ax = Math.abs(x);
     const n = fbmSigned(x * 42 + 4.1, y * 42, z * 42) * 0.016;
+    // Ragged, feathered edge for the saddle's lower line (long locks of black over the white)
+    const rag = n * 1.3 + fbmSigned(x * 130 + 7.7, y * 40, z * 130) * 0.007;
 
     // Solid black saddle (IMG_3534): back + flanks above a line from behind the elbow to just
     // above the stifle, running up the back of the neck to the head and down over the rump.
-    const flankLine = 0.158 + z * 0.3;
-    const flank = smoothstep(-0.006, 0.008, y - flankLine + n);
-    const frontEdge = -0.012 + (y - 0.16) * 0.45;
-    const behindShoulder = smoothstep(0.01, -0.008, z - frontEdge + n);
+    const flankLine = 0.15 + z * 0.3;
+    const flank = smoothstep(-0.009, 0.011, y - flankLine + rag);
+    const frontEdge = -0.006 + (y - 0.16) * 0.45;
+    const behindShoulder = smoothstep(0.012, -0.01, z - frontEdge + rag);
     const neckAxisZ = 0.038 + (y - 0.215) * 0.39;
     const neckBack = smoothstep(0.004, -0.012, z - neckAxisZ + n * 0.8) * smoothstep(0.205, 0.235, y + n);
     const rump = smoothstep(-0.192, -0.226, z + n) * smoothstep(0.035, 0.075, y + n);
@@ -1455,7 +1564,7 @@ function createSeatedBodyBake(): FurBake {
 
     // Grey roan ticking on the white coat, heavier on the legs (IMG_3781 / IMG_3534)
     const legZone = smoothstep(0.13, 0.05, y);
-    const speckle = ticking(x, y, z, 0.0085, mix(0.08, 0.32, legZone), 0.0013, 0.0029) * mix(0.45, 0.75, legZone) * white;
+    const speckle = ticking(x, y, z, 0.0085, mix(0.08, 0.3, legZone), 0.0013, 0.0029) * mix(0.32, 0.6, legZone) * white;
     const warmth = clamp01(0.12 + fbmSigned(x * 22, y * 22, z * 22) * 0.18 + smoothstep(0.03, 0.0, y) * 0.22);
     writeCoatColor(out, white, speckle, warmth);
 
@@ -1527,7 +1636,9 @@ function createStandingBodyBake(strapPoints: THREE.Vector3[]): FurBake {
       const d2 = (x - sp.x) ** 2 + (y - sp.y) ** 2 + (z - sp.z) ** 2;
       if (d2 < strapDist) strapDist = d2;
     }
-    out.length *= mix(0.15, 1.0, smoothstep(0.01, 0.018, Math.sqrt(strapDist)));
+    // (full length again just past the strap's edge, so the coat stands level with the webbing
+    // and it sits down in the fur instead of in a trench)
+    out.length *= mix(0.15, 1.0, smoothstep(0.0085, 0.0135, Math.sqrt(strapDist)));
   };
 }
 
@@ -1537,56 +1648,78 @@ function createHeadBake(): FurBake {
     const n = fbmSigned(x * 70 + 1.3, y * 70, z * 70);
 
     // White muzzle, mustache, chin & throat (IMG_2428)
-    let white = patch(x, y, z, [0, 0.022, 0.088], [0.027, 0.029, 0.04], 0.22);
+    let white = patch(x, y, z, [0, 0.022, 0.088], [0.028, 0.029, 0.04], 0.22);
     white = Math.max(white, patch(x, y, z, [0, -0.004, 0.054], [0.029, 0.024, 0.05], 0.22));
     white = Math.max(white, smoothstep(0.004, -0.018, y + n * 0.006) * smoothstep(-0.035, 0.005, z));
+    // The top of the muzzle is grizzled grey-white rather than clean white
+    const bridgeTick = smoothstep(0.027, 0.042, y + n * 0.004) * smoothstep(0.04, 0.062, z) * 0.55;
 
-    // Narrow grey-white blaze from the bridge between the eyes up onto the forehead
-    const blazeHalf = 0.0026 + n * 0.0014 + smoothstep(0.062, 0.045, y) * 0.0032;
+    // Feathered silver blaze: narrow on the forehead, widening down the bridge into the muzzle
+    const blazeHalf = 0.0035 + n * 0.0016 + smoothstep(0.066, 0.044, y) * 0.0065;
     const blaze =
-      smoothstep(blazeHalf + 0.003, blazeHalf - 0.001, ax) * smoothstep(0.092, 0.07, y) * smoothstep(0.004, 0.03, z);
-    const whiteness = Math.max(white, blaze * 0.72);
-    writeCoatColor(out, whiteness, 0, 0.05);
+      smoothstep(blazeHalf + 0.0065, blazeHalf - 0.0015, ax) * smoothstep(0.094, 0.066, y) * smoothstep(0.004, 0.03, z);
+    writeCoatColor(out, white, bridgeTick, 0.05);
+    blendColor(out, mixColor(COAT_SILVER, COAT_WHITE, smoothstep(0.066, 0.046, y)), blaze * (1 - white) * 0.85);
+    const whiteness = Math.max(white, blaze * 0.7);
 
     // Grizzled grey under the eyes and down the cheeks where the black meets the white muzzle
     const cheekGrey = gaussian(ax, y, z, [0.03, 0.031, 0.05], 0.012) * (1 - white * 0.5);
-    blendColor(out, COAT_GREY, cheekGrey * 0.65);
-    // Silver-grey grizzled crown
-    const crown = smoothstep(0.058, 0.09, y) * (0.45 + 0.55 * valueNoise3(x * 80, y * 30, z * 80)) * (1 - blaze);
-    blendColor(out, COAT_GREY, crown * 0.32);
-    // Warm tan eyebrow spots
-    const brow = gaussian(ax, y, z, [0.0185, 0.0625, 0.041], 0.0068) * (1 - blaze);
-    blendColor(out, COAT_TAN, brow * 0.6);
-    // Solid black patches around the eyes
+    blendColor(out, COAT_GREY, cheekGrey * 0.6);
+    // Warm taupe-grey grizzled crown (IMG_2428)
+    const crown = smoothstep(0.056, 0.086, y) * (0.5 + 0.5 * valueNoise3(x * 80, y * 30, z * 80)) * (1 - blaze);
+    blendColor(out, COAT_TAUPE, crown * 0.5);
+    // Warm tan brows and a wash of tan at the outer corners of the eyes
+    const brow = gaussian(ax, y, z, [0.019, 0.0625, 0.04], 0.0085) * (1 - blaze);
+    blendColor(out, COAT_TAN, brow * 0.72);
+    const temple = gaussian(ax, y, z, [0.036, 0.042, 0.032], 0.009) * (1 - white);
+    blendColor(out, COAT_TAN, temple * 0.4);
+    // Dark patches around the eyes
     const eyeDist = Math.hypot(ax - EYE_CENTER[0], y - EYE_CENTER[1], z - EYE_CENTER[2]);
-    const eyePatch = smoothstep(0.024, 0.013, eyeDist);
-    blendColor(out, COAT_BLACK, eyePatch * 0.9);
+    const eyePatch = smoothstep(0.022, 0.012, eyeDist);
+    blendColor(out, COAT_BLACK, eyePatch * 0.88);
 
-    out.grizzle = (1 - whiteness) * mix(0.3, 0.05, eyePatch) + whiteness * 0.05;
+    out.grizzle = (1 - whiteness) * mix(0.34, 0.05, eyePatch) + whiteness * 0.05 + bridgeTick * 0.3;
 
-    // Inside the mouth slit: dark pink gums / palate, no fur
-    const mouth =
-      smoothstep(0.0048, 0.0028, Math.abs(y - MOUTH_SLIT_Y)) * smoothstep(MOUTH_SLIT_Z0 + 0.004, MOUTH_SLIT_Z0 + 0.012, z) * smoothstep(0.019, 0.013, ax);
-    if (mouth > 0) {
-      // Black lip line, dusky pink deeper inside
-      const deep = smoothstep(0.012, 0.006, ax) * smoothstep(MOUTH_SLIT_Z0 + 0.01, MOUTH_SLIT_Z0 + 0.025, z);
-      out.r = mix(out.r, mix(0.07, 0.26, deep), mouth);
-      out.g = mix(out.g, mix(0.05, 0.1, deep), mouth);
-      out.b = mix(out.b, mix(0.05, 0.11, deep), mouth);
+    // The mouth: a crisp black lip line along the slit; inside the lips (depth into the closed
+    // head) gums and a hint of incisors at the front, the palate fading dark further back. With
+    // the jaw shut only the black lips show.
+    const nearSlit = smoothstep(0.0052, 0.003, Math.abs(y - MOUTH_SLIT_Y)) * smoothstep(MOUTH_SLIT_Z0 + 0.002, MOUTH_SLIT_Z0 + 0.01, z);
+    let mouth = 0;
+    let inner = 0;
+    if (nearSlit > 0) {
+      const depth = -headSdfSolid(x, y, z);
+      mouth = nearSlit;
+      // (black lips for the first 6 mm inside)
+      inner = smoothstep(0.0055, 0.0068, depth);
+      const back = smoothstep(0.014, 0.03, depth);
+      const front = smoothstep(0.062, 0.072, z) * smoothstep(0.014, 0.009, ax);
+      const teeth = smoothstep(0.006, 0.0068, depth) * smoothstep(0.0095, 0.0085, depth) * front;
+      const gumR = mix(0.5, 0.16, back);
+      const gumG = mix(0.24, 0.07, back);
+      const gumB = mix(0.26, 0.08, back);
+      const r = mix(mix(0.045, gumR, inner), 0.86, teeth);
+      const g = mix(mix(0.038, gumG, inner), 0.84, teeth);
+      const b = mix(mix(0.038, gumB, inner), 0.78, teeth);
+      out.r = mix(out.r, r, mouth);
+      out.g = mix(out.g, g, mouth);
+      out.b = mix(out.b, b, mouth);
     }
 
     let len = 0.0135;
     len += gaussian(ax, y, z, [0.02, 0.066, 0.036], 0.014) * 0.007; // brow fringe
     len += smoothstep(0.06, 0.09, y) * 0.006; // crown
     len += gaussian(ax, y, z, [0.036, 0.02, 0.03], 0.018) * 0.006; // cheeks
-    len += gaussian(x, y, z, [0, -0.008, 0.06], 0.02) * 0.009; // beard
-    len += gaussian(ax, y, z, [0.016, 0.022, 0.078], 0.014) * 0.006; // mustache
+    len += gaussian(x, y, z, [0, -0.008, 0.06], 0.02) * 0.0075; // beard
+    len += gaussian(ax, y, z, [0.016, 0.022, 0.078], 0.014) * 0.004; // mustache
     len *= smoothstep(0.0098, 0.019, eyeDist);
     const noseDist = Math.hypot(x - NOSE_CENTER[0], y - NOSE_CENTER[1], z - NOSE_CENTER[2]);
     len *= smoothstep(0.0105, 0.0155, noseDist);
     len *= 0.82 + 0.36 * valueNoise3(x * 130, y * 130, z * 130);
     len *= 1 - mouth;
-    out.length = len;
+    // Inside the lips (no fur): a negative length flags the mouth interior for the skin shader,
+    // which keeps it dark while the jaw is shut (the slit is open geometry, so the gums and teeth
+    // would otherwise show through it)
+    out.length = mouth * inner > 0.001 ? -mouth * inner : len;
 
     // Comb: crown back, brow fringe forward over the eyes, muzzle forward/out, cheeks & chin down
     const side = Math.sign(x || 0.001);
@@ -1621,9 +1754,10 @@ function createEarBake(side: number): FurBake {
     out.r = mix(COAT_BLACK[0], COAT_CHARCOAL[0], streak * 0.7);
     out.g = mix(COAT_BLACK[1], COAT_CHARCOAL[1], streak * 0.7);
     out.b = mix(COAT_BLACK[2], COAT_CHARCOAL[2], streak * 0.7);
-    blendColor(out, COAT_GREY, tipGrad * 0.72 + streak * 0.12);
-    blendColor(out, COAT_TAN, tipGrad * streak * 0.3);
-    out.grizzle = 0.3 + tipGrad * 0.25;
+    // Charcoal leather-side fading to a warm silvery taupe toward the long fringe
+    blendColor(out, COAT_TAUPE, tipGrad * 0.7 + streak * 0.1);
+    blendColor(out, COAT_SILVER, tipGrad * streak * 0.3);
+    out.grizzle = 0.32 + tipGrad * 0.25;
     let len = mix(0.016, 0.021, smoothstep(-0.01, -0.08, y));
     len *= 0.84 + 0.32 * valueNoise3(x * 105 + side * 7, y * 105, z * 105);
     out.length = len;
@@ -1660,7 +1794,7 @@ function scatterScruffCards(
   bake: FurBake,
   count: number,
   seed: number,
-  opts: { lenScale: [number, number]; width: number; minFur: number; lift: number }
+  opts: { lenScale: [number, number]; width: number; minFur: number; lift: number; avoid?: readonly THREE.Vector3[]; lowDamp?: boolean }
 ): TuftCardSpec[] {
   const pos = geometry.getAttribute('position');
   const nor = geometry.getAttribute('normal');
@@ -1680,14 +1814,17 @@ function scatterScruffCards(
     cx -= dn * nx;
     cy -= dn * ny;
     cz -= dn * nz;
-    const len = s.length * mix(opts.lenScale[0], opts.lenScale[1], rng());
+    // Fewer and shorter flyaways on the legs and belly, so the lower silhouette reads soft
+    const low = opts.lowDamp ? smoothstep(0.15, 0.08, y) : 0;
+    if (low > 0 && rng() < low * 0.55) continue;
+    const len = s.length * mix(opts.lenScale[0], opts.lenScale[1], rng()) * (1 - 0.3 * low);
     const tip: Vec3 = [s.r, s.g, s.b];
     // Grizzled strands: some dark-coat tufts get silver tips, some white tufts grey roots
     const lum = s.r * 0.3 + s.g * 0.6 + s.b * 0.1;
     let tipCol = tip;
     if (lum < 0.3 && rng() < s.grizzle * 0.45) tipCol = mixColor(tip, COAT_GREY, 0.5 + rng() * 0.4);
     const rootCol: Vec3 = [tip[0] * 0.92, tip[1] * 0.92, tip[2] * 0.92];
-    cards.push({
+    const card: TuftCardSpec = {
       root: [x - nx * 0.002, y - ny * 0.002, z - nz * 0.002],
       dir: [nx * opts.lift + cx, ny * opts.lift + cy - 0.15, nz * opts.lift + cz],
       outNormal: [nx, ny, nz],
@@ -1699,9 +1836,28 @@ function scatterScruffCards(
       twist: (rng() - 0.5) * 0.7,
       rootColor: rootCol,
       tipColor: tipCol,
-    });
+    };
+    if (opts.avoid && cardNearPoints(card, opts.avoid, STRAP_CLEARANCE)) continue;
+    cards.push(card);
   }
   return cards;
+}
+
+/** Half the harness strap width plus a margin: hair cards closer than this would poke through it. */
+const STRAP_CLEARANCE = 0.017;
+
+/** Whether any point along the card (root to tip) comes within `radius` of the given points. */
+function cardNearPoints(card: TuftCardSpec, points: readonly THREE.Vector3[], radius: number): boolean {
+  const l = Math.hypot(card.dir[0], card.dir[1], card.dir[2]) || 1;
+  const r2 = radius * radius;
+  for (let k = 0; k <= 4; k++) {
+    const t = (k / 4) * card.length;
+    const x = card.root[0] + (card.dir[0] / l) * t;
+    const y = card.root[1] + (card.dir[1] / l) * t - card.droop * (k / 4) ** 2;
+    const z = card.root[2] + (card.dir[2] / l) * t;
+    for (const p of points) if ((p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 < r2) return true;
+  }
+  return false;
 }
 
 function buildEarTuftCards(side: number): TuftCardSpec[] {
@@ -1805,6 +1961,27 @@ function buildHeadTuftCards(): TuftCardSpec[] {
         twist: (rng() - 0.5) * 0.4,
         rootColor: u < 0.2 ? COAT_GREY : COAT_BLACK,
         tipColor: tipPick < 0.4 ? COAT_TAN : tipPick < 0.75 ? COAT_SILVER : COAT_GREY,
+      });
+    }
+
+    // Hood: crown hair spilling over the ear roots, so the ears grow out of the skull's coat
+    // instead of hanging beside a crease
+    for (let i = 0; i < 6; i++) {
+      const u = i / 5;
+      const origin: Vec3 = [side * 0.02, 0.06, mix(0.012, -0.024, u)];
+      const root = surfaceRoot(headSdf, origin, [side, 0.55, 0]);
+      cards.push({
+        root,
+        dir: [side * 0.75, -0.6, -0.1 + (rng() - 0.5) * 0.2],
+        outNormal: [side * 0.6, 0.8, 0],
+        length: 0.026 + rng() * 0.01,
+        width: 0.018,
+        bend: 0.004,
+        droop: 0.006,
+        cup: 0.002,
+        twist: (rng() - 0.5) * 0.4,
+        rootColor: COAT_BLACK,
+        tipColor: rng() < 0.5 ? COAT_TAUPE : COAT_CHARCOAL,
       });
     }
 
@@ -2027,7 +2204,9 @@ function buildTailTuftCards(): TuftCardSpec[] {
   const tan = new THREE.Vector3();
   const perp = new THREE.Vector3();
   const n = TAIL_REST.length - 1;
-  // Bushy plume: feathering fans out both sides and over the top; black with a white tip (IMG_3534)
+  // Plume (IMG_3534): feathering lies back along the tail and hangs from its sides and underside
+  // like a flag, longest mid-tail and tapering to a soft white tip
+  const down = new THREE.Vector3(0, -1, 0);
   for (let i = 0; i < n; i++) {
     const a = TAIL_REST[i];
     const b = TAIL_REST[i + 1];
@@ -2039,18 +2218,22 @@ function buildTailTuftCards(): TuftCardSpec[] {
       const c: Vec3 = [mix(a[0], b[0], frac), mix(a[1], b[1], frac), mix(a[2], b[2], frac)];
       const white = t > 0.74;
       const edgeT = t > 0.66 && t <= 0.74;
-      for (const k of [-1, 0, 1]) {
-        const out = new THREE.Vector3().addScaledVector(perp, k).addScaledVector(up, k === 0 ? 1 : 0.35).normalize();
+      const plume = 0.028 + 0.03 * Math.sin(Math.PI * Math.min(1, 0.15 + t * 0.85));
+      for (const k of [-1, 0, 1, 2]) {
+        const out = new THREE.Vector3();
+        if (k === 0) out.copy(up);
+        else if (k === 2) out.copy(down);
+        else out.copy(perp).multiplyScalar(k * 0.85).addScaledVector(up, -0.3).normalize();
         const root = surfaceRoot(bodySdf, c, [out.x, out.y, out.z]);
-        const dir = new THREE.Vector3().addScaledVector(tan, 0.8).addScaledVector(out, 0.55);
+        const dir = new THREE.Vector3().addScaledVector(tan, 0.9).addScaledVector(out, k === 0 ? 0.15 : 0.32);
         cards.push({
           root,
-          dir: [dir.x, dir.y - 0.1, dir.z],
+          dir: [dir.x, dir.y - 0.12, dir.z],
           outNormal: [out.x, out.y, out.z],
-          length: (0.042 + rng() * 0.016) * mix(0.8, 1.15, t),
-          width: 0.024 + rng() * 0.006,
-          bend: 0.008,
-          droop: 0.005,
+          length: plume * (k === 2 ? 1.1 : 1) * (0.85 + rng() * 0.3),
+          width: 0.018 + rng() * 0.005,
+          bend: 0.006,
+          droop: 0.006,
           cup: 0.003,
           twist: (rng() - 0.5) * 0.4,
           rootColor: white ? COAT_WHITE : COAT_BLACK,
@@ -2059,21 +2242,21 @@ function buildTailTuftCards(): TuftCardSpec[] {
       }
     }
   }
-  // Flared white tip
+  // Soft white tip
   const tipP = TAIL_REST[n];
   const prevP = TAIL_REST[n - 1];
   tan.set(tipP[0] - prevP[0], tipP[1] - prevP[1], tipP[2] - prevP[2]).normalize();
-  for (let i = 0; i < 5; i++) {
-    const a = (i / 4 - 0.5) * 1.6;
+  for (let i = 0; i < 3; i++) {
+    const a = (i - 1) * 0.35;
     const dir = new THREE.Vector3().copy(tan).applyAxisAngle(up, a);
-    dir.y += 0.15;
+    dir.y -= 0.05;
     cards.push({
       root: [tipP[0] - tan.x * 0.01, tipP[1] - tan.y * 0.01, tipP[2] - tan.z * 0.01],
       dir: [dir.x, dir.y, dir.z],
       outNormal: [0, 1, 0],
-      length: 0.04 + rng() * 0.012,
-      width: 0.022,
-      bend: 0.006,
+      length: 0.032 + rng() * 0.008,
+      width: 0.02,
+      bend: 0.005,
       droop: 0.006,
       cup: 0.003,
       rootColor: COAT_WHITE,
@@ -2299,6 +2482,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
 
   const furTime = { value: 0 };
   const furShellCount = { value: FUR_SHELL_COUNT };
+  const mouthShut = { value: 1 };
   const furredParts: FurredPart[] = [];
   const tuftTexture = createFurTuftTexture();
   const bodyDepth = createSkinnedDepthMaterial(bodySkin);
@@ -2313,6 +2497,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
 
   const harnessLayout = computeHarnessLayout();
   const { neckPoints, girthPoints, sternumPoints, neckFront, chestFwd } = harnessLayout;
+  const strapPoints = [...neckPoints, ...girthPoints, ...sternumPoints];
   // Bake closures for the scruff cards (cheap); the meshes themselves come from the fur bake
   const specs = furPartSpecs(harnessLayout);
   const furBake = await fur;
@@ -2323,7 +2508,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const bodyLods = furBake.body.map(furMeshGeometry);
   const bodyGeometry = bodyLods[0];
   furredParts.push(
-    createFurredPart('DogBody', bodyLods, specs.body.cell, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin), bodyRig, {
+    createFurredPart('DogBody', bodyLods, specs.body.cell, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin, BODY_FUR_FLOW, 180), bodyRig, {
       weightFn: bodyWeights,
       depth: bodyDepth,
       ao: bodyAo,
@@ -2334,9 +2519,9 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   addTuftMesh(
     'DogBodyTufts',
     [
-      ...buildBodyTuftCards(),
+      ...buildBodyTuftCards().filter((c) => !cardNearPoints(c, strapPoints, STRAP_CLEARANCE)),
       ...buildTailTuftCards(),
-      ...scatterScruffCards(bodyGeometry, bodyBake, 260, 811, { lenScale: [1.4, 2.3], width: 0.013, minFur: 0.012, lift: 0.35 }),
+      ...scatterScruffCards(bodyGeometry, bodyBake, 260, 811, { lenScale: [1.3, 2.1], width: 0.013, minFur: 0.012, lift: 0.15, avoid: strapPoints, lowDamp: true }),
     ],
     bodyTuftMaterial,
     bodyRig,
@@ -2353,7 +2538,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       [girthPoints, true],
       [sternumPoints, false],
     ] as Array<[THREE.Vector3[], boolean]>
-  ).map(([points, closed]) => strapRibbon(bodySdf, points, closed, 0.018, 0.005, 0.0028));
+  ).map(([points, closed]) => strapRibbon(bodySdf, points, closed, 0.018, 0.0038, 0.0028));
   const harnessGeo = mergeGeometries(strapGeos) ?? strapGeos[0];
   attachSkinAttributes(harnessGeo, (x, y, z) => computeBodySkinWeights(x, y, z, 'harness'));
   const harness = new THREE.Mesh(harnessGeo, harnessMaterial);
@@ -2393,11 +2578,17 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   headPivot.add(headModel);
 
   const headWeights: WeightFn = computeHeadSkinWeights;
+  // The front of the lip line: no hair card may hang across it (white cards there read as fangs)
+  const lipPoints: THREE.Vector3[] = [];
+  for (let i = 0; i <= 12; i++) {
+    const x = (i / 12 - 0.5) * 0.034;
+    lipPoints.push(castToSurface(headSdfSolid, [x, MOUTH_SLIT_Y, 0.05], [0, 0, 1]));
+  }
   const headBake = specs.head.bake;
   const headLods = furBake.head.map(furMeshGeometry);
   const headGeometry = headLods[0];
   furredParts.push(
-    createFurredPart('DogHead', headLods, specs.head.cell, createFurSkinMaterial(headSkin), createFurShellMaterial(furTime, furShellCount, headSkin), headModel, {
+    createFurredPart('DogHead', headLods, specs.head.cell, createFurSkinMaterial(headSkin, mouthShut), createFurShellMaterial(furTime, furShellCount, headSkin, HEAD_FUR_FLOW, 250), headModel, {
       weightFn: headWeights,
       depth: headDepth,
       ao: headAo,
@@ -2407,8 +2598,8 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     'DogHeadTufts',
     [
       ...buildHeadTuftCards(),
-      ...scatterScruffCards(headGeometry, headBake, 70, 1201, { lenScale: [1.4, 2.0], width: 0.011, minFur: 0.013, lift: 0.4 }),
-    ],
+      ...scatterScruffCards(headGeometry, headBake, 70, 1201, { lenScale: [1.3, 1.9], width: 0.011, minFur: 0.013, lift: 0.2 }),
+    ].filter((c) => !cardNearPoints(c, lipPoints, 0.003)),
     createTuftCardMaterial(tuftTexture, furTime, headSkin),
     headModel,
     headWeights
@@ -2422,11 +2613,13 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     for (let i = 0; i < pos.count; i++) {
       const fz = pos.getZ(i) / EYE_RADIUS;
       const angle = Math.acos(THREE.MathUtils.clamp(fz, -1, 1));
-      const pupil = smoothstep(0.5, 0.4, angle);
-      const iris = smoothstep(0.9, 0.78, angle);
-      const r = mix(mix(0.03, 0.15, iris), 0.015, pupil);
-      const g = mix(mix(0.026, 0.085, iris), 0.013, pupil);
-      const b = mix(mix(0.024, 0.05, iris), 0.013, pupil);
+      // Warm brown iris with a darker limbal ring around a smaller pupil (IMG_2428)
+      const pupil = smoothstep(0.42, 0.34, angle);
+      const iris = smoothstep(0.95, 0.82, angle);
+      const limbus = smoothstep(0.62, 0.9, angle) * iris;
+      const r = mix(mix(mix(0.03, 0.27, iris), 0.1, limbus), 0.014, pupil);
+      const g = mix(mix(mix(0.026, 0.15, iris), 0.055, limbus), 0.012, pupil);
+      const b = mix(mix(mix(0.024, 0.075, iris), 0.03, limbus), 0.012, pupil);
       colors[i * 3] = srgbToLinear(r);
       colors[i * 3 + 1] = srgbToLinear(g);
       colors[i * 3 + 2] = srgbToLinear(b);
@@ -2501,7 +2694,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
 
   // --- EARS: long shaggy drop ears turned slightly forward to frame the face ---
   const earSkinMaterial = createFurSkinMaterial();
-  const earShellMaterial = createFurShellMaterial(furTime, furShellCount);
+  const earShellMaterial = createFurShellMaterial(furTime, furShellCount, undefined, EAR_FUR_FLOW, 230);
   const earTuftMaterial = createTuftCardMaterial(tuftTexture, furTime);
   const earPivots: THREE.Group[] = [];
   for (const side of [-1, 1]) {
@@ -2518,7 +2711,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       side > 0 ? 'DogEarLeftTufts' : 'DogEarRightTufts',
       [
         ...buildEarTuftCards(side),
-        ...scatterScruffCards(earGeometry, earBake, 30, side > 0 ? 1301 : 1303, { lenScale: [1.4, 2.0], width: 0.012, minFur: 0.012, lift: 0.3 }),
+        ...scatterScruffCards(earGeometry, earBake, 30, side > 0 ? 1301 : 1303, { lenScale: [1.3, 1.9], width: 0.012, minFur: 0.012, lift: 0.12 }),
       ],
       earTuftMaterial,
       earPivot
@@ -2702,8 +2895,9 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     headPivot.matrix.copy(skeleton.worldMat[BONE.HEAD_ANCHOR]);
     const jm = skeleton.headBoneMatrices[1].elements;
     jawPivot.rotation.x = Math.atan2(jm[6], jm[5]);
-    leftEarPivot.rotation.set(diag.earRotL.x, -EAR_YAW, diag.earRotL.z);
-    rightEarPivot.rotation.set(diag.earRotR.x, EAR_YAW, diag.earRotR.z);
+    mouthShut.value = 1 - smoothstep(0.03, 0.16, jawPivot.rotation.x);
+    leftEarPivot.rotation.set(diag.earRotL.x, -EAR_YAW, diag.earRotL.z + EAR_FLARE);
+    rightEarPivot.rotation.set(diag.earRotR.x, EAR_YAW, diag.earRotR.z - EAR_FLARE);
     blendBoneMatrices(skeleton.boneMatrices, tagWeights, tagAnchor.matrix);
     tagPivot.rotation.set(diag.tagRot.x, 0, diag.tagRot.z);
     tongue.visible = cmd.pantAmount > 0.12 && !behavior.carryingBall;

@@ -38,7 +38,7 @@ export function createSantaHat(): SantaHat {
   const group = new THREE.Group();
   group.name = 'SantaHat';
   // On the crown between the ears, tipped back and a little to the pup's right
-  group.position.set(0.003, 0.097, -0.014);
+  group.position.set(0.003, 0.094, -0.014);
   group.rotation.set(-0.32, 0, -0.2);
 
   const felt = new THREE.MeshStandardMaterial({ color: 0xa30f19, roughness: 0.88 });

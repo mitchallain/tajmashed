@@ -391,7 +391,7 @@ function capsuleDist(x: number, y: number, z: number, a: V3, b: V3): number {
 }
 
 // Gaussian falloff widths per region (bigger = softer bends)
-const SIGMA: Record<BoneRegion, number> = { torso: 0.04, neck: 0.03, tail: 0.016, FL: 0.014, FR: 0.014, HL: 0.016, HR: 0.016 };
+const SIGMA: Record<BoneRegion, number> = { torso: 0.052, neck: 0.03, tail: 0.016, FL: 0.014, FR: 0.014, HL: 0.016, HR: 0.016 };
 
 type SkinResult = { indices: [number, number, number, number]; weights: [number, number, number, number] };
 
