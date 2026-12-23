@@ -5,23 +5,68 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-22, after session 13):** `master` has session 12 (Dog Realism Phase 1,
-`9846e82`) and session 13 (**Dog Realism Phase 2: gait, tail, poses**, the commit `feat: dog
-realism phase 2 (gait, tail, poses)` on top of it, with this file), both **pushed** to `origin`
-(`git@github.com:mitchallain/tajmashed.git`). **Not deployed:** the live site
-(https://mitchallain.github.io/tajmashed/) still shows session 11's `52758a0` (ask before `npm run
-deploy`). Still uncommitted and left for the user: their `TODO.md` item ("need to refine the
-interior slightly"). Neither Phase 1 nor Phase 2 has been reviewed in a browser by the user. The
-`TODO.md` tail-wag item is fixed but not ticked (close it once the user confirms the wag looks
-right). Local-only leftovers: the git-ignored `doglab.html` gained the grid / leg-close-up
-options (§5); the user's 5173 dev server may need a page reload (shared Vite cache, §5).
+**State (2026-12-23, after session 14):** `master` has sessions 12 (Phase 1, `9846e82`), 13
+(Phase 2, `25599e4`) and 14 (**black-flicker fix + ball lunge**, the commit `fix: black flicker
+on adaptive-resolution steps; feat: pup lunges at the ball` on top, with this file), all
+**pushed** to `origin` (`git@github.com:mitchallain/tajmashed.git`) and **deployed** to
+https://mitchallain.github.io/tajmashed/ (`npm run deploy` from session 14's commit). Still
+uncommitted and left for the user: their `TODO.md` item ("need to refine the interior slightly").
+The `TODO.md` tail-wag item is fixed but not ticked (close it once the user confirms the wag looks
+right). Neither Phase 1 nor Phase 2 nor the lunge has been reviewed in a browser by the user.
 
-**First thing next session:** ask the user for their browser review of Phases 1 and 2 (suggested
-checks below), offer `npm run deploy`, then start **Phase 3** (§1b).
-- Phase 2: hold the ball still near the pup (excited wag + rump wiggle), throw it and watch the
-  zoomies (gallop back flexion, launch lean, braking), let it nap (lie pose); `?debug` +
-  `doglab.html?pose=gallop&n=8&grid=4x2&zoom=0.62` for phase strips.
-- Phase 1: the open look-points in §1b (coat silkier than the photo, crown darker, beard tint).
+**First thing next session:** ask the user
+1. whether the black flicker is gone (live site or 5173 after a reload), and how the lunge looks;
+2. whether to do the **appearance pass** from session 14's review (below: head side profile,
+   crown colour, eyes) before or after **Phase 3** (§1b).
+- Phase 2 checks still open: hold the ball still near the pup (excited wag + rump wiggle), throw
+  it and watch the zoomies (gallop back flexion, launch lean, braking), let it nap (lie pose);
+  `?debug` + `doglab.html?pose=gallop&n=8&grid=4x2&zoom=0.62` for phase strips.
+
+**Session 14 (the user reported "an occasional jarring black flicker, the whole screen black for
+sub-second intervals" and asked for the pup to lunge at the ball when picking it up, then to
+review Phases 1 and 2):**
+- **Black flicker, cause and fix (`src/quality.ts`):** `QualityManager.render()` called
+  `trackFrame()` *after* `composer.render()`. An adaptive-resolution step (`setScale` →
+  `resize()`), or the automatic preset step-down (`onStruggling` → `apply()`), resizes the canvas,
+  which clears its drawing buffer, so the browser composited one empty frame (the `#app`
+  background `#0e141b` showed through). On by default for Low / Medium / High; it drops after a
+  ~0.9 s hitch and raises 2.5 s later, so flashes came occasionally, often in pairs. Fix:
+  `trackFrame(frameMs)` now runs first in `render()` (it only uses the last frame's wall time).
+  Proof with composited frames (CDP screencast, `/tmp/tjflick/cast.mjs` + `dark.py`): resizing
+  every 8 frames after the draw gave 29 / 240 dark frames, before the draw 0 / 240. A 4-min soak
+  with adaptive off (pup / front cams, day cycle, night, rain, Christmas, fetches, zoomies) had no
+  rendered-black (NaN-through-bloom) frame; the rain / Christmas compile holds (render skipped)
+  show no dark frame either. **Gotcha:** never resize the canvas after drawing in a frame.
+- **Lunge at the ball (`dogBehavior.ts` CHASING, `dogGait.ts` `lungeWeight`, `ball.ts`):** see
+  `docs/ball-fetch-and-gaits.md` (CHASING → *Lunge*, and the `lungeWeight` carriage). Before, the
+  catch fired with the ball ~0.5 m ahead on the grass and it jumped 29–39 cm into the socket. Now,
+  for a ball on the ground, the pup commits ~0.25 s out, surges and brakes, dives (chest 0.55 rad,
+  neck base 8 cm forward, head tipped back so the mouth meets the ball ~0.30 m ahead), catches in
+  a window round the diving mouth, holds 0.12 s, and comes up with the ball; the ball also eases
+  into the socket over ~80 ms (`syncCarriedTransform(pos, quat, dt)`). Lunge catches move the
+  ball 1.5–9 cm. Plain catch kept for bouncing balls, the steps, after a miss, a ball under the
+  chin (the throw beside the step, (−1, 2.9), lands the pup on top of the ball: still the old
+  29 cm snap, now eased). No RNG. The gallop neck carriage and look-at pitch fade under the lunge.
+- **Review of Phases 1 and 2 (renders in `/tmp/tjrev/`, not acted on, for the user to decide):**
+  1. Head side profile, the most visible issue (every running shot): dark round skull with a big
+     dark-brown oval ear over the cheek ("headphones"), grey mustache sticking forward like a
+     beak with a dark underside; `IMG_2428` has the white blaze / muzzle flowing into a silvery
+     crown.
+  2. Crown still charcoal vs the photo's silvery taupe.
+  3. Eyes large and glossy ("doll eyes") in 3/4 views; the photo's are dark, smaller, deep-set.
+  4. Head close-ups: fur cards read as blocky shingles (only up close).
+  5. Phase 2: the gallop back still fairly flat; the play-bow tail fairly upright and bristly.
+  Good: body / saddle / white legs / tail tip / harness vs `IMG_3534`, the lie pose, gallop legs.
+
+**Checks on session 14 (all passing before the commit):** `npm test` 64/64 (new: "lunges at a
+ball on the ground…" in `tests/dogBehavior.test.ts`, behaviour + gait + skeleton, 5 throws incl.
+a rolling ball, asserts a lunge, open jaws, ball < 10 cm from the socket at the catch, home
+after); `tsc --noUnusedLocals --noUnusedParameters` clean; `npm run build` clean (main chunk
+1035 KB / 300 KB gzip); dog mesh hashes identical to `doghash_phase1.json`; `fetchslide.ts` A/B vs
+`25599e4` identical slide stats (p99 2.8 mm, worst 3.0 cm, 0 > 3 cm); `idleR.ts` / `snowR.ts`
+seeds 1–3 × 300 s: no NaN, never out of the yard (timelines differ from `25599e4` by design, the
+2–3 cm `LEAP_OFF_STOOP` slide maxima are pre-existing); 16/16 scripted fetches (home 8–15.4 s),
+clean console. Tools in `/tmp/tjflick/` and `/tmp/tjlunge/` (§5).
 
 **Session 13 (Dog Realism Phase 2; details in §1b Phase 2 "Done" and the design doc's "Gait
 engine"):**
@@ -112,10 +157,13 @@ committed (`52758a0`) and live.
 
 **Resume with:** **Dog Realism Plan (§1b below, agreed with user)** — one focused session per
 phase: Phase 1 (Appearance, Coat & Likeness) is **done and committed**; Phase 2 (Gait, Tail
-Physics & Pose Realism) is **done, committed and pushed** (both await the user's browser review); next
-**Phase 3 (Barking & Lifelike Behaviors)**, which closes the `TODO.md` barking item. Phase 3's
-head tilt / ear work should build on the wag phase accumulator (`wagPhase`) and the momentum
-terms (`accelS`, `launch`, `brake`) now in `dogGait.ts`. Still pending after
+Physics & Pose Realism) is **done, committed, pushed and deployed** (both await the user's
+browser review); session 14 added the ball lunge and listed appearance follow-ups (§1 "Session
+14"; the user picks whether they come before Phase 3); next **Phase 3 (Barking & Lifelike
+Behaviors)**, which closes the `TODO.md` barking item. Phase 3's head tilt / ear work should build
+on the wag phase accumulator (`wagPhase`) and the momentum terms (`accelS`, `launch`, `brake`) in
+`dogGait.ts`; the terrier catch head-shake (Phase 3 item 3) should start after `LUNGE_SCOOP`, on
+the lunge's catch. Still pending after
 or alongside: more realistic yard flowers (`TODO.md`), the 2016 MacBook Pro follow-up (§2 item 2),
 and user reviews of rain / sessions 6–10.
 
@@ -1013,6 +1061,21 @@ turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for 
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths. Session 12 added
 `&focus=head` (four head close-ups: front, front 3/4, right side, high 3/4; use `zoom=3`).
 
+**Session 14 tooling** (local only):
+- `/tmp/tjflick/`: `detect.js` (as `PRE`: after each rAF callback reads 9 pixels of the default
+  framebuffer into `__black`; alpha 0 = wiped canvas, alpha 255 black = rendered black; note it
+  also flags frames where the app skipped drawing, which the browser doesn't show),
+  `cast.mjs <url> <hookJs>` (CDP screencast of every composited frame; env `SECS`, `OUT`,
+  `MAXW`/`MAXH`, `WIN`) + `dark.py <dir>` (dark-frame count): the ground truth for flicker;
+  `natural.json` / `inraf.json` (adaptive steps on the real path), `soak.js` (4-min soak).
+- `/tmp/tjlunge/`: `catch.ts` (node sim, 3 seeds × 8 static throws: ball-to-socket distance at
+  the catch, `ROOT=` for A/B), `trace.ts` (per-frame lunge trace; env `AT=x,z`, `SEED`),
+  `reach.ts` (socket / neck-base position at a held `lungeWeight` per speed; `LW=0` for none),
+  `hook_side.js` (side-follow camera + on-page state label + throw, for `cast.mjs`; `__dist`,
+  `__dy`, `__at`), `sheet.py` (contact sheets), `lunge_big2.png` (the reviewed lunge frames).
+  Needs `node_modules` symlinked into the folder (done).
+- `/tmp/tjrev/`: session 14 review renders (sit, stand, head, bow, lie, gallop, trot).
+
 **Session 13 tooling: `/tmp/tjd_p2/`** (local only): `base/` (renders at `9846e82` with the
 treadmill terrain fix patched in), `v1/`, `v2/` (working tree), `cmp_*.png` / `cmpv_*.png`
 (side-by-side), `live/` + `live_sheet.png` (follow-camera fetch), `wag/` + `wag_sheet.png`
@@ -1116,7 +1179,13 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
-- **2026-12-22, session 13 (Dog Realism Phase 2, committed and pushed with session 12, not deployed, pending review):** tail wag at
+- **2026-12-23, session 14 (pushed and deployed, pending review):** fixed the occasional
+  black-frame flicker (adaptive-resolution resizes ran after the draw and wiped the canvas; now
+  before it); the pup lunges at a ball on the ground (surge, chest dive, mouth to the ball, scoop
+  up; the ball eases into the mouth); reviewed Phases 1 and 2 (appearance follow-ups listed in
+  §1). See §1.
+
+- **2026-12-22, session 13 (Dog Realism Phase 2, `25599e4`, pushed with session 12, deployed in session 14, pending review):** tail wag at
   1.25–3.8 Hz with an accumulated phase (the old wag buzzed at 8–14 Hz whenever the excitement
   changed), sickle tail carriage and rump wiggle, deeper gallop spine flexion with body pitch and a
   steadied head, walk / trot head stabilisation, weight shift and trot roll, fore paw reach and a

@@ -65,6 +65,12 @@ export interface GaitCommand {
   sniffing?: boolean;
   /** Shaking the snow off 0..1 (standing still): a roll that runs from the head back to the tail. */
   shakeWeight?: number;
+  /**
+   * Lunging at the ball 0..1 (standing or on the run): the front end dives, the neck stretches
+   * forward and down and the head reaches for the ground ahead of the fore paws. Fast to dive,
+   * slower to come back up.
+   */
+  lungeWeight?: number;
 }
 
 export interface JumpSpec {
@@ -254,6 +260,15 @@ const SNIFF_THORAX = 0.28;
 const SNIFF_NECK_DROP = 0.055;
 const SNIFF_NECK = 1.15;
 const SNIFF_HEAD = 0.35;
+// Lunge: the chest dives and the base of the neck reaches forward, the whole body dips, and the
+// head tips back against the neck so the open mouth, not the nose, meets the ball (~5 cm off the
+// ground, ~0.3 m ahead of the root: clear of the chest's ball-blocker capsule)
+const LUNGE_THORAX = 0.55;
+const LUNGE_NECK_DROP = 0.04;
+const LUNGE_NECK_FWD = 0.08;
+const LUNGE_NECK = 0.2;
+const LUNGE_HEAD = -0.25;
+const LUNGE_DIP = 0.022;
 const SLEEP_THORAX = 0.12;
 const SLEEP_NECK = 0.95;
 const SLEEP_HEAD = 0.38;
@@ -403,6 +418,7 @@ export function createDogGaitEngine(): DogGaitEngine {
   let sleepS = 0;
   let sniffS = 0;
   let sniffBobS = 0;
+  let lungeS = 0;
   let shakeS = 0;
   /** Time into the current shake (the roll wave starts at the head). */
   let shakeClock = 0;
@@ -774,6 +790,9 @@ export function createDogGaitEngine(): DogGaitEngine {
       sleepS += (wantSleep - sleepS) * (debug ? wa : 1 - Math.exp(-(wantSleep > sleepS ? 0.9 : 5) * dt));
       sniffS += (wantSniff - sniffS) * (debug ? wa : 1 - Math.exp(-(wantSniff > sniffS ? 5 : 3.5) * dt));
       sniffBobS += ((sniffing ? 1 : 0) - sniffBobS) * (1 - Math.exp(-14 * dt));
+      const wantLunge = debug ? 0 : clamp01(fin(cmd.lungeWeight ?? 0));
+      lungeS += (wantLunge - lungeS) * (1 - Math.exp(-(wantLunge > lungeS ? 16 : 9) * dt));
+      if (lungeS < 1e-4) lungeS = 0;
       tapW += (wantTap - tapW) * (1 - Math.exp(-8 * dt));
       const wantShake = debug ? 0 : clamp01(fin(cmd.shakeWeight ?? 0));
       shakeS += (wantShake - shakeS) * (1 - Math.exp(-(wantShake > shakeS ? 18 : 10) * dt));
@@ -831,7 +850,7 @@ export function createDogGaitEngine(): DogGaitEngine {
         jumpPitch = 0.18 * anticip - 0.25 * launch + 0.12 * smoothstep(0.6, 0.84, jumpU) * (1 - land) + 0.1 * land;
         jumpStretch = launch - 0.6 * smoothstep(0.55, 0.8, jumpU) * (1 - smoothstep(0.84, 0.9, jumpU));
       }
-      bodyY += jumpCrouch;
+      bodyY += jumpCrouch - LUNGE_DIP * lungeS;
 
       // Tippy taps: bouncy shoulders
       const tapPhase = time * TAU * 6.2;
@@ -895,7 +914,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       // Canter / gallop: the neck reaches out and down with the extended suspension and lifts
       // gathered; the head counter-nods against it and the body's pitch to keep the eyes steady.
       const neckNod = -0.11 * canterW * flex;
-      const neckCarriage = 0.38 * gallopness * runW - 0.1 * trotness * runW + jumpStretch * 0.2 + 0.1 * launch - 0.1 * brake;
+      const neckCarriage = (0.38 * gallopness * runW - 0.1 * trotness * runW + jumpStretch * 0.2 + 0.1 * launch - 0.1 * brake) * (1 - lungeS);
       const headSteady = -(0.85 * headBob + 0.6 * neckNod + 0.8 * bodyPitchOsc + 0.6 * lean);
       let lookYaw = 0;
       let lookPitch = 0;
@@ -912,7 +931,8 @@ export function createDogGaitEngine(): DogGaitEngine {
       stepSpring(headPitchS, lookPitch, 2.2, 0.85, dt, 0, -0.7, 0.9);
       const lookAmt = 1 - 0.6 * gallopness * runW;
       const yawL = headYawS.x * lookAmt;
-      const pitchL = headPitchS.x * lookAmt;
+      // The lunge carriage aims the head down at the ball itself
+      const pitchL = headPitchS.x * lookAmt * (1 - lungeS);
       skel.localQuat[BONE.NECK].setFromEuler(eul.set(neckCarriage * 0.6 + headBob + neckNod - pitchL * 0.4, yawL * 0.45, 0, 'YXZ'));
       const tilt =
         Math.sin(time * 0.55) * 0.06 * (1 - runW) * (1 - sleepS) +
@@ -982,15 +1002,17 @@ export function createDogGaitEngine(): DogGaitEngine {
       // rig's neck is short, so the chest dips and the base of the neck reaches forward and down
       // (the cervical spine stretching) for the nose to get there.
       skel.localPos[BONE.NECK].copy(restNeckLocal);
-      if (sniffS > 1e-3 || sleepS > 1e-3) {
+      if (sniffS > 1e-3 || sleepS > 1e-3 || lungeS > 0) {
         const bob = sniffBobS * sniffS * 0.06 * Math.sin(time * TAU * 5.5);
-        qA.setFromEuler(eul.set(sniffS * SNIFF_THORAX + sleepS * SLEEP_THORAX, 0, 0));
+        // (the lunge and the sniff never overlap for long: the lunge takes over the carriage)
+        const sn = sniffS * (1 - lungeS);
+        qA.setFromEuler(eul.set(sn * SNIFF_THORAX + sleepS * SLEEP_THORAX + lungeS * LUNGE_THORAX, 0, 0));
         skel.localQuat[BONE.THORAX].multiply(qA);
-        skel.localPos[BONE.NECK].y -= sniffS * SNIFF_NECK_DROP;
-        skel.localPos[BONE.NECK].z += sniffS * SNIFF_NECK_DROP * 0.6;
-        qA.setFromEuler(eul.set(sniffS * SNIFF_NECK + sleepS * SLEEP_NECK + bob, 0, 0));
+        skel.localPos[BONE.NECK].y -= sn * SNIFF_NECK_DROP + lungeS * LUNGE_NECK_DROP;
+        skel.localPos[BONE.NECK].z += sn * SNIFF_NECK_DROP * 0.6 + lungeS * LUNGE_NECK_FWD;
+        qA.setFromEuler(eul.set(sn * SNIFF_NECK + sleepS * SLEEP_NECK + lungeS * LUNGE_NECK + bob, 0, 0));
         skel.localQuat[BONE.NECK].multiply(qA);
-        qA.setFromEuler(eul.set(sniffS * SNIFF_HEAD + sleepS * SLEEP_HEAD + bob * 0.6, 0, 0));
+        qA.setFromEuler(eul.set(sn * SNIFF_HEAD + sleepS * SLEEP_HEAD + lungeS * LUNGE_HEAD + bob * 0.6, 0, 0));
         skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
       }
 

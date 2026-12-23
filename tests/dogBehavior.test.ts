@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type LeafSnapshot } from '../src/scene/dogBehavior.ts';
 import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep, underRoof } from '../src/scene/yard.ts';
-import type { JumpSpec } from '../src/scene/dogGait.ts';
+import { createDogGaitEngine, type JumpSpec } from '../src/scene/dogGait.ts';
+import { createDogSkeleton, BONE, BALL_SOCKET } from '../src/scene/dogSkeleton.ts';
 import { SHED } from '../src/scene/dimensions.ts';
 
 function makeRng(seed = 777): () => number {
@@ -72,6 +73,63 @@ describe('stochastic fetch AI state machine', () => {
     }
     assert.equal(beh.state, 'IDLE_STOOP');
     assert.ok(Math.hypot(beh.position.x - STEP_POS.x, beh.position.z - STEP_POS.z) < 0.15);
+  });
+
+  it('lunges at a ball on the ground: head down and jaws wide, the ball barely moves into the mouth', () => {
+    // Behaviour, gait and skeleton together: where the ball socket really is at the catch
+    const BALL_R = 0.035;
+    const spots: [number, number, number][] = [[2.0, 7.0, 0], [-3.5, 5.5, 0], [4.5, 4.0, 0], [-4.2, 8.0, 0], [1.0, 5.0, 2.0]];
+    const beh = createDogBehavior(makeRng(5));
+    const gait = createDogGaitEngine();
+    const skel = createDogSkeleton();
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(), vel: new THREE.Vector3() };
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const cb = {
+      onCatchBall() { ball.state = 'carried'; },
+      onDropBall(p: THREE.Vector3) { ball.state = 'free'; ball.pos.copy(p).setY(BALL_R); ball.vel.set(0, 0, 0); },
+      onStartJump(spec: JumpSpec) { gait.startJump(spec); },
+    };
+    gait.resetFeetToWorld(beh.position, beh.yaw);
+    const sock = new THREE.Vector3();
+    let t = 0;
+    const dt = 1 / 60;
+    for (const [x, z, roll] of spots) {
+      ball.state = 'free';
+      ball.pos.set(x, BALL_R, z);
+      // (the last one rolls away from the pup)
+      ball.vel.set(0, 0, roll);
+      beh.onBallReleased(ball.pos);
+      let lunged = false;
+      let snap = -1;
+      for (let i = 0; i < 60 * 25 && !(snap >= 0 && beh.state === 'IDLE_STOOP'); i++) {
+        if (ball.state === 'free') {
+          ball.pos.addScaledVector(ball.vel, dt);
+          ball.vel.multiplyScalar(Math.exp(-1.2 * dt));
+        }
+        const free = ball.state === 'free';
+        const cmd = beh.update(dt, t, ball, gait.isJumping, cam, cb, gait.poseWeight);
+        if ((cmd.lungeWeight ?? 0) > 0 && snap < 0) {
+          lunged = true;
+          assert.ok(cmd.jawOpenRad > 0.15, 'jaws open in the lunge');
+        }
+        gait.update(dt, t, beh.position, beh.yaw, cmd, skel);
+        t += dt;
+        if (free && ball.state === 'carried' && snap < 0) {
+          // ball socket (model frame) vs the ball (world -> model frame)
+          sock.set(...BALL_SOCKET).applyMatrix4(skel.worldMat[BONE.HEAD_ANCHOR]);
+          const dx = ball.pos.x - beh.position.x;
+          const dz = ball.pos.z - beh.position.z;
+          const c = Math.cos(beh.yaw);
+          const s = Math.sin(beh.yaw);
+          snap = Math.hypot(dx * c - dz * s - sock.x, ball.pos.y - beh.position.y - sock.y, dx * s + dz * c - sock.z);
+        }
+      }
+      assert.ok(snap >= 0, `caught the ball at (${x}, ${z})`);
+      assert.ok(lunged, `lunged at the ball at (${x}, ${z})`);
+      // (the plain reach left it ~0.3 m below and ahead of the mouth)
+      assert.ok(snap < 0.1, `ball ${snap.toFixed(3)} m from the mouth at the catch (${x}, ${z})`);
+      assert.equal(beh.state, 'IDLE_STOOP', `home after the ball at (${x}, ${z})`);
+    }
   });
 
   it('routes behind the shed with doors open and returns to asidePos', () => {

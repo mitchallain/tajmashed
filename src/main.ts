@@ -1350,7 +1350,7 @@ async function boot(): Promise<void> {
     dog.update(dt, elapsed, ballSnapshot, camera.position, fetchCallbacks);
     if (dog.carryingBall) {
       dog.getMouthBallTransform(mouthPos, mouthQuat);
-      ball.syncCarriedTransform(mouthPos, mouthQuat);
+      ball.syncCarriedTransform(mouthPos, mouthQuat, dt);
     }
     environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);

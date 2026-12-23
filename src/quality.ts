@@ -296,6 +296,10 @@ export class QualityManager {
 
   /** Render one frame through the post chain; `frameMs` is the wall time since the last frame. */
   render(dt: number, frameMs: number): void {
+    // Before drawing: an adaptive-resolution step (or the automatic preset step-down) resizes the
+    // canvas, and resizing wipes its drawing buffer. Done after the draw, the browser would show
+    // that empty buffer for a frame (the page's dark background flashed through).
+    this.trackFrame(frameMs);
     this.renderer.info.reset();
     const timing = this.settings.showStats && this.timerExt !== null && this.pendingQueries.length < 4;
     let query: WebGLQuery | null = null;
@@ -312,7 +316,6 @@ export class QualityManager {
     this.pollGpuTimers();
     this.stats.drawCalls = this.renderer.info.render.calls;
     this.stats.triangles = this.renderer.info.render.triangles;
-    this.trackFrame(frameMs);
   }
 
   // -------------------------------------------------------------------------

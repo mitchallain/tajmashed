@@ -189,6 +189,22 @@ const SHAKE_DUR = 1.3;
 const MOUTH_AHEAD = 0.24;
 const MOUTH_UP = 0.26;
 const CATCH_DIST = 0.28;
+/**
+ * Lunging at a ball on the ground: the mouth reaches it at the bottom of the dive this far ahead of
+ * the root (m; dogGait's lunge carriage puts the ball socket ~5 cm up, 0.30 m ahead, just clear of
+ * the chest's ball-blocker capsule). The catch takes the ball within LUNGE_WINDOW_* of that point
+ * along the heading, so it barely moves into the socket.
+ */
+const LUNGE_REACH = 0.3;
+const LUNGE_WINDOW_FAR = 0.05;
+const LUNGE_WINDOW_NEAR = 0.035;
+const LUNGE_SURGE = 4.0;
+const LUNGE_ACCEL = 9;
+const LUNGE_DECEL = 8;
+/** Still moving this fast as the jaws close (it flows on into the zoomies). */
+const LUNGE_ARRIVE_SPEED = 0.6;
+/** Head held down with the ball after the catch (s) before it comes up. */
+const LUNGE_SCOOP = 0.12;
 const REST_YAW_STEP = -0.82;
 const REST_YAW_ASIDE = -1.27;
 /** In the rain with the doors open: the resting spot beside the steps, but tucked in under the eaves. */
@@ -264,6 +280,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let returnSpeed = 3.5;
   let relocating = false;
   let chaseTime = 0;
+  /** Time into the lunge at a ball on the ground (-1: not lunging). */
+  let lungeT = -1;
+  /** The behaviour's copy of the gait's eased lunge carriage (is the head down yet?). */
+  let lungeEst = 0;
+  /** Missed lunges this chase: after one, the plain reach catches the ball too. */
+  let lungeMisses = 0;
+  let lungeCool = 0;
+  /** Head still down after the catch (s). */
+  let lungeHold = 0;
   /** Time spent perched on the steps reaching for a ball resting there. */
   let perchTime = 0;
   let eagerness = 1;
@@ -406,6 +431,9 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   const enter = (s: DogBehaviorState): void => {
     state = s;
     stateTime = 0;
+    lungeT = -1;
+    lungeMisses = 0;
+    lungeCool = 0;
     if (s === 'ANTICIPATING') posing = false;
     if (s !== 'SNOW_PLAY') flake.active = false;
     if (s !== 'SNOW_PLAY' && s !== 'NAPPING') shakeT = -1;
@@ -1097,6 +1125,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       cmd.sniffing = false;
       cmd.shakeWeight = 0;
       cmd.headLookWorld = null;
+      // After a lunge the head stays down on the ball a moment, then comes up with it
+      lungeHold = Math.max(0, lungeHold - dt);
+      lungeCool = Math.max(0, lungeCool - dt);
+      cmd.lungeWeight = lungeHold > 0 ? 1 : 0;
+      lungeEst += ((lungeHold > 0 || lungeT >= 0 ? 1 : 0) - lungeEst) * (1 - Math.exp(-16 * dt));
       cmd.jawOpenRad = carrying ? JAW_CARRY : 0;
       cmd.pantAmount = carrying ? 0 : Math.min(1, pantTimer / 3);
 
@@ -1380,20 +1413,65 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               const err = turnToward(Math.atan2(perch.x - position.x, perch.z - position.z), 6, dt);
               if (err < 0.35 && speed < 0.6) startJump(cb, perch, SHED.steps.topY + 0.15, 0.3 + 0.1 * pd, null);
             }
-          } else {
+          }
+          const groundY = getYardSurface(position.x, position.z).y;
+          // Ball on the ground ahead (rolling or still): lunge at it
+          const bdx = ball.pos.x - position.x;
+          const bdz = ball.pos.z - position.z;
+          const along = bdx * fwdX() + bdz * fwdZ();
+          const lat = bdx * fwdZ() - bdz * fwdX();
+          const grounded = !ballOnStep && ball.pos.y < ballSurf.y + 0.09 && Math.abs(ball.vel.y) < 0.6;
+          let lungeCatch = false;
+          if (!onStep(position) && !ballOnStep) {
             perchTime = 0;
-            steerTo(aim, top, dt, 0.05);
+            if (lungeT < 0 && lungeCool <= 0 && grounded && Math.hypot(ball.vel.x, ball.vel.z) < 2.2 && chaseTime > 0.25) {
+              // Commit about a quarter second out: the head is down by the time the mouth gets there
+              const commit = clamp(LUNGE_REACH + 0.22 + speed * 0.22, 0.55, 1.3);
+              if (along > LUNGE_REACH + LUNGE_WINDOW_FAR && along < commit && Math.abs(lat) < along * 0.5) lungeT = 0;
+            }
+            if (lungeT >= 0) {
+              lungeT += dt;
+              // Surge at the ball, then brake hard so the mouth arrives still moving a little
+              turnToward(Math.atan2(aim.x - position.x, aim.z - position.z), 9, dt);
+              const gap = Math.max(0, along - LUNGE_REACH);
+              const want = Math.min(LUNGE_SURGE, Math.max(speed, 2.2) + 1.2, Math.sqrt(2 * LUNGE_DECEL * gap) + LUNGE_ARRIVE_SPEED) * mobility;
+              speed += clamp(want - speed, -LUNGE_DECEL * dt, LUNGE_ACCEL * dt);
+              const step = speed * dt;
+              const res = resolveYardCollision(position.x + fwdX() * step, position.z + fwdZ() * step, DOG_RADIUS, doorSwing, false);
+              position.set(res.x, getYardSurface(res.x, res.z).y, res.z);
+              // In the window around the diving mouth (and never once the chest would bump it)
+              const ax = ball.pos.x - position.x;
+              const az = ball.pos.z - position.z;
+              const al = ax * fwdX() + az * fwdZ();
+              const la = ax * fwdZ() - az * fwdX();
+              const inWindow = al < LUNGE_REACH + LUNGE_WINDOW_FAR && al > LUNGE_REACH - 0.09 && Math.abs(la) < 0.075;
+              if (grounded && inWindow && (lungeEst > 0.8 || al < LUNGE_REACH - LUNGE_WINDOW_NEAR)) lungeCatch = true;
+              else if (!grounded || al < LUNGE_REACH - 0.09 || Math.abs(la) > 0.2 || lungeT > 1.0) {
+                // Missed (rolled on, blocked, or it bounced up): the head comes up, chase on
+                lungeT = -1;
+                lungeMisses++;
+                lungeCool = 0.45;
+              }
+            } else {
+              steerTo(aim, top, dt, 0.05);
+            }
           }
           mouthPos(tmp);
           const mouthD = Math.hypot(ball.pos.x - tmp.x, ball.pos.z - tmp.z);
-          const groundY = getYardSurface(position.x, position.z).y;
           const low = ball.pos.y < groundY + 0.42;
+          // The plain reach (the mouth at standing height): a bouncing ball, the steps, after a
+          // missed lunge, or a ball already under the chin
+          const plainReach = !grounded || onStep(position) || ballOnStep || lungeMisses > 0 || (lungeT < 0 && Math.hypot(bdx, bdz) < LUNGE_REACH);
           // Eager mini-pounce at a still-bouncing ball
           if (!low && mouthD < 0.7 && jumpLeft <= 0 && rng() < dt * 2) {
             const to = groundSpot(position.x + fwdX() * 0.35, position.z + fwdZ() * 0.35, new THREE.Vector3());
             startJump(cb, to, Math.max(position.y, to.y) + 0.2, 0.36, null);
           }
-          if ((mouthD < reach && low) || (chaseTime > 10 && mouthD < 0.6)) {
+          if (lungeCatch || (plainReach && lungeT < 0 && mouthD < reach && low) || (chaseTime > 10 && mouthD < 0.6)) {
+            if (lungeCatch) {
+              lungeHold = LUNGE_SCOOP;
+              cmd.lungeWeight = 1;
+            }
             carrying = true;
             cb.onCatchBall();
             const bringIt = selfFetch && planOffer();
@@ -1424,6 +1502,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           }
           cmd.headLookWorld = look.copy(ball.pos);
           cmd.jawOpenRad = mouthD < 0.6 ? JAW_CARRY * 0.9 : 0.1;
+          if (lungeT >= 0) {
+            // Jaws wide as the head goes down
+            cmd.lungeWeight = 1;
+            cmd.jawOpenRad = lerp(0.2, 0.58, lungeEst);
+          }
           break;
         }
 

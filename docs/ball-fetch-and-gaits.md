@@ -235,6 +235,12 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
     base of the neck slides 5.5 cm down / 3.3 cm forward (the cervical spine stretching) before the
     neck (+1.15) and head (+0.35) pitch the nose to ~5 cm off the ground just ahead of the fore
     paws. `sniffing` adds quick 5.5 Hz nose bobs.
+  - `lungeWeight` (standing or on the run; eases in at 16 s⁻¹, out at 9 s⁻¹): the chest dives
+    0.55 rad, the body dips 2.2 cm and the base of the neck slides 4 cm down / 8 cm forward; the neck
+    pitches only +0.2 and the head tips back −0.25 against it, so the open mouth (not the nose)
+    meets the ground ahead: the ball socket sits ~5 cm up, ~0.30 m ahead of the root at any speed
+    (the gallop's neck carriage and the look-at's pitch fade out under it), just ahead of the
+    chest's ball-blocker capsule.
   - Measured (`tests/dogGait.test.ts`): lying lowers the chest > 8 cm; asleep and sniffing the nose
     is < 8 cm off the ground. Debug poses `lie`, `sleep`, `sniff` (also in `doglab.html`).
 - **Shake-off** (optional `GaitCommand` field `shakeWeight` 0..1, standing still): rolls the spine
@@ -274,9 +280,23 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   happen only once stopped and facing the ball (`posing`: starts at heading error < 0.12 with
   turn rate < 0.15, holds until error > 0.9 or speed > 0.3); the zoomies bow tease and the idle
   happy bow are gated on heading the same way.
-- **CHASING:** lead-predicts a rolling ball; catch when the mouth point (0.24 m ahead, 0.26 m up)
-  is within 0.28 m and the ball is < 0.42 m above the ground under the dog. Mini-pounces at a
-  still-bouncing ball.
+- **CHASING:** lead-predicts a rolling ball. Mini-pounces at a still-bouncing ball.
+  - *Lunge* (a ball on the ground: < 9 cm up, rolling < 2.2 m/s, not on the steps): once it is
+    within ~26° of the heading and about a quarter second out (`0.52 + 0.22 × speed` m, 0.55–1.3 m),
+    the pup commits: it turns hard at the ball, surges (9 m/s², up to 4 m/s) and brakes hard
+    (8 m/s²) so the mouth arrives still moving at ~0.6 m/s (the measured-acceleration lean makes
+    that a nose-down drive and a haunches-down brake), with `lungeWeight` 1 and the jaws opening
+    wide (0.2 → 0.58 rad). It catches the ball in a window around the diving mouth (`LUNGE_REACH`
+    0.30 m ahead, +5 / −9 cm along the heading, ±7.5 cm across) once the head is down (or the chest
+    is about to bump it), then holds the head down 0.12 s (`LUNGE_SCOOP`) and brings it up with the
+    ball. A miss (rolled on, blocked, bounced, > 1 s) brings the head up and the chase goes on,
+    with the plain catch below as the fallback. No RNG.
+  - *Plain catch* (a bouncing ball, the steps, after a missed lunge, or a ball already under the
+    chin): the mouth point (0.24 m ahead, 0.26 m up) within 0.28 m and the ball < 0.42 m above the
+    ground under the dog.
+  - The ball eases into the mouth socket from where it was caught (`syncCarriedTransform(…, dt)`,
+    35 ms time constant) instead of jumping there. Measured over 24 static throws (node sim):
+    lunge catches move the ball 1.5–9 cm into the socket (the plain catch: 29–39 cm).
   - *Ball resting on a step tread:* the steps block a ground-level reach, so the dog runs to a
     clear approach (front of the steps; the doorway gap `(door.centerX, halfD + 1.32)` when the
     doors are open, so the hop passes between the open leaves), hops onto the treads at a perch one

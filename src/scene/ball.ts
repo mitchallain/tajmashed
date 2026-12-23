@@ -87,7 +87,11 @@ export interface BallController {
   endDrag(nowSec: number, wasQuickTap: boolean, doors: DoorState): void;
   cancelDrag(doors: DoorState): void;
   attachToMouth(): void;
-  syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion): void;
+  /**
+   * Follow the mouth socket while carried. With `dt` the ball eases into the socket from where it
+   * was caught (~80 ms) instead of jumping there; without it, it snaps.
+   */
+  syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion, dt?: number): void;
   dropFromMouth(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   dropAt(x: number, z: number, height?: number): void;
   update(dt: number, doors: DoorState, blockers?: readonly BallBlocker[]): void;
@@ -429,6 +433,8 @@ export function createBall(textures: TextureBundle): BallController {
   let guideFade = 0;
   const carriedRel = new THREE.Quaternion();
   let needCarriedRel = false;
+  /** Where the ball was relative to the socket when it was caught, easing to zero. */
+  const catchOffset = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion();
 
   const syncMesh = (): void => {
@@ -560,13 +566,16 @@ export function createBall(textures: TextureBundle): BallController {
       guideFade = 0;
       guide.visible = false;
     },
-    syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion) {
+    syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion, dt?: number) {
       if (phys.state !== 'carried') return;
       if (needCarriedRel) {
         carriedRel.copy(worldQuat).invert().multiply(phys.quat);
+        catchOffset.subVectors(phys.pos, worldPos);
+        if (!(catchOffset.lengthSq() < 0.5 * 0.5)) catchOffset.set(0, 0, 0);
         needCarriedRel = false;
       }
-      phys.pos.copy(worldPos);
+      catchOffset.multiplyScalar(Math.exp(-(dt ?? 1) / 0.035));
+      phys.pos.copy(worldPos).add(catchOffset);
       phys.quat.copy(tmpQ.copy(worldQuat).multiply(carriedRel)).normalize();
       syncMesh();
     },
