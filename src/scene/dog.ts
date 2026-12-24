@@ -797,7 +797,25 @@ export const FUR_TUNING = {
   widen: { value: 0.3 },
   /** Fin strand opacity; 0 also hides the fins. */
   fins: { value: 1 },
+  /**
+   * Steepness of the strand edges' coverage ramp around 0.5 (1 = the full soft ~1 px ramp).
+   * Every fur layer with the same partial alpha gets the same MSAA sample mask, so partial
+   * coverage never adds up across the 28 shells: a soft ramp leaves the whole coat see-through
+   * (a screen-door veil over whatever is behind it). A steep ramp keeps the strands solid and
+   * leaves partial coverage only on a thin antialiasing band at their edges.
+   */
+  edgeSharpness: { value: 3 },
 };
+
+/** Shared fragment code: a strand's soft coverage (0..1) to the alpha-to-coverage alpha. */
+const FUR_COVERAGE_GLSL = /* glsl */ `
+uniform float uFurEdgeSharpness;
+float tjFurCoverageAlpha(float cov) {
+  float a = clamp((cov - 0.5) * uFurEdgeSharpness + 0.5, 0.0, 1.0);
+  if (a < 0.02) discard;
+  return a;
+}
+`;
 
 /**
  * Fur vertex placement shared by the shells and fins: the root follows the skin, the strand rises
@@ -844,8 +862,9 @@ vec3 furHash3(vec3 p) {
  * along it so neighbouring strands share a colour and read as combed locks, not isolated dots.
  */
 function createFurShellMaterial(timeUniform: { value: number }, shellCountUniform: { value: number }, skin: SkinBinding | undefined, flow: Vec3, lockScale: number): THREE.MeshStandardMaterial {
-  // Alpha-to-coverage: the strands' soft edges become partial MSAA coverage (no sorting, depth
-  // still written); without MSAA it acts as a plain cut at half coverage
+  // Alpha-to-coverage: a thin band at the strands' edges becomes partial MSAA coverage (no
+  // sorting, depth still written; see FUR_TUNING.edgeSharpness); without MSAA it acts as a plain
+  // cut at half coverage
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, alphaToCoverage: true });
   const flowDir = new THREE.Vector3(...flow).normalize();
   material.onBeforeCompile = (shader) => {
@@ -860,6 +879,7 @@ function createFurShellMaterial(timeUniform: { value: number }, shellCountUnifor
     shader.uniforms.uFurRootR = FUR_TUNING.rootR;
     shader.uniforms.uFurTipR = FUR_TUNING.tipR;
     shader.uniforms.uFurWiden = FUR_TUNING.widen;
+    shader.uniforms.uFurEdgeSharpness = FUR_TUNING.edgeSharpness;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -890,7 +910,8 @@ uniform float uFurWiden;
 varying vec3 vHairTanView;
 ${FUR_COMMON_GLSL}
 ${FUR_STRAND_COLOR_GLSL}
-${FUR_HASH_GLSL}`
+${FUR_HASH_GLSL}
+${FUR_COVERAGE_GLSL}`
       )
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
       .replace(
@@ -931,9 +952,10 @@ float furT = vFurH / furStrandLen;
 if (furT > 1.0) discard;
 float furPx = length(fwidth(furQ));
 float furRadius = mix(uFurRootR, uFurTipR, pow(furT, 0.9));
-// Soft strand edges (~1 px), turned into partial MSAA coverage by alpha-to-coverage instead of a
-// hard on / off cut. Strands are widened by ~half a pixel so thin ones don't break up: the coat
-// stays as dense as it reads (half coverage sits where the hard cut used to be).
+// Soft strand edges (~1 px), sharpened into a thin partial-coverage band by tjFurCoverageAlpha
+// (alpha-to-coverage) instead of a hard on / off cut. Strands are widened by ~half a pixel so
+// thin ones don't break up: the coat stays as dense as it reads (half coverage sits where the
+// hard cut used to be).
 float furREff = furRadius + furPx * uFurWiden;
 float furAA = max(furPx * 0.5, 0.02);
 float furCov = 1.0 - smoothstep(furREff - furAA, furREff + furAA, furBest);
@@ -942,7 +964,7 @@ float furCov = 1.0 - smoothstep(furREff - furAA, furREff + furAA, furBest);
 float furNdV = abs(dot(normalize(vFurWorldNorm), normalize(vFurViewDir)));
 furCov *= mix(1.0, smoothstep(0.04, 0.4, furNdV), smoothstep(0.3, 1.0, furT) * uFurGrazeFade);
 if (furCov < 0.02) discard;
-diffuseColor.a = furCov;
+diffuseColor.a = tjFurCoverageAlpha(furCov);
 
 float furLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
 diffuseColor.rgb = tjFurStrandColor(diffuseColor.rgb, lockRnd, furRnd, furT, vFurH);
@@ -1108,6 +1130,7 @@ function createFurFinMaterial(timeUniform: { value: number }, skin: SkinBinding 
     shader.uniforms.uFurFlow = { value: flowDir };
     shader.uniforms.uFurLockScale = { value: lockScale };
     shader.uniforms.uFinOpacity = FUR_TUNING.fins;
+    shader.uniforms.uFurEdgeSharpness = FUR_TUNING.edgeSharpness;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -1155,7 +1178,8 @@ varying float vFinU;
 varying float vFinW;
 ${FUR_COMMON_GLSL}
 ${FUR_STRAND_COLOR_GLSL}
-${FUR_HASH_GLSL}`
+${FUR_HASH_GLSL}
+${FUR_COVERAGE_GLSL}`
       )
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
       // Light both faces with the coat's normal (no back-face flip)
@@ -1187,7 +1211,7 @@ for (int layer = 0; layer < 2; layer++) {
 }
 finCov *= vFinW * uFinOpacity;
 if (finCov < 0.02) discard;
-diffuseColor.a = finCov;
+diffuseColor.a = tjFurCoverageAlpha(finCov);
 vec3 finFlowRest = vFurRest - uFurFlow * (dot(vFurRest, uFurFlow) * 0.7);
 vec3 finLockRnd = furHash3(floor(finFlowRest * uFurLockScale + (finRnd - 0.5) * 1.1) + 7.31);
 float furLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -1497,6 +1521,7 @@ function createTuftCardMaterial(tuftTex: THREE.Texture, timeUniform: { value: nu
   mat.onBeforeCompile = (shader) => {
     if (skin) injectSkinning(shader, skin, { position: true, normal: true });
     shader.uniforms.uFurTime = timeUniform;
+    shader.uniforms.uFurEdgeSharpness = FUR_TUNING.edgeSharpness;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nuniform float uFurTime;\nattribute vec3 hairTan;\nvarying float vCardTip;\nvarying vec3 vHairTanView;`)
       .replace(
@@ -1509,7 +1534,16 @@ transformed.x += sin(uFurTime * 1.9 + position.y * 38.0 + position.z * 26.0) * c
 transformed.z += cos(uFurTime * 1.4 + position.x * 34.0 + position.y * 22.0) * cardSway;`
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying float vCardTip;\nvarying vec3 vHairTanView;`)
+      .replace('#include <common>', `#include <common>\nvarying float vCardTip;\nvarying vec3 vHairTanView;\n${FUR_COVERAGE_GLSL}`)
+      // The same thin coverage band as the shells (three's own alpha-to-coverage test ramps over
+      // a full fwidth above the threshold, which leaves fine strands half see-through)
+      .replace(
+        '#include <alphatest_fragment>',
+        `{
+  float cardFw = max(fwidth(diffuseColor.a), 1e-4);
+  diffuseColor.a = tjFurCoverageAlpha(smoothstep(alphaTest - cardFw * 0.5, alphaTest + cardFw * 0.5, diffuseColor.a));
+}`
+      )
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
       .replace(
         '#include <color_fragment>',
