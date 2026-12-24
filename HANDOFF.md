@@ -5,10 +5,46 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-24, after session 18):** session 18 (Dog Realism **Phase 3**: barking and
-lifelike behaviours) is committed as `9634205` on top of `35a1417`, plus a docs commit for this
-file; **pushed** to `origin` and **deployed** to https://mitchallain.github.io/tajmashed/. `TODO.md` unchanged (its barking item stays open until
-the user has heard it).
+**State (2026-12-24, after session 19):** session 19 (recorded barks) is committed as `5669f36`
+on top of `2c401ae`, plus a docs commit for this file; **pushed** to `origin` and **deployed** to
+https://mitchallain.github.io/tajmashed/. `TODO.md` unchanged (the barking item stays open until
+the user has heard the recordings in the yard).
+
+**Session 19 (the user, after hearing session 18's bark: "bark is awful, very unrealistic"; then
+"just find some online", picked the recommendations, "commit push deploy and update HANDOFF.md"):**
+- **The synth is gone:** `src/audio/vocal.ts` (and its 2 tests) deleted. The pup's voice is now
+  recorded clips in one sprite, `src/audio/tuck-vocals.mp3` (7.8 s, 44.1 kHz mono 128 kb/s,
+  125 KB, 0.3 s silence between clips), imported with `new URL('./tuck-vocals.mp3',
+  import.meta.url)` (Vite hashes it into `dist/assets/`; no `vite/client` types needed). Fetched
+  and decoded on the first `setEnabled(true)` (`loadVocals()` in `buildGraph`); until it has
+  decoded the vocal calls are silent (no synth fallback).
+- **Sources (all CC0, licence checked on each sound's page; `src/audio/CREDITS.md`):** barks ×4
+  from Jofae "Small Dog Barking" (Freesound #361544, one small dog, f0 ~580–615 Hz, 230–250 ms,
+  dry, SNR ~60 dB); yawn: qubodup "Dog Yawning" (#826022, the whole 1.36 s); growls ×3: phrases
+  of qubodup "Dog Growling Snarling Grumbling" (#122183, at 4.33, 7.97, 18.30 s). The user
+  listened to an audition page of 21 CC0 candidates (`/tmp/tjbark/audition/index.html`) but
+  picked by my recommendation (made from measurements: pitch, centroid, length, noise floor,
+  reverb tail). Runner-up for barks: #270586 (michorvath, cleaner, ~530 Hz, shorter).
+- **`src/audio/vocalClips.ts` (pure, tested in `tests/vocalClips.test.ts`, 4 tests):** the clip
+  table `VOCAL_CLIPS` (start / length in the sprite; each bark starts ~15 ms before its onset so
+  it lands with the jaw pop) and `barkPlay` / `yawnPlay` / `growlPlay`: never the same bark or
+  growl twice running; bark rate = the behaviour's pitch (clamped 0.8–1.2) × ±2 %, low-pass 3.2 +
+  12.8 × intensity kHz, level `BARK_LEVEL` × (0.55 + 0.45 × intensity) × (1 − 0.25 × snow); dream
+  wuff rate 0.84, cut to 0.2 s, 520 Hz low-pass, 0.3× level; yawn rate ±5 %, 0.2 s after the
+  yawn starts; growl rate ±6 %, cut to the prey-shake (0.2–1.2 s), 3 kHz low-pass. `playVocal` in
+  `soundscape.ts` plays a slice (`start(t, at, dur)`) through a low-pass and a gain with a 50 ms
+  end fade, into `at(pos, EVENT_REF)`. Levels: `BARK_LEVEL` 0.4 (unchanged), `YAWN_LEVEL` 0.12,
+  `GROWL_LEVEL` 0.2. The scratch sound is still synthesised. The bark *animation* and triggers
+  are untouched (`barkDur` 0.16–0.22 s; the clips' loud part is ~0.2 s, tail to ~0.4 s).
+- **Checks:** `npm test` 79/79; `tsc --noUnusedLocals --noUnusedParameters` clean; `npm run build`
+  clean (main chunk 1060 KB; the mp3 is a separate asset). Headless Chrome (`/tmp/tjbark/live/
+  snd.json`, `PRE=/tmp/tjnew/audiotap.js`): `decodeAudioData` puts every clip's onset 8–22 ms into
+  its slot (barks 11–22 ms; no MP3 encoder-delay shift) and nothing in the gaps; bark peak 0.12
+  from the front camera (ambience 0.07), 0.29–0.34 from the pup camera (session 18's synth: 0.11 /
+  0.31), yawn 0.08 / 0.18, growl 0.21 (pup cam, after raising `GROWL_LEVEL` 0.12 → 0.2), no
+  clipping; behaviour-triggered barks fire (`fetch.express('bark')`); clean console. Not heard by
+  me; not yet heard in the yard by the user.
+- Tooling in `/tmp/tjbark/` (§5).
 
 **Session 18 (the user: "execute phase 3"):** everything in §1b Phase 3 is built. Details in
 `docs/ball-fetch-and-gaits.md` (gait "Expressions" and behaviour "Expressions").
@@ -183,7 +219,9 @@ then to commit, push, deploy and update this file and `TODO.md`.
   profile follow-cam, home portraits, Christmas hat, rain, night) against `0fbb65e`. GPU not
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
-**First thing next session:** ask the user for a listen and a look at session 18 (Phase 3, live): sound on (`M`), shake the ball over the pup and hold it still
+**First thing next session:** ask the user how the recorded barks (session 19) sound in the yard; if
+#361544 doesn't suit, the runner-up is #270586 (rebuild the sprite with `/tmp/tjbark/tools/
+sprite.py`, update `VOCAL_CLIPS`). Then the rest of session 18 (Phase 3, live): sound on (`M`), shake the ball over the pup and hold it still
 (stalk, tilt, demanding bark), click it, hover the pointer by it, throw a ball on the lawn (lunge,
 maybe a prey-shake and growl), leave it alone on the step with idle on (scratch / scent / yawn),
 let it nap (twitches, waking yawn). Then the older items below.
@@ -632,6 +670,8 @@ deviations / notes for later:
 ---
 
 ### Phase 3 — Barking & Lifelike Behaviors (`src/scene/dogBehavior.ts`, `src/scene/dogGait.ts`, `src/scene/dog.ts`, `src/audio/soundscape.ts`, `src/main.ts`)
+
+**Session 19 replaced the synthesised voice with recorded CC0 clips (`src/audio/vocalClips.ts`, §1 "Session 19"): the user found the synth bark "awful, very unrealistic". `vocal.ts` is gone.**
 
 **Done in session 18 (`9634205`, deployed, awaiting the user's review; see §1 "Session 18").** Differences
 from the plan below: `sound.bark(pos, intensity, pitch, muffled)` (pitch instead of `kind`), the
@@ -1250,6 +1290,17 @@ turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for 
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths. Session 12 added
 `&focus=head` (four head close-ups: front, front 3/4, right side, high 3/4; use `zoom=3`).
 
+**Session 19 tooling: `/tmp/tjbark/`** (local only): `cands.tsv` (Freesound CC0 search results:
+id, user, hq preview URL, length, title; from scraping `freesound.org/search/?q=…&f=license:"Creative
+Commons 0"`, no API key; previews are `cdn.freesound.org/previews/…-hq.mp3`), `raw/` (downloaded
+previews, untrusted), `wav/` (48 kHz mono s16), `tools/analyze.py` / `detail.py` (segments, f0,
+centroid, noise floor, reverb tail), `tools/env.py <wav> t0 t1 step` (RMS envelope), `tools/cut.py`
+(builds `audition/`), `tools/sprite.py` (builds `out/tuck-vocals.wav` + `sprite.json`; encode with
+`nix shell nixpkgs#ffmpeg -c ffmpeg -i out/tuck-vocals.wav -ac 1 -ar 44100 -c:a libmp3lame -b:a 128k
+…`), `audition/index.html` (21 candidates), `live/snd.json` (session 18's level steps plus a
+`decodeAudioData` onset check). Run python with `-I`; ffmpeg isn't in the devshell (`nix shell
+nixpkgs#ffmpeg`).
+
 **Session 18 tooling: `/tmp/tjp3/`** (local only): `base/` and `v1/`, `v2/` (node sim outputs at
 `35a1417` vs the working tree, for `cmp`), `sim/expr.ts <seed> <secs>` (behaviour + gait with
 expressions on and a scripted user grabbing / shaking / throwing / hovering / clicking: barks per
@@ -1330,6 +1381,8 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
 - `src/scene/shaderDefines.ts`: switching a define on every lit material (Christmas and rain).
 - `scripts/deploy-pages.sh`: build and publish to GitHub Pages.
 - `src/audio/soundscape.ts`: procedural Web Audio soundscape.
+- `src/audio/vocalClips.ts`, `tuck-vocals.mp3`, `CREDITS.md`: the pup's recorded voice (CC0 barks,
+  yawn, growl in one sprite) and how each play varies.
 - `src/scene/fireflies.ts`: night fireflies.
 - `src/scene/snowUniforms.ts`, `snowShader.ts`, `snowfall.ts`, `xmasLights.ts`, `xmasDecor.ts`,
   `santaHat.ts`: Christmas snow cover + footprints, falling snow & puffs, C9 & garland lights +
@@ -1386,6 +1439,10 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
+- **2026-12-24, session 19 (`5669f36`, pushed and deployed, pending review):** the synthesised
+  bark (judged "awful, very unrealistic") replaced by recorded CC0 clips from Freesound: 4 barks
+  of one small dog, a yawn, 3 growl phrases in a 125 KB sprite, with per-play pitch / brightness /
+  level variation; `vocal.ts` removed.
 - **2026-12-24, session 18 (`9634205`, pushed and deployed, pending review):** Dog Realism Phase 3: barking (procedural
   vocal-tract synth + bark animation), curiosity tilts, ear moods / flicks, stalking crouch,
   prey-shake + growl, weaving strolls with listening freezes, seated ear-scratch / air-scenting /
