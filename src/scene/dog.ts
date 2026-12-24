@@ -145,7 +145,8 @@ export interface DogController {
 // - Blue step-in harness (neck loop, sternum strap, girth strap) with a copper-rose ID tag.
 //
 // Furred parts are SDFs polygonized with marching cubes; markings/fur length/comb are baked into
-// vertex attributes and rendered with instanced alpha-tested shells plus alpha-tested hair cards.
+// vertex attributes and rendered with instanced shells, silhouette fins and hair cards, all with
+// alpha-to-coverage (soft strand edges from the MSAA samples; a plain cut-out without MSAA).
 //
 // Part-local frames: +Z is the dog's nose direction, +Y up, +X the dog's own left side.
 
@@ -165,8 +166,9 @@ interface FurSample {
 
 type FurBake = (x: number, y: number, z: number, nx: number, ny: number, nz: number, out: FurSample) => void;
 
-// Up to 28 tightly spaced shells (~0.4-0.6 mm step) => velvety continuous locks with zero
-// onion-slicing in the close-up. The live count is chosen per frame from the on-screen fur size.
+// Up to 28 tightly spaced shells (~0.4-0.6 mm step) for velvety continuous locks; where the coat
+// is seen edge-on the outer shells thin out and fins take over (see buildFurFinGeometry). The live
+// count is chosen per frame from the on-screen fur size.
 const FUR_SHELL_COUNT = 28;
 // Distant dogs keep ~30% of the configured shells (4 – 8): below that the coat starts to speckle
 const FUR_SHELL_MIN_FRACTION = 0.3;
@@ -176,6 +178,8 @@ const FUR_LOD_LENGTH = 0.022;
 const FUR_LOD_PX_PER_SHELL = 1.25;
 // Switch furred parts to their half-resolution mesh when a coarse lattice cell is below this (px)
 const FUR_COARSE_PX = 1.5;
+/** Fins need at least this many configured shells (Medium and up; Low has 10). */
+const FUR_FINS_MIN_SHELLS = 16;
 // Left alone at rest this long (s), the pup fetches the ball by itself and brings it to the viewer
 const SELF_FETCH_AFTER = 40;
 // Seconds at rest before the pup finds something to do by itself (a stroll, a nap, zoomies...)
@@ -697,6 +701,39 @@ varying vec3 vFurWorldNorm;
 `;
 
 /**
+ * Strand colour (LINEAR) for the shells and fins, from the bake colour `base`, the strand's lock
+ * (`lockRnd`) and own (`furRnd`) randoms, its height along the strand `furT` and the shell height
+ * `furH`. Grizzle comes in whole locks, not single strands: in dark fur each lock is black to
+ * charcoal, and a grizzle-weighted share of locks fades to warm taupe / soft silver toward the
+ * tips; in white fur the same locks get a faint grey ticking. Needs FUR_COMMON_GLSL.
+ */
+const FUR_STRAND_COLOR_GLSL = /* glsl */ `
+vec3 tjFurStrandColor(vec3 base, vec3 lockRnd, vec3 furRnd, float furT, float furH) {
+  float furLum = dot(base, vec3(0.2126, 0.7152, 0.0722));
+  float isDark = smoothstep(0.16, 0.03, furLum);
+  float isLight = smoothstep(0.25, 0.6, furLum);
+  float furG = clamp(vFurGrizzle, 0.0, 1.0);
+  float grizzleLock = smoothstep(1.0 - furG * 1.25, 1.3 - furG * 1.25, lockRnd.z);
+  float tipT = smoothstep(0.3, 1.0, furT);
+  float strandJit = 0.7 + 0.3 * furRnd.y;
+  vec3 lockDark = mix(base, vec3(0.014, 0.0135, 0.013), lockRnd.x * 0.5);
+  vec3 grizzleCol = mix(vec3(0.075, 0.062, 0.05), vec3(0.19, 0.18, 0.168), lockRnd.y);
+  vec3 darkCol = mix(lockDark, grizzleCol, grizzleLock * tipT * strandJit * 0.8);
+  vec3 lightCol = base * mix(1.0, 0.68, grizzleLock * tipT * 0.55);
+  vec3 c = mix(base, darkCol, isDark);
+  c = mix(c, lightCol, isLight);
+  // Gentle per-lock tone and root-to-tip shading (lighter at the roots of white fur, so the gaps
+  // between strands don't read as dark specks)
+  c *= mix(0.9, 1.06, mix(lockRnd.y, furRnd.z, 0.3));
+  c *= mix(mix(0.72, 0.86, isLight), 1.02, smoothstep(0.0, 0.8, furH));
+  // Soft backlit rim on the outer tips
+  float rim = pow(1.0 - clamp(abs(dot(normalize(vFurWorldNorm), normalize(vFurViewDir))), 0.0, 1.0), 2.5);
+  c += mix(vec3(0.008, 0.0075, 0.007), vec3(0.03, 0.028, 0.025), 1.0 - isDark) * rim * furT;
+  return c;
+}
+`;
+
+/**
  * Kajiya-Kay strand highlight for hair (shells and cards), added to every direct light after the
  * standard physical BRDF, so it is shadowed and masked exactly like the rest of the lighting.
  * `vHairTanView` is the view-space strand direction; `tjFurSheen` is set per fragment in
@@ -745,34 +782,30 @@ diffuseColor.rgb *= mix(1.0, 0.74, smoothstep(0.002, 0.01, vFurLength));${
 }
 
 /**
- * Fur shells. `flow` is the part's dominant comb direction (rest frame): lock cells are stretched
- * along it so neighbouring strands share a colour and read as combed locks, not isolated dots.
+ * Shared fur look settings: live uniforms, so the lab (`doglab.html`) and `__tj.furTuning` can
+ * A/B them without rebuilding the shaders.
  */
-function createFurShellMaterial(timeUniform: { value: number }, shellCountUniform: { value: number }, skin: SkinBinding | undefined, flow: Vec3, lockScale: number): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0 });
-  const flowDir = new THREE.Vector3(...flow).normalize();
-  material.onBeforeCompile = (shader) => {
-    // Normals (lighting) are skinned here; positions/combs are skinned inside begin_vertex below
-    if (skin) injectSkinning(shader, skin, { position: false, normal: true });
-    shader.uniforms.uFurTime = timeUniform;
-    shader.uniforms.uFurShellCount = shellCountUniform;
-    shader.uniforms.uFurFlow = { value: flowDir };
-    shader.uniforms.uFurLockScale = { value: lockScale };
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform float uFurTime;
-uniform float uFurShellCount;
-attribute float furLength;
-attribute vec3 furComb;
-attribute float furGrizzle;
-varying vec3 vHairTanView;
-${FUR_COMMON_GLSL}`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `float furH = (float(gl_InstanceID) + 1.0) / uFurShellCount;
+export const FUR_TUNING = {
+  /** 0..1: thin the outer shells where the coat is seen edge-on. */
+  grazeFade: { value: 1 },
+  /** Shell strand lattice (cells per metre, rest frame); finer strands read as silkier hair. */
+  density: { value: 1000 },
+  /** Shell strand radius at the root / tip (lattice cells). */
+  rootR: { value: 0.65 },
+  tipR: { value: 0.1 },
+  /** Extra strand width (px) so thin strands don't break up into dots. */
+  widen: { value: 0.3 },
+  /** Fin strand opacity; 0 also hides the fins. */
+  fins: { value: 1 },
+};
+
+/**
+ * Fur vertex placement shared by the shells and fins: the root follows the skin, the strand rises
+ * along the normal and bends along the comb (plus gravity and a slow sway) toward the tip.
+ * `heightExpr` is the GLSL height along the strand (0 root .. 1 tip).
+ */
+function furVertexGlsl(skin: SkinBinding | undefined, heightExpr: string): string {
+  return `float furH = ${heightExpr};
 vec3 furGravity = transpose(mat3(modelMatrix)) * vec3(0.0, -1.0, 0.0);
 vec3 furSway = vec3(
   sin(uFurTime * 1.8 + position.y * 42.0 + position.x * 28.0),
@@ -795,7 +828,53 @@ vFurLength = furLength;
 vFurGrizzle = furGrizzle;
 vec4 furWp = modelMatrix * vec4(transformed, 1.0);
 vFurViewDir = normalize(cameraPosition - furWp.xyz);
-vFurWorldNorm = normalize(mat3(modelMatrix) * furNrm);`
+vFurWorldNorm = normalize(mat3(modelMatrix) * furNrm);`;
+}
+
+const FUR_HASH_GLSL = /* glsl */ `
+vec3 furHash3(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+`;
+
+/**
+ * Fur shells. `flow` is the part's dominant comb direction (rest frame): lock cells are stretched
+ * along it so neighbouring strands share a colour and read as combed locks, not isolated dots.
+ */
+function createFurShellMaterial(timeUniform: { value: number }, shellCountUniform: { value: number }, skin: SkinBinding | undefined, flow: Vec3, lockScale: number): THREE.MeshStandardMaterial {
+  // Alpha-to-coverage: the strands' soft edges become partial MSAA coverage (no sorting, depth
+  // still written); without MSAA it acts as a plain cut at half coverage
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, alphaToCoverage: true });
+  const flowDir = new THREE.Vector3(...flow).normalize();
+  material.onBeforeCompile = (shader) => {
+    // Normals (lighting) are skinned here; positions/combs are skinned inside begin_vertex below
+    if (skin) injectSkinning(shader, skin, { position: false, normal: true });
+    shader.uniforms.uFurTime = timeUniform;
+    shader.uniforms.uFurShellCount = shellCountUniform;
+    shader.uniforms.uFurFlow = { value: flowDir };
+    shader.uniforms.uFurLockScale = { value: lockScale };
+    shader.uniforms.uFurGrazeFade = FUR_TUNING.grazeFade;
+    shader.uniforms.uFurDensity = FUR_TUNING.density;
+    shader.uniforms.uFurRootR = FUR_TUNING.rootR;
+    shader.uniforms.uFurTipR = FUR_TUNING.tipR;
+    shader.uniforms.uFurWiden = FUR_TUNING.widen;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uFurTime;
+uniform float uFurShellCount;
+attribute float furLength;
+attribute vec3 furComb;
+attribute float furGrizzle;
+varying vec3 vHairTanView;
+${FUR_COMMON_GLSL}`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        furVertexGlsl(skin, '(float(gl_InstanceID) + 1.0) / uFurShellCount')
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -803,13 +882,15 @@ vFurWorldNorm = normalize(mat3(modelMatrix) * furNrm);`
         `#include <common>
 uniform vec3 uFurFlow;
 uniform float uFurLockScale;
+uniform float uFurGrazeFade;
+uniform float uFurDensity;
+uniform float uFurRootR;
+uniform float uFurTipR;
+uniform float uFurWiden;
 varying vec3 vHairTanView;
 ${FUR_COMMON_GLSL}
-vec3 furHash3(vec3 p) {
-  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
-  p += dot(p, p.yxz + 33.33);
-  return fract((p.xxy + p.yxx) * p.zyx);
-}`
+${FUR_STRAND_COLOR_GLSL}
+${FUR_HASH_GLSL}`
       )
       .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
       .replace(
@@ -826,7 +907,7 @@ vec3 lockCenter = lockCell + 0.5 + (furHash3(lockCell) - 0.5) * 0.65;
 vec3 lockPull = (lockCenter - lockQ) * (0.24 * vFurH);
 
 // Strands: a jittered fibre lattice inside the locks
-vec3 furQ = vFurRest * 680.0 + lockPull * 2.0;
+vec3 furQ = vFurRest * uFurDensity + lockPull * 2.0;
 vec3 furCell = floor(furQ);
 vec3 furDir = sign(furQ - furCell - 0.5);
 float furBest = 1e9;
@@ -841,7 +922,7 @@ furBest = sqrt(furBest);
 vec3 furRnd = furHash3(furBestCell + 19.19);
 // Each strand takes its colour from the lock its root falls in, jittered by up to half a lock, so
 // lock edges are ragged at strand scale instead of straight grid lines
-vec3 strandRest = (furBestCell + 0.5 - lockPull * 2.0) / 680.0;
+vec3 strandRest = (furBestCell + 0.5 - lockPull * 2.0) / uFurDensity;
 vec3 strandLockQ = (strandRest - uFurFlow * (dot(strandRest, uFurFlow) * 0.7)) * uFurLockScale + (furRnd - 0.5) * 1.1;
 vec3 lockRnd = furHash3(floor(strandLockQ) + 7.31);
 
@@ -849,34 +930,22 @@ float furStrandLen = mix(0.38, 1.0, mix(sqrt(furRnd.x), lockRnd.x, 0.35));
 float furT = vFurH / furStrandLen;
 if (furT > 1.0) discard;
 float furPx = length(fwidth(furQ));
-float furRadius = mix(0.8, 0.18, pow(furT, 0.9)) + furPx * 0.45;
-if (furBest > furRadius) discard;
+float furRadius = mix(uFurRootR, uFurTipR, pow(furT, 0.9));
+// Soft strand edges (~1 px), turned into partial MSAA coverage by alpha-to-coverage instead of a
+// hard on / off cut. Strands are widened by ~half a pixel so thin ones don't break up: the coat
+// stays as dense as it reads (half coverage sits where the hard cut used to be).
+float furREff = furRadius + furPx * uFurWiden;
+float furAA = max(furPx * 0.5, 0.02);
+float furCov = 1.0 - smoothstep(furREff - furAA, furREff + furAA, furBest);
+// Seen edge-on (silhouettes, grazing views) each shell's strand discs smear into flat slices;
+// thin the outer shells there so the stack doesn't read as layered sheets
+float furNdV = abs(dot(normalize(vFurWorldNorm), normalize(vFurViewDir)));
+furCov *= mix(1.0, smoothstep(0.04, 0.4, furNdV), smoothstep(0.3, 1.0, furT) * uFurGrazeFade);
+if (furCov < 0.02) discard;
+diffuseColor.a = furCov;
 
-// Grizzle (LINEAR colour): whole locks, not single strands. In dark fur each lock is black to
-// charcoal, and a grizzle-weighted share of locks fades to warm taupe / soft silver toward the
-// tips; in white fur the same locks get a faint grey ticking.
 float furLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-float isDark = smoothstep(0.16, 0.03, furLum);
-float isLight = smoothstep(0.25, 0.6, furLum);
-float furG = clamp(vFurGrizzle, 0.0, 1.0);
-float grizzleLock = smoothstep(1.0 - furG * 1.25, 1.3 - furG * 1.25, lockRnd.z);
-float tipT = smoothstep(0.3, 1.0, furT);
-float strandJit = 0.7 + 0.3 * furRnd.y;
-vec3 lockDark = mix(diffuseColor.rgb, vec3(0.014, 0.0135, 0.013), lockRnd.x * 0.5);
-vec3 grizzleCol = mix(vec3(0.075, 0.062, 0.05), vec3(0.19, 0.18, 0.168), lockRnd.y);
-vec3 darkCol = mix(lockDark, grizzleCol, grizzleLock * tipT * strandJit * 0.8);
-vec3 lightCol = diffuseColor.rgb * mix(1.0, 0.68, grizzleLock * tipT * 0.55);
-diffuseColor.rgb = mix(diffuseColor.rgb, darkCol, isDark);
-diffuseColor.rgb = mix(diffuseColor.rgb, lightCol, isLight);
-
-// Gentle per-lock tone and root-to-tip shading (lighter at the roots of white fur, so the gaps
-// between strands don't read as dark specks)
-diffuseColor.rgb *= mix(0.9, 1.06, mix(lockRnd.y, furRnd.z, 0.3));
-diffuseColor.rgb *= mix(mix(0.72, 0.86, isLight), 1.02, smoothstep(0.0, 0.8, vFurH));
-
-// Soft backlit rim on the outer tips
-float rim = pow(1.0 - clamp(abs(dot(normalize(vFurWorldNorm), normalize(vFurViewDir))), 0.0, 1.0), 2.5);
-diffuseColor.rgb += mix(vec3(0.008, 0.0075, 0.007), vec3(0.03, 0.028, 0.025), 1.0 - isDark) * rim * furT;
+diffuseColor.rgb = tjFurStrandColor(diffuseColor.rgb, lockRnd, furRnd, furT, vFurH);
 
 // Silky strand highlight on the dark coat's outer strands (on white fur it barely shows, so it is
 // skipped there: most of the pup is white and the highlight costs a little per light)
@@ -884,14 +953,275 @@ tjFurSheen = 0.06 * (1.0 - smoothstep(0.08, 0.25, furLum)) * smoothstep(0.15, 0.
 tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`
       );
   };
-  material.customProgramCacheKey = () => `tj-dog-fur-shell-v6-${skin?.key ?? 'rigid'}`;
+  material.customProgramCacheKey = () => `tj-dog-fur-shell-v7-${skin?.key ?? 'rigid'}`;
   return material;
+}
+
+// ---------------------------------------------------------------------------
+// Fur fins (Lengyel et al. 2001, "Real-Time Fur over Arbitrary Surfaces"): a short strip of
+// strands standing out of every mesh edge, drawn only where the edge is near the silhouette. Seen
+// edge-on the shells are a stack of thin slices with gaps between them; the fins show those strands
+// side-on there instead. WebGL has no geometry shader, so every edge carries a prebuilt strip that
+// the vertex shader collapses to nothing away from the silhouette.
+// ---------------------------------------------------------------------------
+/** Rows of each fin strip (bends with the strands). */
+const FIN_ROWS = 3;
+/** Strand columns per metre along an edge, per layer (two layers). */
+const FIN_STRAND_DENSITY = 560;
+
+/** One fin strip per edge of `src` that carries fur. `src` keeps its skin weights. */
+function buildFurFinGeometry(src: THREE.BufferGeometry): THREE.BufferGeometry | null {
+  const index = src.getIndex();
+  const pos = src.getAttribute('position');
+  const nrm = src.getAttribute('normal');
+  const col = src.getAttribute('color');
+  const len = src.getAttribute('furLength');
+  const comb = src.getAttribute('furComb');
+  const griz = src.getAttribute('furGrizzle');
+  const sIdx = src.getAttribute('skinIndex');
+  const sWt = src.getAttribute('skinWeight');
+  if (!index || !len || !comb || !griz || !col) return null;
+  const n = pos.count;
+  // Edges -> their one or two faces' normals
+  const slot = new Map<number, number>();
+  const edgeA: number[] = [];
+  const edgeB: number[] = [];
+  const faceN1: number[] = [];
+  const faceN2: number[] = [];
+  const p0 = new THREE.Vector3();
+  const p1 = new THREE.Vector3();
+  const p2 = new THREE.Vector3();
+  const fn = new THREE.Vector3();
+  const vn = new THREE.Vector3();
+  for (let t = 0; t < index.count; t += 3) {
+    const tri = [index.getX(t), index.getX(t + 1), index.getX(t + 2)];
+    p0.fromBufferAttribute(pos, tri[0]);
+    p1.fromBufferAttribute(pos, tri[1]).sub(p0);
+    p2.fromBufferAttribute(pos, tri[2]).sub(p0);
+    fn.crossVectors(p1, p2);
+    if (fn.lengthSq() < 1e-16) continue;
+    fn.normalize();
+    vn.set(0, 0, 0);
+    for (const v of tri) vn.x += nrm.getX(v), vn.y += nrm.getY(v), vn.z += nrm.getZ(v);
+    if (fn.dot(vn) < 0) fn.negate();
+    for (let e = 0; e < 3; e++) {
+      const a = tri[e];
+      const b = tri[(e + 1) % 3];
+      const key = Math.min(a, b) * n + Math.max(a, b);
+      const k = slot.get(key);
+      if (k === undefined) {
+        slot.set(key, edgeA.length);
+        edgeA.push(a);
+        edgeB.push(b);
+        faceN1.push(fn.x, fn.y, fn.z);
+        faceN2.push(fn.x, fn.y, fn.z);
+      } else {
+        faceN2[k * 3] = fn.x;
+        faceN2[k * 3 + 1] = fn.y;
+        faceN2[k * 3 + 2] = fn.z;
+      }
+    }
+  }
+  const keep: number[] = [];
+  for (let k = 0; k < edgeA.length; k++) if (Math.max(len.getX(edgeA[k]), len.getX(edgeB[k])) > 0.002) keep.push(k);
+  if (keep.length === 0) return null;
+
+  const per = (FIN_ROWS + 1) * 2;
+  const vCount = keep.length * per;
+  const out = {
+    position: new Float32Array(vCount * 3),
+    normal: new Float32Array(vCount * 3),
+    color: new Float32Array(vCount * 3),
+    furLength: new Float32Array(vCount),
+    furComb: new Float32Array(vCount * 3),
+    furGrizzle: new Float32Array(vCount),
+    finHU: new Float32Array(vCount * 2),
+    finN1: new Float32Array(vCount * 3),
+    finN2: new Float32Array(vCount * 3),
+    finE: new Float32Array(vCount * 3),
+    skinIndex: sIdx ? new Float32Array(vCount * 4) : null,
+    skinWeight: sWt ? new Float32Array(vCount * 4) : null,
+  };
+  const indices: number[] = [];
+  const rnd = mulberry32(90211);
+  let w = 0;
+  for (const k of keep) {
+    const ends = [edgeA[k], edgeB[k]];
+    p0.fromBufferAttribute(pos, ends[0]);
+    p1.fromBufferAttribute(pos, ends[1]);
+    const edgeLen = p0.distanceTo(p1);
+    p1.sub(p0).normalize();
+    // Each fin starts its strand columns at a random offset, so neighbouring fins don't line up
+    const u0 = rnd() * 0.5;
+    const base = w;
+    for (let r = 0; r <= FIN_ROWS; r++) {
+      for (let e = 0; e < 2; e++) {
+        const v = ends[e];
+        out.position.set([pos.getX(v), pos.getY(v), pos.getZ(v)], w * 3);
+        out.normal.set([nrm.getX(v), nrm.getY(v), nrm.getZ(v)], w * 3);
+        out.color.set([col.getX(v), col.getY(v), col.getZ(v)], w * 3);
+        out.furLength[w] = len.getX(v);
+        out.furComb.set([comb.getX(v), comb.getY(v), comb.getZ(v)], w * 3);
+        out.furGrizzle[w] = griz.getX(v);
+        out.finHU[w * 2] = r / FIN_ROWS;
+        out.finHU[w * 2 + 1] = u0 + e * edgeLen;
+        out.finN1.set(faceN1.slice(k * 3, k * 3 + 3), w * 3);
+        out.finN2.set(faceN2.slice(k * 3, k * 3 + 3), w * 3);
+        out.finE.set([p1.x, p1.y, p1.z], w * 3);
+        if (out.skinIndex && sIdx) out.skinIndex.set([sIdx.getX(v), sIdx.getY(v), sIdx.getZ(v), sIdx.getW(v)], w * 4);
+        if (out.skinWeight && sWt) out.skinWeight.set([sWt.getX(v), sWt.getY(v), sWt.getZ(v), sWt.getW(v)], w * 4);
+        w++;
+      }
+    }
+    for (let r = 0; r < FIN_ROWS; r++) {
+      const a = base + r * 2;
+      indices.push(a, a + 1, a + 3, a, a + 3, a + 2);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(out.position, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(out.normal, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(out.color, 3));
+  geo.setAttribute('furLength', new THREE.BufferAttribute(out.furLength, 1));
+  geo.setAttribute('furComb', new THREE.BufferAttribute(out.furComb, 3));
+  geo.setAttribute('furGrizzle', new THREE.BufferAttribute(out.furGrizzle, 1));
+  geo.setAttribute('finHU', new THREE.BufferAttribute(out.finHU, 2));
+  geo.setAttribute('finN1', new THREE.BufferAttribute(out.finN1, 3));
+  geo.setAttribute('finN2', new THREE.BufferAttribute(out.finN2, 3));
+  geo.setAttribute('finE', new THREE.BufferAttribute(out.finE, 3));
+  if (out.skinIndex) geo.setAttribute('skinIndex', new THREE.BufferAttribute(out.skinIndex, 4));
+  if (out.skinWeight) geo.setAttribute('skinWeight', new THREE.BufferAttribute(out.skinWeight, 4));
+  geo.setIndex(vCount > 65535 ? new THREE.Uint32BufferAttribute(indices, 1) : new THREE.Uint16BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  if (geo.boundingSphere) geo.boundingSphere.radius += 0.03;
+  return geo;
+}
+
+/** Fin strands: columns along the edge in two offset layers, shaded like the shells' strands. */
+function createFurFinMaterial(timeUniform: { value: number }, skin: SkinBinding | undefined, flow: Vec3, lockScale: number): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, alphaToCoverage: true, side: THREE.DoubleSide });
+  const flowDir = new THREE.Vector3(...flow).normalize();
+  const sk = (v: string): string => (skin ? `mat3(tjSkin) * ${v}` : v);
+  material.onBeforeCompile = (shader) => {
+    if (skin) injectSkinning(shader, skin, { position: false, normal: true });
+    shader.uniforms.uFurTime = timeUniform;
+    shader.uniforms.uFurFlow = { value: flowDir };
+    shader.uniforms.uFurLockScale = { value: lockScale };
+    shader.uniforms.uFinOpacity = FUR_TUNING.fins;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uFurTime;
+attribute float furLength;
+attribute vec3 furComb;
+attribute float furGrizzle;
+attribute vec2 finHU;
+attribute vec3 finN1;
+attribute vec3 finN2;
+attribute vec3 finE;
+varying vec3 vHairTanView;
+varying float vFinU;
+varying float vFinW;
+${FUR_COMMON_GLSL}`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `${furVertexGlsl(skin, 'finHU.x')}
+// Only near the silhouette: an edge whose faces turn to and away from the eye (or both nearly
+// edge-on), faded while the fin itself is seen edge-on (Lengyel's max(0, 2|p| - 1))
+vec3 finV = normalize(cameraPosition - (modelMatrix * vec4(furPos, 1.0)).xyz);
+vec3 finN1w = normalize(mat3(modelMatrix) * (${sk('finN1')}));
+vec3 finN2w = normalize(mat3(modelMatrix) * (${sk('finN2')}));
+vec3 finEw = normalize(mat3(modelMatrix) * (${sk('finE')}));
+float finS1 = dot(finN1w, finV);
+float finS2 = dot(finN2w, finV);
+float finSil = finS1 * finS2 <= 0.0 ? 1.0 : 1.0 - smoothstep(0.03, 0.3, min(abs(finS1), abs(finS2)));
+vec3 finPlaneN = normalize(cross(finEw, normalize(finN1w + finN2w + vec3(1e-5))));
+vFinW = finSil * max(0.0, 2.0 * abs(dot(finPlaneN, finV)) - 1.0);
+vFinU = finHU.y;
+// Collapse the strip where it isn't drawn (zero area, no fragments)
+if (vFinW < 0.01) transformed = furPos;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uFurFlow;
+uniform float uFurLockScale;
+uniform float uFinOpacity;
+varying vec3 vHairTanView;
+varying float vFinU;
+varying float vFinW;
+${FUR_COMMON_GLSL}
+${FUR_STRAND_COLOR_GLSL}
+${FUR_HASH_GLSL}`
+      )
+      .replace('#include <lights_physical_pars_fragment>', `#include <lights_physical_pars_fragment>\n${FUR_SHEEN_GLSL}`)
+      // Light both faces with the coat's normal (no back-face flip)
+      .replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''))
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+if (vFurLength * vFurH < 0.0003 || vFinW < 0.01) discard;
+float finQ0 = vFinU * ${FIN_STRAND_DENSITY.toFixed(1)};
+float finPx = max(fwidth(finQ0), 1e-4);
+float finAA = max(finPx * 0.5, 0.02);
+float finCov = 0.0;
+vec3 finRnd = vec3(0.5);
+float finT = 0.0;
+for (int layer = 0; layer < 2; layer++) {
+  float q = finQ0 + float(layer) * 0.37;
+  float c0 = floor(q);
+  for (int k = -1; k <= 1; k++) {
+    float c = c0 + float(k);
+    vec3 rnd = furHash3(vec3(c, float(layer) * 17.0 + 3.0, 5.7));
+    float t = vFurH / mix(0.38, 1.0, sqrt(rnd.x));
+    if (t > 1.0) continue;
+    float center = c + 0.2 + 0.6 * rnd.y + sin(vFurH * 5.0 + rnd.z * 6.283) * 0.12 * vFurH;
+    float r = mix(0.4, 0.09, pow(t, 0.9));
+    float rEff = r + finPx * 0.45;
+    float cov = 1.0 - smoothstep(rEff - finAA, rEff + finAA, abs(q - center));
+    if (cov > finCov) { finCov = cov; finRnd = rnd; finT = t; }
+  }
+}
+finCov *= vFinW * uFinOpacity;
+if (finCov < 0.02) discard;
+diffuseColor.a = finCov;
+vec3 finFlowRest = vFurRest - uFurFlow * (dot(vFurRest, uFurFlow) * 0.7);
+vec3 finLockRnd = furHash3(floor(finFlowRest * uFurLockScale + (finRnd - 0.5) * 1.1) + 7.31);
+float furLum = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+diffuseColor.rgb = tjFurStrandColor(diffuseColor.rgb, finLockRnd, finRnd.zxy, finT, vFurH);
+tjFurSheen = 0.06 * (1.0 - smoothstep(0.08, 0.25, furLum)) * smoothstep(0.15, 0.85, finT);
+tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`
+      );
+  };
+  material.customProgramCacheKey = () => `tj-dog-fur-fin-v1-${skin?.key ?? 'rigid'}`;
+  return material;
+}
+
+/**
+ * Alpha-to-coverage draws (fur shells, hair cards) use the fragment alpha only for the MSAA sample
+ * mask: keep it out of the colour buffer, whose alpha must stay 1 (some browsers composite the
+ * canvas with its alpha even when it is opaque, and the post chain passes the alpha through).
+ * three.js caches the colour mask, so sync it to "all on" first, then mask alpha behind it.
+ */
+function keepAlphaOutOfColorBuffer(mesh: THREE.Object3D): void {
+  mesh.onBeforeRender = (renderer) => {
+    renderer.state.buffers.color.setMask(true);
+    renderer.getContext().colorMask(true, true, true, false);
+  };
+  mesh.onAfterRender = (renderer) => {
+    renderer.getContext().colorMask(true, true, true, true);
+  };
 }
 
 /** A furred part with a full-resolution and a coarse (stride-2) mesh for distant views. */
 interface FurredPart {
   skin: THREE.Mesh;
   shells: THREE.InstancedMesh;
+  /** Silhouette fins (built on the coarse mesh), or null. */
+  fins: THREE.Mesh | null;
   fine: THREE.BufferGeometry;
   coarse: THREE.BufferGeometry;
   /** Lattice spacing of the coarse mesh (m). */
@@ -905,6 +1235,7 @@ function createFurredPart(
   cell: number,
   skinMaterial: THREE.Material,
   shellMaterial: THREE.Material,
+  finMaterial: THREE.Material,
   parent: THREE.Object3D,
   rig?: { weightFn: WeightFn; depth: THREE.Material; ao: THREE.Material }
 ): FurredPart {
@@ -934,8 +1265,25 @@ function createFurredPart(
   shells.userData.noAO = true;
   shells.raycast = () => {};
   if (rig) shells.frustumCulled = false;
+  keepAlphaOutOfColorBuffer(shells);
   parent.add(shells);
-  return { skin, shells, fine: geometry, coarse, coarseCell: cell * 2, usingCoarse: false };
+
+  // Fins on the coarse mesh: they only show near the silhouette, where its few mm of difference
+  // from the fine surface hide in the fur
+  const finGeometry = buildFurFinGeometry(coarse);
+  let fins: THREE.Mesh | null = null;
+  if (finGeometry) {
+    fins = new THREE.Mesh(finGeometry, finMaterial);
+    fins.name = `${name}FurFins`;
+    fins.castShadow = false;
+    fins.receiveShadow = true;
+    fins.userData.noAO = true;
+    fins.raycast = () => {};
+    if (rig) fins.frustumCulled = false;
+    keepAlphaOutOfColorBuffer(fins);
+    parent.add(fins);
+  }
+  return { skin, shells, fins, fine: geometry, coarse, coarseCell: cell * 2, usingCoarse: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,6 +1488,8 @@ function createTuftCardMaterial(tuftTex: THREE.Texture, timeUniform: { value: nu
     map: tuftTex,
     vertexColors: true,
     alphaTest: 0.45,
+    // Soft, antialiased card edges with MSAA (three.js sharpens the alpha test into coverage)
+    alphaToCoverage: true,
     side: THREE.DoubleSide,
     roughness: 0.82,
     metalness: 0.0,
@@ -1189,6 +1539,7 @@ function addTuftMesh(name: string, cards: TuftCardSpec[], mat: THREE.Material, p
   mesh.receiveShadow = true;
   mesh.userData.noAO = true;
   mesh.raycast = () => {};
+  keepAlphaOutOfColorBuffer(mesh);
   parent.add(mesh);
 }
 
@@ -2559,7 +2910,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const bodyLods = furBake.body.map(furMeshGeometry);
   const bodyGeometry = bodyLods[0];
   furredParts.push(
-    createFurredPart('DogBody', bodyLods, specs.body.cell, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin, BODY_FUR_FLOW, 180), bodyRig, {
+    createFurredPart('DogBody', bodyLods, specs.body.cell, createFurSkinMaterial(bodySkin), createFurShellMaterial(furTime, furShellCount, bodySkin, BODY_FUR_FLOW, 180), createFurFinMaterial(furTime, bodySkin, BODY_FUR_FLOW, 180), bodyRig, {
       weightFn: bodyWeights,
       depth: bodyDepth,
       ao: bodyAo,
@@ -2639,7 +2990,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   const headLods = furBake.head.map(furMeshGeometry);
   const headGeometry = headLods[0];
   furredParts.push(
-    createFurredPart('DogHead', headLods, specs.head.cell, createFurSkinMaterial(headSkin, mouthShut), createFurShellMaterial(furTime, furShellCount, headSkin, HEAD_FUR_FLOW, 250), headModel, {
+    createFurredPart('DogHead', headLods, specs.head.cell, createFurSkinMaterial(headSkin, mouthShut), createFurShellMaterial(furTime, furShellCount, headSkin, HEAD_FUR_FLOW, 250), createFurFinMaterial(furTime, headSkin, HEAD_FUR_FLOW, 250), headModel, {
       weightFn: headWeights,
       depth: headDepth,
       ao: headAo,
@@ -2751,6 +3102,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   // --- EARS: long shaggy drop ears turned slightly forward to frame the face ---
   const earSkinMaterial = createFurSkinMaterial();
   const earShellMaterial = createFurShellMaterial(furTime, furShellCount, undefined, EAR_FUR_FLOW, 230);
+  const earFinMaterial = createFurFinMaterial(furTime, undefined, EAR_FUR_FLOW, 230);
   const earTuftMaterial = createTuftCardMaterial(tuftTexture, furTime);
   const earPivots: THREE.Group[] = [];
   for (const side of [-1, 1]) {
@@ -2762,7 +3114,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     const earBake = specs[earId].bake;
     const earLods = furBake[earId].map(furMeshGeometry);
     const earGeometry = earLods[0];
-    furredParts.push(createFurredPart(side > 0 ? 'DogEarLeft' : 'DogEarRight', earLods, specs[earId].cell, earSkinMaterial, earShellMaterial, earPivot));
+    furredParts.push(createFurredPart(side > 0 ? 'DogEarLeft' : 'DogEarRight', earLods, specs[earId].cell, earSkinMaterial, earShellMaterial, earFinMaterial, earPivot));
     addTuftMesh(
       side > 0 ? 'DogEarLeftTufts' : 'DogEarRightTufts',
       [
@@ -2796,6 +3148,11 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   // Fur shell LOD
   let maxShells = FUR_SHELL_COUNT;
   let minShells = 8;
+  // Silhouette fins: close views only (parts on their fine mesh), from 16 configured shells up
+  let finsOn = true;
+  const syncFins = (): void => {
+    for (const p of furredParts) if (p.fins) p.fins.visible = finsOn && !p.usingCoarse && FUR_TUNING.fins.value > 0;
+  };
   const setShellCount = (n: number): void => {
     const count = Math.max(1, Math.min(FUR_SHELL_COUNT, Math.round(n)));
     if (count === furShellCount.value) return;
@@ -2983,6 +3340,8 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       maxShells = THREE.MathUtils.clamp(Math.round(count), 4, FUR_SHELL_COUNT);
       minShells = THREE.MathUtils.clamp(Math.round(maxShells * FUR_SHELL_MIN_FRACTION), 4, 8);
       setShellCount(Math.min(furShellCount.value, maxShells));
+      finsOn = maxShells >= FUR_FINS_MIN_SHELLS;
+      syncFins();
     },
     updateLod(camera: THREE.PerspectiveCamera, viewportHeightPx: number) {
       hitProxy.getWorldPosition(lodCenter);
@@ -3001,6 +3360,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
           p.shells.geometry = g;
         }
       }
+      syncFins();
     },
     get furShellCount() {
       return furShellCount.value;

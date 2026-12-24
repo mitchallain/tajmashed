@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SHED } from './scene/dimensions';
 import { createTextures } from './scene/textures';
 import { createShed } from './scene/shed';
-import { createDog, startDogFurBake } from './scene/dog';
+import { FUR_TUNING, createDog, startDogFurBake } from './scene/dog';
 import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
@@ -16,6 +16,7 @@ import { coatState, enablePools, enablePuddles, excludeFromRain, installRainShad
 import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
 import { createSoundscape } from './audio/soundscape';
 import { createAttractMode } from './attract';
+import { createPupFollowCam } from './pupFollowCam';
 import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
 import { createPhotoMode } from './ui/photoMode';
@@ -317,20 +318,39 @@ async function boot(): Promise<void> {
     duration: number;
   } | null = null;
 
+  // The pup camera rides along with the pup (orbit / zoom stay relative to it)
+  const pupCam = createPupFollowCam({
+    camera,
+    target: controls.target,
+    getPupPosition: (out) => out.copy(dog.group.position),
+    doorsOpen: () => doorsWanted,
+  });
+  let userOrbiting = false;
+
   function goToPreset(id: CameraPresetId): void {
     const preset = CAMERA_PRESETS[id];
+    const endTarget = preset.target.clone();
+    const endPos = preset.pos.clone();
+    if (id === 'pup') {
+      // Framed on wherever the pup is now (the preset is its portrait on the top step)
+      pupCam.anchor(endTarget);
+      endPos.subVectors(preset.pos, preset.target).add(endTarget);
+      pupCam.start();
+    } else {
+      pupCam.stop();
+    }
     if (reducedMotion.matches) {
       // Jump straight to the preset instead of flying there
       camTween = null;
-      camera.position.copy(preset.pos);
-      controls.target.copy(preset.target);
+      camera.position.copy(endPos);
+      controls.target.copy(endTarget);
       controls.update();
     } else {
       camTween = {
         startPos: camera.position.clone(),
-        endPos: preset.pos.clone(),
+        endPos,
         startTarget: controls.target.clone(),
-        endTarget: preset.target.clone(),
+        endTarget,
         progress: 0,
         duration: 1.05,
       };
@@ -351,6 +371,10 @@ async function boot(): Promise<void> {
   // Cancel camera tween if user manually interacts
   controls.addEventListener('start', () => {
     camTween = null;
+    userOrbiting = true;
+  });
+  controls.addEventListener('end', () => {
+    userOrbiting = false;
   });
 
   // ===========================================================================
@@ -676,6 +700,7 @@ async function boot(): Promise<void> {
     if (initCam === 'interior') {
       setDoorsState(true);
     }
+    if (initCam === 'pup') pupCam.start();
   }
 
   // Arbitrary debug/screenshot camera: ?pos=x,y,z&tgt=x,y,z
@@ -688,6 +713,7 @@ async function boot(): Promise<void> {
       camera.position.set(p[0], p[1], p[2]);
       controls.target.set(t[0], t[1], t[2]);
       controls.update();
+      pupCam.stop();
     }
   }
 
@@ -825,7 +851,7 @@ async function boot(): Promise<void> {
         : urlParams.has('debug')
           ? Infinity // keep automated / profiling runs deterministic
           : 45;
-  let attractSaved: { pos: THREE.Vector3; target: THREE.Vector3; time: number; cycling: boolean } | null = null;
+  let attractSaved: { pos: THREE.Vector3; target: THREE.Vector3; time: number; cycling: boolean; pup: THREE.Vector3 } | null = null;
   const attract = createAttractMode(
     {
       camera,
@@ -835,7 +861,7 @@ async function boot(): Promise<void> {
       doorsOpen: () => doorsWanted,
       blocked: () => photo.active || drag.active || pet.active || reducedMotion.matches || !qualityPanelEl.hidden || document.hidden,
       onStart() {
-        attractSaved = { pos: camera.position.clone(), target: controls.target.clone(), time: currentTimeVal, cycling };
+        attractSaved = { pos: camera.position.clone(), target: controls.target.clone(), time: currentTimeVal, cycling, pup: pupCam.anchor(new THREE.Vector3()) };
         camTween = null;
         timeTween = null;
         appEl.classList.add('attract');
@@ -846,6 +872,13 @@ async function boot(): Promise<void> {
         const saved = attractSaved;
         attractSaved = null;
         if (!saved) return;
+        if (pupCam.active) {
+          // Following the pup: back to the same view of the pup, wherever it is now
+          const moved = pupCam.anchor(new THREE.Vector3()).sub(saved.pup);
+          saved.pos.add(moved);
+          saved.target.add(moved);
+          pupCam.reset();
+        }
         // Fly back to the view the user left, and ease the time of day back
         camTween = {
           startPos: camera.position.clone(),
@@ -1352,6 +1385,7 @@ async function boot(): Promise<void> {
       dog.getMouthBallTransform(mouthPos, mouthQuat);
       ball.syncCarriedTransform(mouthPos, mouthQuat, dt);
     }
+    if (!attract.active) pupCam.update(wallDt, camTween, userOrbiting);
     environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
     // Christmas mode: weather, snow cover, lights and decorations
@@ -1471,6 +1505,7 @@ async function boot(): Promise<void> {
         controls,
         quality,
         dog,
+        furTuning: FUR_TUNING,
         environment,
         shed,
         fetch: fetchApi,

@@ -1,8 +1,6 @@
 ## Open Todos
 
 - [ ] need barking sound effects timed with bark animation
-- [ ] Tuck's (the dog) tail wags a little too quickly, like the frequency is wrong
-  - Slowed to 1.25–3.8 Hz and a phase-jump buzz fixed (`25599e4`); waiting for your check before ticking
 - [ ] The flowers in the yard are cute but unrealistic for South Louisiana this time of year
 - [ ] need to refine the interior slightly
 - [ ] wind sounds too much like waves (volume changes are too extreme) - and in general wind is too loud
@@ -19,6 +17,12 @@
 
 ## Closed Todos
 
+- [x] the pup cam doesn't actually follow him as he moves
+  - The pup camera rides along with him (orbit / zoom stay relative to him), keeps out of the shed and fences, and swings round when the shed would hide him
+- [x] the transparency of the fur looks a bit strange up close
+  - Soft, antialiased strand edges (alpha-to-coverage), finer strands, the outer shells thinned where the coat is seen edge-on, and fins of strands along the silhouette (Medium and up)
+- [x] Tuck's (the dog) tail wags a little too quickly, like the frequency is wrong
+  - Slowed to 1.25–3.8 Hz and a phase-jump buzz fixed (`25599e4`); confirmed
 - [x] Verify on the real 2016 MacBook Pro (auto-detected preset, frame rate, loading time) and tune presets if needed
   - low worked okay, not medium
 - [x] The dog is see-through

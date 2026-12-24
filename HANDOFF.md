@@ -5,15 +5,70 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-23, after session 15):** `master` has sessions 12 (Phase 1, `9846e82`), 13
-(Phase 2, `25599e4`), 14 (black-flicker fix + ball lunge, `0fbb65e`) and 15 (**dog appearance
-pass**, the commit `feat: dog appearance pass (side profile, silvery crown, smaller darker eyes)`
-on top, with this file and `TODO.md`), all **pushed** to `origin`
-(`git@github.com:mitchallain/tajmashed.git`) and **deployed** to
-https://mitchallain.github.io/tajmashed/ (`npm run deploy` from session 15's commit). The working
-tree is clean. `TODO.md` now carries the user's new items (interior, wind) as committed; the
-tail-wag item is fixed but not ticked (close it once the user confirms the wag looks right). None
-of Phase 1, Phase 2, the lunge or the appearance pass has been reviewed in a browser by the user.
+**State (2026-12-23, after session 16):** session 16's work (pup camera follow, fur close-up
+rendering) is in the **working tree, not committed** (ask before committing / pushing /
+deploying). `master` = `d31a6a9` (session 15), pushed and deployed. `TODO.md` (working tree): the
+tail wag is ticked (the user confirmed it), plus the user's two session-16 reports as closed items.
+
+**Session 16 user feedback:** tail wag good; no black flicker so far; "the pup cam doesn't
+actually follow him as he moves"; "the transparency of the fur looks a bit strange up close —
+research modeling fur effectively in three.js". Then: "yes do it all" (follow cam + fur items
+1–4 below).
+
+**Session 16 (working tree):**
+- **Pup camera follow (`src/pupFollowCam.ts`, wired in `main.ts`):** the `pup` preset was a fixed
+  position aimed at the top step. Now `goToPreset('pup')` (and `?cam=pup`) frames the pup wherever
+  it is and `pupCam.update()` (after `dog.update`) keeps following: the look target eases to the
+  pup's root + 0.2 m (rate 9/s), the camera to target + preferred offset (rate 2.6/s, so it turns
+  first and trails). The preferred offset is the preset's, or whatever the user orbited / zoomed
+  to (captured while OrbitControls is dragging and 1.5 s after, for the damping coast; and when a
+  tween ends). Keeps ≥ 0.85 m (plan view) from the pup and the target, `resolveYardCollision`
+  (r 0.25) for the shed / fences / snowman, and swings round the pup (2.4 rad/s, eased back
+  afterwards) while the shed box blocks the view line; catches up 3× faster while hidden. Tweens
+  into the preset follow the pup too (their end points move). Any other preset or `?pos=&tgt=`
+  stops it; attract mode pauses it and flies back to the same view of the pup wherever it is now.
+  Tests: `tests/pupFollowCam.test.ts` (4). Headless checks: 3 throws front yard / side / behind the
+  shed (`/tmp/tjcam/`): pup on screen in 155/156 and 190/192 samples (the misses at the frame
+  edge during the launch), no wall-filled frames after the swing fix.
+- **Fur research** (`/tmp/tjfur_research.md`, subagent): Lengyel et al. 2001 shells + fins,
+  three.js `alphaToCoverage` / `alphaHash`, grazing fade, two-pass hair cards, strand systems (not
+  practical in WebGL2).
+- **Fur close-up rendering (`src/scene/dog.ts`):**
+  1. **Alpha-to-coverage** on the shells, the new fins and the hair cards: the shell strand cut is
+     a ~1 px soft edge (`furCov`) turned into MSAA coverage (Medium+ have 2–4× MSAA on the HDR
+     target; Low has none and gets the same cut as before). **Gotcha:** A2C writes the fragment
+     alpha into the colour buffer, and the canvas *is* composited with its alpha here even with
+     `alpha: false` (headless Chrome showed the page background through the fur, see
+     `/tmp/tjfur/v1/head_red.png`), so `keepAlphaOutOfColorBuffer()` masks alpha writes around
+     those draws (`onBeforeRender` syncs three's cached colour mask, then `gl.colorMask(1,1,1,0)`).
+     Don't drop the strand widening (`widen`): coverage-weighted thin strands made the coat look
+     see-through and grey (correlated A2C masks across the 28 shells don't add up).
+  2. **Finer strands:** lattice 680 → 1000 cells/m, radius 0.8 → 0.65 at the root and 0.18 → 0.1
+     at the tip, widening 0.45 → 0.3 px. This removed most of the "shingle" chips (review item 4
+     from session 14).
+  3. **Grazing fade:** the outer shells thin where |N·V| is small (seen edge-on).
+  4. **Fins** (`buildFurFinGeometry`, `createFurFinMaterial`): a 3-row strip on every coarse-mesh
+     edge with fur, collapsed in the vertex shader unless the edge is near the silhouette
+     (adjacent face normals against the view) and faded while seen edge-on (Lengyel's
+     max(0, 2|p| − 1)); two layers of strand columns, coloured with the shells' shared
+     `tjFurStrandColor`. Shown only with ≥ 16 configured shells (Medium+) and while the part uses
+     its fine mesh. 230k vertices / 173k triangles over the 4 parts.
+  - `FUR_TUNING` (exported; `__tj.furTuning` under `?debug`; `doglab.html?graze=&fins=&density=&
+    rootR=&tipR=&widen=&msaa=0&bg=`) holds the live uniforms. Shell colour code moved into
+    `FUR_STRAND_COLOR_GLSL`, the shell vertex code into `furVertexGlsl()` (output identical).
+- **Checks:** `npm test` 68/68; `tsc --noUnusedLocals --noUnusedParameters` clean; `npm run build`
+  clean (main chunk 1046 KB); dog mesh hashes identical to `doghash_appearance.json` (fins are new
+  meshes, not in the hash set); GPU (headless timer, High, `cam=pup`/`front`, interleaved against
+  a `d31a6a9` worktree on 5181): 5.16–5.22 → 5.19–5.25 ms, within noise; fins on/off within
+  noise; draws 243 → 251. Renders: `/tmp/tjfur/` (`head.png` = before, `lab_new/`, `lab_base/`,
+  `port/` live portraits day / night / rain / Christmas, `cmp_*`). The A/B base was a `d31a6a9`
+  worktree at `/tmp/tjbase` (symlinked `node_modules`, a local `vite.config.ts` with its own
+  `cacheDir: '/tmp/tjbase-vite-cache'` so the shared `.vite` cache isn't re-optimised, server on
+  5181); removed at the end. 16/16 scripted fetches with `cam=pup` (follow on) and without (home
+  7.3–16.2 s); clean console (High pup cam, Medium + Christmas, Low + rain).
+- **Not reviewed by the user yet:** all of session 16 (and sessions 12–15's look and motion,
+  below). Watch on Medium (2× MSAA, only 3 coverage levels) and on the 2016 MacBook (Low: no A2C,
+  no fins).
 
 **Session 15 (`src/scene/dog.ts`; committed, pushed, deployed):** the user asked for the
 **appearance pass** from session 14's review (items 1–3: head side profile, crown colour, eyes),
@@ -51,10 +106,13 @@ then to commit, push, deploy and update this file and `TODO.md`.
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
 **First thing next session:** ask the user
-1. how the appearance pass looks (`?cam=pup`, throw the ball and watch the profile; compare with
-   `IMG_2428`);
-2. whether the black flicker is gone (live site or 5173 after a reload), and how the lunge looks;
-3. whether to go on with **Phase 3** (§1b), or first review items 4–5 (below).
+1. whether to commit / push / deploy session 16 (if not done already);
+2. how the pup camera follows (`?cam=pup`, throw the ball, orbit while it runs) and how the fur
+   looks up close now (zoom in on the head, ears and legs; Medium vs High);
+3. how the appearance pass and the lunge look (still unreviewed; the black flicker is gone and
+   the tail wag is good, per the user in session 16);
+4. whether to go on with **Phase 3** (§1b), or review item 5 (below; item 4, the shingles, was
+   addressed by session 16's finer strands).
 - Phase 2 checks still open: hold the ball still near the pup (excited wag + rump wiggle), throw
   it and watch the zoomies (gallop back flexion, launch lean, braking), let it nap (lie pose);
   `?debug` + `doglab.html?pose=gallop&n=8&grid=4x2&zoom=0.62` for phase strips.
@@ -1162,6 +1220,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
   pipeline, presets and persistence, Quality panel, loading screen.
 - `src/dofPass.ts`, `src/ui/photoMode.ts`: photo-mode depth of field, toolbar, pause and capture.
 - `src/attract.ts`: attract mode (idle cinematic shots, invisible thrower).
+- `src/pupFollowCam.ts`: the pup camera's follow (smoothed anchors, preferred offset, shed swing).
 - `src/christmas.ts`: Christmas mode controller (eased snow/weather/lights/decor transitions,
   shader-variant switching, footprint switching).
 - `src/rain.ts`: rain mode controller (eased weather / rain / wetness / puddles, the pup's coat,
