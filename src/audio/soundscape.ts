@@ -3,9 +3,12 @@ import { valueNoise2 } from '../scene/noise';
 import { SHED } from '../scene/dimensions';
 import type { SurfaceKind } from '../scene/yard';
 import type { BallImpactSurface } from '../scene/ball';
-import { barkSpec, growlSpec, synthVocal, yawnSpec, type VocalSpec } from './vocal';
+import { barkPlay, growlPlay, yawnPlay, type VocalPlay } from './vocalClips';
 
-// Procedural backyard soundscape (Web Audio, no sample files):
+/** The pup's recorded voice (barks, yawn, growl; see vocalClips.ts), fetched on the first enable. */
+const VOCALS_URL = new URL('./tuck-vocals.mp3', import.meta.url).href;
+
+// Procedural backyard soundscape (Web Audio; the only samples are the pup's voice, vocalClips.ts):
 // - Ambience: wind that follows the same travelling gusts as the grass shader, leaf rustle,
 //   songbirds in the trees by day (cardinal, Carolina wren, chickadee, titmouse phrases) and
 //   field crickets plus a distant chorus at night.
@@ -62,8 +65,8 @@ export interface Soundscape {
   /** The contented sigh of a pup lying down. */
   sigh(pos: THREE.Vector3): void;
   /**
-   * A bark at the mouth (vocal-tract synthesis, see vocal.ts): `intensity` 0..1, `pitch` ~1;
-   * `muffled`: a soft dream "wuff" through a shut mouth.
+   * A bark at the mouth (a recorded bark, see vocalClips.ts): `intensity` 0..1, `pitch` ~1;
+   * `muffled`: a soft dream "wuff" through a shut mouth. Silent until the clips have loaded.
    */
   bark(pos: THREE.Vector3, intensity: number, pitch?: number, muffled?: boolean): void;
   /** The squeaky whine of a big yawn. */
@@ -98,6 +101,9 @@ const MASTER_LEVEL = 1.4;
 const EVENT_REF = 3;
 /** Peak level of a full-intensity bark at EVENT_REF (it's the loudest thing in the yard). */
 const BARK_LEVEL = 0.4;
+/** Peak levels of the yawn and the play growl at EVENT_REF. */
+const YAWN_LEVEL = 0.12;
+const GROWL_LEVEL = 0.2;
 /** Level of the wind bed (pink noise); 0.75 ≈ −2.5 dB after the first listen (it was too loud). */
 const WIND_LEVEL = 0.75;
 const WIND_DIR = new THREE.Vector2(1, 0.35).normalize();
@@ -178,6 +184,10 @@ export function createSoundscape(): Soundscape {
   let rainRumbleGain: GainNode;
   let patterGain: GainNode;
   let roofGain: GainNode;
+  /** The voice sprite (null until fetched and decoded) and the clips played last. */
+  let vocals: AudioBuffer | null = null;
+  let lastBark = -1;
+  let lastGrowl = -1;
 
   /** Door swing seen last frame (NaN until the first update, so sound turned on with the doors open stays quiet). */
   let lastSwing = NaN;
@@ -341,9 +351,24 @@ export function createSoundscape(): Soundscape {
     }
   }
 
+  function loadVocals(): void {
+    const c = ctx!;
+    fetch(VOCALS_URL)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.arrayBuffer();
+      })
+      .then((data) => c.decodeAudioData(data))
+      .then((buf) => {
+        vocals = buf;
+      })
+      .catch((err) => console.warn('[tajmashed] could not load the pup\'s voice', err));
+  }
+
   function buildGraph(): void {
     const c = ctx!;
     const rate = c.sampleRate;
+    loadVocals();
     master = c.createGain();
     master.gain.value = 0;
     const comp = c.createDynamicsCompressor();
@@ -603,18 +628,26 @@ export function createSoundscape(): Soundscape {
     return p;
   }
 
-  /** Synthesise a call and play it once at `pos` (a fresh render each time: no two barks alike). */
-  function playCall(pos: THREE.Vector3, spec: VocalSpec, level: number, delay = 0.004): void {
+  /** Play a clip of the voice sprite once at `pos` (nothing until the sprite has loaded). */
+  function playVocal(pos: THREE.Vector3, v: VocalPlay, delay = 0.004): void {
+    if (!vocals) return;
     const c = ctx!;
-    const data = synthVocal(c.sampleRate, spec);
-    const buf = c.createBuffer(1, data.length, c.sampleRate);
-    buf.getChannelData(0).set(data);
+    const t = c.currentTime + delay;
     const src = c.createBufferSource();
-    src.buffer = buf;
+    src.buffer = vocals;
+    src.playbackRate.value = v.rate;
+    const f = c.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = Math.min(v.lowpass, c.sampleRate * 0.45);
+    f.Q.value = 0.6;
+    // (a 50 ms fade at the end, for clips cut short: the growl, the dream wuff)
     const g = c.createGain();
-    g.gain.value = level;
-    src.connect(g).connect(at(pos, EVENT_REF));
-    src.start(c.currentTime + delay);
+    const wall = v.dur / v.rate;
+    g.gain.setValueAtTime(v.level, t);
+    g.gain.setValueAtTime(v.level, t + Math.max(0, wall - 0.05));
+    g.gain.linearRampToValueAtTime(0, t + wall);
+    src.connect(f).connect(g).connect(at(pos, EVENT_REF));
+    src.start(t, v.clip.at, v.dur);
   }
 
   function tagJingle(pos: THREE.Vector3, amount: number): void {
@@ -897,22 +930,22 @@ export function createSoundscape(): Soundscape {
     bark(pos: THREE.Vector3, intensity: number, pitch = 1, muffled = false) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
       const I = Math.min(1, Math.max(0, Number.isFinite(intensity) ? intensity : 0.7));
-      const p = Number.isFinite(pitch) ? Math.min(1.3, Math.max(0.7, pitch)) : 1;
       // (snow soaks up a little of it too)
-      const level = (muffled ? 0.05 : BARK_LEVEL * (0.55 + 0.45 * I)) * (1 - 0.25 * snow);
-      playCall(pos, barkSpec(I, p, muffled), level);
+      const v = barkPlay(I, pitch, muffled, BARK_LEVEL * (1 - 0.25 * snow), lastBark);
+      lastBark = v.index;
+      playVocal(pos, v);
       if (!muffled && I > 0.6 && Math.random() < 0.35) tagJingle(pos, 0.4);
     },
     yawn(pos: THREE.Vector3) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
-      // The big breath in, then the whine squeaking out of it
-      const d = at(pos, EVENT_REF);
-      noiseBurst(d, ctx.currentTime + 0.02, 'bandpass', 1200, 0.8, 0.03, 0.25, 0.35);
-      playCall(pos, yawnSpec(), 0.06, 0.32);
+      // (the jaw is opening wide by then)
+      playVocal(pos, yawnPlay(YAWN_LEVEL), 0.2);
     },
     growl(pos: THREE.Vector3, dur: number) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
-      playCall(pos, growlSpec(Math.min(1.2, Math.max(0.2, dur))), 0.09, 0.01);
+      const v = growlPlay(dur, GROWL_LEVEL, lastGrowl);
+      lastGrowl = v.index;
+      playVocal(pos, v, 0.01);
     },
     scratch(pos: THREE.Vector3, dur: number) {
       if (!ctx || !enabled || ctx.state !== 'running') return;

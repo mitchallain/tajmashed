@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type BehaviorCallbacks, type DogBehaviorOptions } from '../src/scene/dogBehavior.ts';
 import { createDogGaitEngine, type GaitCommand, type JumpSpec } from '../src/scene/dogGait.ts';
 import { createDogSkeleton } from '../src/scene/dogSkeleton.ts';
-import { barkSpec, growlSpec, synthVocal, yawnSpec, VOCAL_PEAK } from '../src/audio/vocal.ts';
 
 function makeRng(seed = 777): () => number {
   let s = seed;
@@ -195,56 +194,5 @@ describe('dog expressions (barking, tilts, scratches, dreams)', () => {
     assert.ok(caught, 'caught the ball');
     assert.ok(shook > 0.9, 'prey-shake');
     assert.equal(r.beh.state, 'IDLE_STOOP', 'home again');
-  });
-});
-
-describe('procedural dog vocalisations', () => {
-  const rate = 48000;
-  const f0At = (x: Float32Array, t: number): number => {
-    const s = Math.floor(t * rate);
-    const n = Math.floor(0.025 * rate);
-    let best = 0;
-    let lagBest = 0;
-    for (let lag = Math.floor(rate / 700); lag < rate / 150; lag++) {
-      let c = 0;
-      let e1 = 0;
-      let e2 = 0;
-      for (let i = 0; i < n; i++) {
-        c += x[s + i] * x[s + i + lag];
-        e1 += x[s + i] ** 2;
-        e2 += x[s + i + lag] ** 2;
-      }
-      const r = c / Math.sqrt(e1 * e2 + 1e-12);
-      if (r > best) {
-        best = r;
-        lagBest = lag;
-      }
-    }
-    return rate / lagBest;
-  };
-
-  it('renders finite, normalised barks whose pitch drops over the call', () => {
-    for (const I of [0.3, 0.7, 1]) {
-      const x = synthVocal(rate, barkSpec(I, 1, false, makeRng(3)), makeRng(4));
-      assert.ok(x.every(Number.isFinite));
-      const peak = x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-      assert.ok(Math.abs(peak - VOCAL_PEAK) < 1e-6, `peak ${peak}`);
-      const dur = x.length / rate;
-      assert.ok(dur > 0.15 && dur < 0.25, `length ${dur.toFixed(3)} s`);
-      // (well inside the voiced part: early and late)
-      const early = f0At(x, 0.03);
-      const late = f0At(x, 0.095);
-      assert.ok(early > 320 && early < 560, `f0 early ${early.toFixed(0)} Hz`);
-      assert.ok(late < early * 0.92, `pitch drops ${early.toFixed(0)} -> ${late.toFixed(0)} Hz`);
-      assert.ok(x[x.length - 1] === 0 || Math.abs(x[x.length - 1]) < 1e-3, 'faded out');
-    }
-  });
-
-  it('renders the dream wuff, the yawn and the growl', () => {
-    for (const spec of [barkSpec(0.2, 1, true), yawnSpec(), growlSpec(0.5)]) {
-      const x = synthVocal(rate, spec);
-      assert.ok(x.length > 0 && x.every(Number.isFinite));
-      assert.ok(x.reduce((m, v) => Math.max(m, Math.abs(v)), 0) <= VOCAL_PEAK + 1e-6);
-    }
   });
 });

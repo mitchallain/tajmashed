@@ -37,7 +37,7 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/trample.ts` | Interactive grass and snow footprints: a top-down field of where the lawn is pressed flat or snow is dented, read by the grass and snow shaders |
 | `src/scene/santaHat.ts` | Christmas-mode Santa hat mounted on `dog.headAttachment` with a damped-pendulum floppy tip |
 | `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
-| `src/audio/vocal.ts` | Pure source–filter synthesis of the pup's barks, the dream "wuff", the yawn's whine and the play growl (`synthVocal` + `barkSpec` / `yawnSpec` / `growlSpec`), played by `soundscape.ts` |
+| `src/audio/vocalClips.ts` | The pup's recorded voice (CC0 barks, yawn, growl in the `tuck-vocals.mp3` sprite, see `src/audio/CREDITS.md`) and how each play varies (`barkPlay` / `yawnPlay` / `growlPlay`), played by `soundscape.ts` |
 | `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors ↔ leaf frame sync, offer-spot and nap-spot pickers, grass/snow stamping, `?debug` harness |
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
@@ -460,16 +460,18 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     paddling); waking by itself (not when clicked) it yawns first (p 0.85; the wake phase grows
     from 1.6 to 2.15 s).
   - *Sounds* (`soundscape.ts` via `dog.onBark` / `onYawn` / `onGrowl` / `onScratch` in `main.ts`):
-    each bark is synthesised fresh (`vocal.ts`): Rosenberg glottal pulses (differentiated) along a
-    pitch contour starting 400–450 Hz × pitch, rising ~8 % and falling to ~0.64, with jitter,
-    shimmer and period doubling for roughness, breathy aspiration pulsing with the flow and a
-    noise burst at the onset, through parallel formant resonators (680 / 1380 / 2600 / 3600 Hz,
-    gliding to 0.8× as the jaw closes). Played at the mouth with `at(pos, EVENT_REF)` (muffled
-    indoors like the rest), peak level `BARK_LEVEL` 0.4 × (0.55 + 0.45 × intensity). Measured with
-    the analyser tap: peak 0.11 from the front camera (ambience 0.06), ~0.3–0.4 from the pup camera,
-    no clipping. The yawn: a breath in, then a 0.8–1.05 s whine (560 Hz rising to ×1.45);
-    the growl: 105 Hz, very rough, 22–28 Hz tremolo; the scratch: paw thumps at 5.5 Hz with the
-    tag jingling. Nobody has listened to them yet.
+    recorded clips (`vocalClips.ts`; session 18's source–filter synth sounded fake and was
+    replaced): 4 barks of one small dog, never the same one twice running, at playback rate
+    pitch × ±2 % (the behaviour's pitch: a burst steps down, harder barks higher), low-passed at
+    3.2 + 12.8 × intensity kHz (soft barks duller), peak level `BARK_LEVEL` 0.4 × (0.55 + 0.45 ×
+    intensity). Each clip starts ~15 ms before its onset, so it lands with the jaw pop. The dream
+    "wuff" is a bark at rate 0.84, cut to 0.2 s, low-passed at 520 Hz, at 0.3× the level. Played
+    at the mouth with `at(pos, EVENT_REF)` (muffled indoors like the rest); silent until the sprite
+    (125 KB, fetched on the first enable) has decoded. Measured with the analyser tap: bark peak
+    0.12 from the front camera (ambience 0.07), ~0.3 from the pup camera, no clipping. The yawn: a
+    recorded 1.36 s yawn 0.2 s after it starts (rate ±5 %, `YAWN_LEVEL` 0.12); the growl: one of
+    3 recorded phrases cut to the prey-shake (`GROWL_LEVEL` 0.2, 3 kHz low-pass: through the ball);
+    the scratch (still synthesised): paw thumps at 5.5 Hz with the tag jingling.
 - Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
