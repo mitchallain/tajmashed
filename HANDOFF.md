@@ -5,11 +5,42 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-23, after session 16):** `master` has session 16 (pup camera follow, fur
-close-up rendering) on top of `d31a6a9` (session 15), as `0314e14` (`feat: pup camera follows the
-pup; fur close-ups ...`, with `TODO.md`) plus a docs commit for this file; **pushed** to `origin` and **deployed** to https://mitchallain.github.io/tajmashed/
-(`npm run deploy` from that commit). The working tree is clean. `TODO.md`: the tail wag is ticked
-(the user confirmed it), plus the user's two session-16 reports as closed items.
+**State (2026-12-23, after session 17):** `master` has session 17 (`fix: solid fur, no
+see-through alpha-to-coverage veil`) on top of session 16 (`0314e14` + docs commit `cb78637`),
+plus a docs commit for this file; **pushed** to `origin` and **deployed** to
+https://mitchallain.github.io/tajmashed/. `TODO.md` unchanged this session.
+
+**Session 17 (the user: "fur still looks strange, semi translucent. Fix it"; then commit, push,
+deploy, update this file):**
+- **Cause:** session 16's alpha-to-coverage wrote the strands' soft ~1 px coverage ramp straight
+  into the fragment alpha. Every layer with the same partial alpha gets the *same* MSAA sample
+  mask (and NVIDIA adds a fixed per-pixel dither), so partial coverage never accumulates across
+  the 28 shells: wherever strands were thin (most outer shells, at any distance) the coat showed
+  a screen-door veil of whatever was behind it: grey speckle over the white coat from the pup
+  cam, see-through ears / beard close up.
+- **Fix (`src/scene/dog.ts`):** `tjFurCoverageAlpha(cov)` (`FUR_COVERAGE_GLSL`) steepens the
+  ramp around 0.5 by `FUR_TUNING.edgeSharpness` (default 3; 1 = session 16's look): strands are
+  solid, partial coverage only on a thin AA band. Used by the shells, the fins and the hair cards
+  (the cards replace three's `alphatest_fragment`, whose A2C ramp sits a full `fwidth` above the
+  threshold; now centred on `alphaTest`). `doglab.html?edgeSharpness=` for A/B.
+- **Tried and rejected:** a hard cut at 0.5 (solid but crunchier edges) and a per-shell hashed
+  (interleaved-gradient-noise) cutoff (grainy, still reads see-through).
+- **Side effect:** on Low (no MSAA, alpha ignored) fragments now draw from coverage ≥ 0.34
+  instead of ≥ 0.02, so Low strands are a little thinner than in session 16 (closer to the
+  nominal radius).
+- **Checks:** `npm test` 68/68; `tsc --noUnusedLocals --noUnusedParameters` clean; `npm run
+  build` clean; clean console (High + Christmas, Low). Renders in `/tmp/tjfur2/`: `b/` (doglab head,
+  `c0` = old soft, `c1` = hard cut, `c2` = hashed, `c3` = chosen; `crown.png`), `live2/`
+  (High / Medium portraits, `grid_*.png`), `live3/` (High / Low, `edgeSharpness` 1 vs 3,
+  `zoom.png`). Steps: `/tmp/tjfur2/steps/port_s{1,3}.json` (portrait with `?cam=front`: the pup
+  cam's follow overrides scripted camera moves). Geometry untouched (mesh hashes unaffected); GPU
+  not re-measured (same shader work).
+- **Not changed / still visible:** faint horizontal shell banding on ears seen edge-on; the beard
+  underside reads dark green-grey in shade (lawn bounce, pre-existing).
+- **Seen again, not investigated:** the bare-leather ear glitch from session 15 (ear skin bare
+  black, fur fringe hanging apart from it) in the *first* doglab panel of one run (`/tmp/tjfur2/c/
+  head.png`, top-left); 3 reruns were normal. Looks like the ear skin mesh drawn in a different
+  pose from its shells / cards for a frame. Predates session 16's fins.
 
 **Session 16 user feedback:** tail wag good; no black flicker so far; "the pup cam doesn't
 actually follow him as he moves"; "the transparency of the fur looks a bit strange up close —
@@ -107,9 +138,10 @@ then to commit, push, deploy and update this file and `TODO.md`.
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
 **First thing next session:** ask the user
-1. (session 16 is committed and live: start with the reviews)
-2. how the pup camera follows (`?cam=pup`, throw the ball, orbit while it runs) and how the fur
-   looks up close now (zoom in on the head, ears and legs; Medium vs High);
+1. (sessions 16–17 are committed and live: start with the reviews)
+2. how the pup camera follows (`?cam=pup`, throw the ball, orbit while it runs) and whether the
+   fur still looks translucent after session 17 (zoom in on the head, ears and legs; Medium vs
+   High); offer to chase the intermittent bare-ear glitch (session 17);
 3. how the appearance pass and the lunge look (still unreviewed; the black flicker is gone and
    the tail wag is good, per the user in session 16);
 4. whether to go on with **Phase 3** (§1b), or review item 5 (below; item 4, the shingles, was
