@@ -26,6 +26,7 @@ import {
   createDogBehavior,
   type BallSnapshot,
   type DogBehaviorState,
+  type ExpressionKind,
   type IdleActivityKind,
   type LeafSnapshot,
   type PetInput,
@@ -129,6 +130,20 @@ export interface DogController {
   onSnap: ((mouth: THREE.Vector3, caught: boolean) => void) | null;
   /** Began shaking itself off (body centre). */
   onShake: ((body: THREE.Vector3) => void) | null;
+  /** A bark (mouth position; `muffled`: a dream "wuff" with the mouth shut). */
+  onBark: ((mouth: THREE.Vector3, intensity: number, pitch: number, muffled: boolean) => void) | null;
+  /** A yawn began (mouth position). */
+  onYawn: ((mouth: THREE.Vector3) => void) | null;
+  /** A playful growl through the ball for `dur` s (mouth position). */
+  onGrowl: ((mouth: THREE.Vector3, dur: number) => void) | null;
+  /** A seated ear-scratch began (head position), `dur` s. */
+  onScratch: ((head: THREE.Vector3, dur: number) => void) | null;
+  /** The expression showing now ('' if none), e.g. 'bark', 'scratch', 'tilt' (see DogBehaviorController). */
+  readonly expression: string;
+  /** Debug: show an expression now if it can be. */
+  express(kind: ExpressionKind): boolean;
+  /** Debug (with setDebugPose): extra gait command fields to hold, e.g. { barkWeight: 1 }; null clears them. */
+  setDebugCommand(fields: Partial<GaitCommand> | null): void;
   /** Debug: the last gait command (pose weights, petting response). */
   readonly lastCommand: Readonly<GaitCommand> | null;
   update: (dt: number, elapsed: number, ball?: BallSnapshot, cameraPos?: THREE.Vector3, cb?: DogFetchCallbacks) => void;
@@ -2909,6 +2924,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     offerSpot: (p) => offerProvider?.(p) ?? null,
     idleAfter: IDLE_AFTER,
     napSpot: (p) => napProvider?.(p) ?? null,
+    expressive: true,
   });
   root.position.copy(behavior.position);
   root.rotation.y = behavior.yaw;
@@ -3199,7 +3215,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   let debugPose: DebugPoseName | null = null;
   const idleBall: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-1.35, 0.068, 4.33), vel: new THREE.Vector3() };
   const defaultCam = new THREE.Vector3(-0.3, 1.55, 11.8);
-  const debugCmd: GaitCommand = {
+  const debugBase: GaitCommand = {
     speed: 0,
     yawRate: 0,
     sitWeight: 0,
@@ -3210,6 +3226,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     jawOpenRad: 0,
     pantAmount: 0,
   };
+  let debugCmd: GaitCommand = { ...debugBase };
   const mouthPos = new THREE.Vector3();
   let fetchCb: DogFetchCallbacks | undefined;
   const behaviorCb = {
@@ -3225,6 +3242,22 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       ballSocket.getWorldPosition(mouthPos);
       controller.onSnap(mouthPos, caught);
     },
+    onBark: (intensity: number, pitch: number, muffled: boolean) => {
+      if (!controller.onBark) return;
+      ballSocket.getWorldPosition(mouthPos);
+      controller.onBark(mouthPos, intensity, pitch, muffled);
+    },
+    onYawn: () => {
+      if (!controller.onYawn) return;
+      ballSocket.getWorldPosition(mouthPos);
+      controller.onYawn(mouthPos);
+    },
+    onGrowl: (dur: number) => {
+      if (!controller.onGrowl) return;
+      ballSocket.getWorldPosition(mouthPos);
+      controller.onGrowl(mouthPos, dur);
+    },
+    onScratch: (dur: number) => controller.onScratch?.(controller.getHeadPosition(mouthPos), dur),
   };
 
   // Body pill for ball collisions (pelvis → neck, legs down to the ground) and door clearance
@@ -3271,8 +3304,11 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
   let doubleBlink = false;
   /** Eyelids drooping shut as the pup dozes off (eased like the head going down). */
   let eyesShut = 0;
-  const updateEyes = (dt: number, petW: number, sleepW: number): void => {
+  let squeezeS = 0;
+  const updateEyes = (dt: number, petW: number, sleepW: number, squeeze = 0): void => {
     eyesShut += (sleepW - eyesShut) * (1 - Math.exp(-(sleepW > eyesShut ? 0.9 : 6) * dt));
+    // (screwed shut in a yawn, half shut in bliss while scratching)
+    squeezeS += (squeeze - squeezeS) * (1 - Math.exp(-8 * dt));
     let lid = 1;
     if (blinkT >= 0) {
       blinkT += dt;
@@ -3287,7 +3323,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       blinkT = 0;
       doubleBlink = Math.random() < 0.2;
     }
-    const open = Math.max(0.08, Math.min(lid, 1 - 0.62 * petW, 1 - eyesShut));
+    const open = Math.max(0.08, Math.min(lid, 1 - 0.62 * petW, 1 - eyesShut, 1 - squeezeS));
     for (const e of eyes) e.scale.set(1, open, 1);
   };
 
@@ -3330,7 +3366,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
       if (shaking && !wasShaking && controller.onShake) controller.onShake(hitProxy.getWorldPosition(footScratch));
       wasShaking = shaking;
     }
-    updateEyes(dt, cmd.petWeight ?? 0, debugPose === 'sleep' ? 1 : cmd.sleepWeight ?? 0);
+    updateEyes(dt, cmd.petWeight ?? 0, debugPose === 'sleep' ? 1 : cmd.sleepWeight ?? 0, Math.max(0.9 * (cmd.yawnWeight ?? 0), 0.55 * (cmd.scratchWeight ?? 0)));
     lastDiag = diag;
     if (dt > 1e-5) {
       const a = 1 - Math.exp(-10 * dt);
@@ -3347,7 +3383,11 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     rightEarPivot.rotation.set(diag.earRotR.x, EAR_YAW, diag.earRotR.z - EAR_FLARE);
     blendBoneMatrices(skeleton.boneMatrices, tagWeights, tagAnchor.matrix);
     tagPivot.rotation.set(diag.tagRot.x, 0, diag.tagRot.z);
-    tongue.visible = cmd.pantAmount > 0.12 && !behavior.carryingBall;
+    // (curled up at the tip in a yawn)
+    const yawn = cmd.yawnWeight ?? 0;
+    tongue.visible = (cmd.pantAmount > 0.12 || yawn > 0.25) && !behavior.carryingBall;
+    tongue.rotation.x = 1.15 - 0.55 * yawn;
+    tongue.position.z = 0.062 + 0.004 * yawn;
     hitProxy.matrix.multiplyMatrices(skeleton.boneMatrices[BONE.LUMBAR], hitRest);
     root.updateMatrixWorld(true);
     updateBallBlocker(dt);
@@ -3517,6 +3557,19 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     onLieDown: null,
     onSnap: null,
     onShake: null,
+    onBark: null,
+    onYawn: null,
+    onGrowl: null,
+    onScratch: null,
+    get expression() {
+      return debugPose ? '' : behavior.expression;
+    },
+    express(kind: ExpressionKind) {
+      return !debugPose && behavior.express(kind);
+    },
+    setDebugCommand(fields: Partial<GaitCommand> | null) {
+      debugCmd = { ...debugBase, ...(fields ?? {}) };
+    },
     get lastCommand() {
       return lastCmd;
     },

@@ -3,6 +3,7 @@ import { valueNoise2 } from '../scene/noise';
 import { SHED } from '../scene/dimensions';
 import type { SurfaceKind } from '../scene/yard';
 import type { BallImpactSurface } from '../scene/ball';
+import { barkSpec, growlSpec, synthVocal, yawnSpec, type VocalSpec } from './vocal';
 
 // Procedural backyard soundscape (Web Audio, no sample files):
 // - Ambience: wind that follows the same travelling gusts as the grass shader, leaf rustle,
@@ -60,6 +61,17 @@ export interface Soundscape {
   sniff(pos: THREE.Vector3): void;
   /** The contented sigh of a pup lying down. */
   sigh(pos: THREE.Vector3): void;
+  /**
+   * A bark at the mouth (vocal-tract synthesis, see vocal.ts): `intensity` 0..1, `pitch` ~1;
+   * `muffled`: a soft dream "wuff" through a shut mouth.
+   */
+  bark(pos: THREE.Vector3, intensity: number, pitch?: number, muffled?: boolean): void;
+  /** The squeaky whine of a big yawn. */
+  yawn(pos: THREE.Vector3): void;
+  /** A playful growl through a mouthful of ball, `dur` s. */
+  growl(pos: THREE.Vector3, dur: number): void;
+  /** A seated ear-scratch: the paw thumping, the tag jingling in time, `dur` s. */
+  scratch(pos: THREE.Vector3, dur: number): void;
 }
 
 type Species = 'cardinal' | 'wren' | 'chickadee' | 'titmouse';
@@ -84,6 +96,8 @@ interface Cricket {
 const MASTER_LEVEL = 1.4;
 /** Distance (m) at which the yard's one-shots play at full level (the default camera is ~10 m out). */
 const EVENT_REF = 3;
+/** Peak level of a full-intensity bark at EVENT_REF (it's the loudest thing in the yard). */
+const BARK_LEVEL = 0.4;
 /** Level of the wind bed (pink noise); 0.75 ≈ −2.5 dB after the first listen (it was too loud). */
 const WIND_LEVEL = 0.75;
 const WIND_DIR = new THREE.Vector2(1, 0.35).normalize();
@@ -589,6 +603,20 @@ export function createSoundscape(): Soundscape {
     return p;
   }
 
+  /** Synthesise a call and play it once at `pos` (a fresh render each time: no two barks alike). */
+  function playCall(pos: THREE.Vector3, spec: VocalSpec, level: number, delay = 0.004): void {
+    const c = ctx!;
+    const data = synthVocal(c.sampleRate, spec);
+    const buf = c.createBuffer(1, data.length, c.sampleRate);
+    buf.getChannelData(0).set(data);
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const g = c.createGain();
+    g.gain.value = level;
+    src.connect(g).connect(at(pos, EVENT_REF));
+    src.start(c.currentTime + delay);
+  }
+
   function tagJingle(pos: THREE.Vector3, amount: number): void {
     const t = ctx!.currentTime + 0.005;
     const dest = at(pos, EVENT_REF);
@@ -865,6 +893,42 @@ export function createSoundscape(): Soundscape {
       const t = ctx.currentTime + 0.05;
       noiseBurst(d, t, 'bandpass', 900, 0.9, 0.045, 0.09, 0.75);
       noiseBurst(d, t + 0.03, 'bandpass', 1700, 1.4, 0.02, 0.08, 0.5);
+    },
+    bark(pos: THREE.Vector3, intensity: number, pitch = 1, muffled = false) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      const I = Math.min(1, Math.max(0, Number.isFinite(intensity) ? intensity : 0.7));
+      const p = Number.isFinite(pitch) ? Math.min(1.3, Math.max(0.7, pitch)) : 1;
+      // (snow soaks up a little of it too)
+      const level = (muffled ? 0.05 : BARK_LEVEL * (0.55 + 0.45 * I)) * (1 - 0.25 * snow);
+      playCall(pos, barkSpec(I, p, muffled), level);
+      if (!muffled && I > 0.6 && Math.random() < 0.35) tagJingle(pos, 0.4);
+    },
+    yawn(pos: THREE.Vector3) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // The big breath in, then the whine squeaking out of it
+      const d = at(pos, EVENT_REF);
+      noiseBurst(d, ctx.currentTime + 0.02, 'bandpass', 1200, 0.8, 0.03, 0.25, 0.35);
+      playCall(pos, yawnSpec(), 0.06, 0.32);
+    },
+    growl(pos: THREE.Vector3, dur: number) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      playCall(pos, growlSpec(Math.min(1.2, Math.max(0.2, dur))), 0.09, 0.01);
+    },
+    scratch(pos: THREE.Vector3, dur: number) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // The hind paw thumping at the ear ~5.5 times a second, the tag jingling along, building up
+      // and dying away with the scratch
+      const d = at(pos, EVENT_REF);
+      const t0 = ctx.currentTime + 0.12;
+      const len = Math.min(3, Math.max(0.5, dur)) - 0.25;
+      const n = Math.floor(len * 5.5);
+      for (let i = 0; i < n; i++) {
+        const env = Math.sin((Math.PI * (i + 0.5)) / n);
+        const t = t0 + i / 5.5 + rand(-0.006, 0.006);
+        noiseBurst(d, t, 'bandpass', rand(380, 560), 0.9, 0.04 * env, 0.006, 0.05);
+        noiseBurst(d, t + 0.004, 'bandpass', rand(2200, 3200), 1.3, 0.018 * env, 0.003, 0.03);
+        if (i % 2 === 0) tagJingle(pos, 0.2 + 0.25 * env);
+      }
     },
   };
   return api;

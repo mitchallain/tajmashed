@@ -71,6 +71,41 @@ export interface GaitCommand {
    * slower to come back up.
    */
   lungeWeight?: number;
+  /**
+   * A bark 0..1 (a ~0.2 s pulse shaped by the behaviour): the jaw pops open, the neck jerks up and
+   * forward, the chest pushes and the front end bounces, the ears flare.
+   */
+  barkWeight?: number;
+  /** How hard the current bark is 0..1 (default 0.7). */
+  barkIntensity?: number;
+  /** Ears pricked forward and up (alert, curious) 0..1. */
+  earPerk?: number;
+  /** Ears swept back (happy, excited) 0..1. */
+  earBack?: number;
+  /** Ears relaxed, hanging wide (drowsy, calm) 0..1. */
+  earRelax?: number;
+  /** Left / right ear difference -1..1: + perks the dog's left ear and lets its right one fall back. */
+  earAsym?: number;
+  /** Quick twitch of one ear 0..1 (a short pulse). */
+  earFlickL?: number;
+  earFlickR?: number;
+  /** Seated ear-scratch 0..1: one hind paw paddles up at the ear, the head tips toward it. */
+  scratchWeight?: number;
+  /** Which hind paw scratches: +1 the dog's left, -1 its right. */
+  scratchSide?: number;
+  /** Nose lifted into the breeze 0..1 (air-scenting); `sniffing` adds little nose bobs. */
+  airScentWeight?: number;
+  /** A yawn 0..1: the jaw opens wide and slow, the head tips back. */
+  yawnWeight?: number;
+  /** Dream twitch 0..1 (a short pulse) of `twitchPart`: 0–3 that paw ([LH, LF, RH, RF]), 4 the left ear, 5 the right ear, 6 the tail, 7 the paws paddling. */
+  twitchWeight?: number;
+  twitchPart?: number;
+  /** Terrier prey-shake of the head 0..1 (shaking the caught ball from side to side). */
+  headShakeWeight?: number;
+  /** Stalking crouch 0..1: body low, chest down, neck out, tail low and still. */
+  stalkWeight?: number;
+  /** Tail held still 0..1 (listening). */
+  tailStill?: number;
 }
 
 export interface JumpSpec {
@@ -304,6 +339,24 @@ const WEIGHT_SHIFT_X = 0.009;
 const GALLOP_BODY_PITCH = 0.055;
 /** Fore paw swing: forward reach (m) ahead of the landing spot in late swing, then retraction onto it. */
 const FORE_REACH_OVERSHOOT = 0.022;
+// Bark: neck jerk up (rad), neck base thrust forward (m), chest lift (rad) and push back (m), jaw pop (rad)
+const BARK_NECK = 0.13;
+const BARK_NECK_FWD = 0.012;
+const BARK_THORAX = 0.045;
+const BARK_CHEST_BACK = 0.006;
+const BARK_JAW_MIN = 0.4;
+const BARK_JAW_MAX = 0.56;
+/** Seated ear-scratch: paddle rate (Hz) and the hind paw's reach up / forward / out (m) from its posed spot. */
+const SCRATCH_HZ = 5.5;
+const SCRATCH_UP = 0.19;
+const SCRATCH_FWD = 0.07;
+const SCRATCH_OUT = 0.045;
+/** Terrier prey-shake of the head: rate (Hz) and head yaw (rad). */
+const PREY_SHAKE_HZ = 7.2;
+const PREY_SHAKE_YAW = 0.42;
+/** Stalking crouch: how far the body sinks (m) and the chest tips down (rad). */
+const STALK_DIP = 0.03;
+const STALK_THORAX = 0.16;
 
 interface PoseData {
   quats: THREE.Quaternion[];
@@ -419,6 +472,18 @@ export function createDogGaitEngine(): DogGaitEngine {
   let sniffS = 0;
   let sniffBobS = 0;
   let lungeS = 0;
+  // Expressions (see GaitCommand): smoothed weights and their clocks
+  let scratchS = 0;
+  let scratchClock = 0;
+  let airS = 0;
+  let yawnS = 0;
+  let stalkS = 0;
+  let preyS = 0;
+  let preyClock = 0;
+  let tailStillS = 0;
+  let prevBarkW = 0;
+  let twitchS = 0;
+  let twitchPartS = -1;
   let shakeS = 0;
   /** Time into the current shake (the roll wave starts at the head). */
   let shakeClock = 0;
@@ -806,6 +871,42 @@ export function createDogGaitEngine(): DogGaitEngine {
       const petW = clamp01(fin(cmd.petWeight ?? 0));
       const kickW = clamp01(fin(cmd.kickWeight ?? 0));
       const kickLeg = fin(cmd.kickSide ?? 1) >= 0 ? 0 : 2;
+      // Expressions from the behaviour (all optional: absent, the output is unchanged)
+      const barkW = clamp01(fin(cmd.barkWeight ?? 0));
+      const barkI = clamp01(fin(cmd.barkIntensity ?? 0.7));
+      const barkA = barkW * lerp(0.6, 1, barkI);
+      const wantScratch = clamp01(fin(cmd.scratchWeight ?? 0));
+      scratchS += (wantScratch - scratchS) * (1 - Math.exp(-(wantScratch > scratchS ? 7 : 5) * dt));
+      if (scratchS < 1e-4) scratchS = 0;
+      scratchClock = scratchS > 0 ? scratchClock + dt : 0;
+      const scratchSide = fin(cmd.scratchSide ?? 1) >= 0 ? 1 : -1;
+      const scratchLeg = scratchSide > 0 ? 0 : 2;
+      airS += (clamp01(fin(cmd.airScentWeight ?? 0)) - airS) * (1 - Math.exp(-3.5 * dt));
+      if (airS < 1e-4) airS = 0;
+      yawnS += (clamp01(fin(cmd.yawnWeight ?? 0)) - yawnS) * (1 - Math.exp(-10 * dt));
+      if (yawnS < 1e-4) yawnS = 0;
+      const wantStalk = clamp01(fin(cmd.stalkWeight ?? 0));
+      stalkS += (wantStalk - stalkS) * (1 - Math.exp(-(wantStalk > stalkS ? 3.5 : 4.5) * dt));
+      if (stalkS < 1e-4) stalkS = 0;
+      const wantPrey = clamp01(fin(cmd.headShakeWeight ?? 0));
+      preyS += (wantPrey - preyS) * (1 - Math.exp(-(wantPrey > preyS ? 22 : 12) * dt));
+      if (preyS > 1e-3) preyClock += dt;
+      else {
+        preyS = 0;
+        preyClock = 0;
+      }
+      tailStillS += (clamp01(fin(cmd.tailStill ?? 0)) - tailStillS) * (1 - Math.exp(-5 * dt));
+      if (tailStillS < 1e-4) tailStillS = 0;
+      // (eased a little, so a twitch cut short relaxes instead of snapping back)
+      const wantTwitch = clamp01(fin(cmd.twitchWeight ?? 0));
+      if (wantTwitch > 0) twitchPartS = Math.round(fin(cmd.twitchPart ?? -1));
+      twitchS += (wantTwitch - twitchS) * (1 - Math.exp(-30 * dt));
+      if (twitchS < 1e-3) twitchS = 0;
+      const twitchW = twitchS;
+      const twitchPart = twitchS > 0 ? twitchPartS : -1;
+      // A bark's onset bounces the shoulders up a touch (the chest's push)
+      if (barkW > 0.05 && prevBarkW <= 0.05) for (const s of scapY) s.v += 0.22 * barkA;
+      prevBarkW = barkW;
 
       // ---------------- Torso / spine ----------------
       const TAU = Math.PI * 2;
@@ -850,7 +951,7 @@ export function createDogGaitEngine(): DogGaitEngine {
         jumpPitch = 0.18 * anticip - 0.25 * launch + 0.12 * smoothstep(0.6, 0.84, jumpU) * (1 - land) + 0.1 * land;
         jumpStretch = launch - 0.6 * smoothstep(0.55, 0.8, jumpU) * (1 - smoothstep(0.84, 0.9, jumpU));
       }
-      bodyY += jumpCrouch - LUNGE_DIP * lungeS;
+      bodyY += jumpCrouch - LUNGE_DIP * lungeS - STALK_DIP * stalkS;
 
       // Tippy taps: bouncy shoulders
       const tapPhase = time * TAU * 6.2;
@@ -937,7 +1038,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       const tilt =
         Math.sin(time * 0.55) * 0.06 * (1 - runW) * (1 - sleepS) +
         Math.sin(time * 3.1) * 0.12 * excitement * tapW +
-        clamp(fin(cmd.headTilt ?? 0), -0.4, 0.4) +
+        clamp(fin(cmd.headTilt ?? 0), -0.5, 0.5) +
         0.16 * sleepS;
       skel.localQuat[BONE.HEAD_ANCHOR].setFromEuler(eul.set(neckCarriage * 0.4 + headSteady - pitchL * 0.6 + terrainPitch * 0.5, yawL * 0.55, tilt, 'YXZ'));
 
@@ -947,18 +1048,21 @@ export function createDogGaitEngine(): DogGaitEngine {
       const wagTarget = lerp(WAG_HZ_CALM, WAG_HZ_EXCITED, excitement) * (1 - 0.35 * gallopness * runW);
       wagFS += (wagTarget - wagFS) * (1 - Math.exp(-3 * dt));
       wagPhase = frac(wagPhase + wagFS * dt);
-      const wagA = lerp(0.14, 0.5, excitement) * (1 - 0.7 * gallopness * runW) * (1 - sleepS);
+      const wagA = lerp(0.14, 0.5, excitement) * (1 - 0.7 * gallopness * runW) * (1 - sleepS) * (1 - 0.85 * tailStillS) * (1 - 0.6 * stalkS);
       // Lying, the tail stays near the ground (a happy one sweeps it from side to side). In the play
       // bow the raised rump already lifts it, so arousal lifts it less.
       const elev =
         (lerp(-0.1, 0.75, excitement) * (1 - runW * 0.4) * (1 - 0.5 * bowW) + runW * lerp(0.15, 0.25, gallopness) - 0.3 * flex * spineAmp) * (1 - 0.8 * lieW) +
-        0.04 * lieW;
+        0.04 * lieW -
+        0.35 * stalkS;
       // Sickle carriage: the tail arcs up along its length (more when happy, streaming out at speed)
       const curl = lerp(0.05, 0.2, excitement) * (1 - 0.65 * runW) * (1 - lieW);
       for (let i = 0; i < 4; i++) {
         let ty = wagA * (0.55 + i * 0.2) * Math.sin(TAU * wagPhase - i * 0.75) + clamp(yawRateS * 0.06, -0.3, 0.3) * (i + 1) * 0.5;
         // the shake's wave ends in the tail
         if (shakeS > 0) ty += shakeS * 0.5 * (0.6 + i * 0.25) * Math.sin(shakeW * shakeClock - 2.6 - i * 0.5);
+        // (a dream twitch of the tail)
+        if (twitchPart === 6) ty += twitchW * (0.18 + 0.08 * i);
         const tp = i === 0 ? elev : curl * (1.15 - 0.15 * i) - runW * 0.04 * Math.sin(TAU * phase - i);
         stepSpring(tailYaw[i], ty, 5 + 0.8 * i, 0.5, dt, 0, -1.2, 1.2);
         stepSpring(tailPitch[i], tp, 5 + 0.8 * i, 0.6, dt, 0, -1.2, 1.4);
@@ -1014,6 +1118,51 @@ export function createDogGaitEngine(): DogGaitEngine {
         skel.localQuat[BONE.NECK].multiply(qA);
         qA.setFromEuler(eul.set(sn * SNIFF_HEAD + sleepS * SLEEP_HEAD + lungeS * LUNGE_HEAD + bob * 0.6, 0, 0));
         skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+      }
+
+      // Expressions: the stalking crouch, a bark's jerk, air-scenting, a yawn, the ear-scratch's head
+      // turn and the prey-shake, each on top of the carriage above
+      let extraHeadYaw = 0;
+      if (stalkS > 0 || barkW > 0 || airS > 0 || yawnS > 0 || scratchS > 0 || preyS > 0) {
+        const airBob = airS * sniffBobS * 0.045 * Math.sin(time * TAU * 5.5);
+        // Stalking: chest down, the base of the neck forward and low, the head kept level on the target
+        qA.setFromEuler(eul.set(STALK_THORAX * stalkS - BARK_THORAX * barkA, 0, 0));
+        skel.localQuat[BONE.THORAX].multiply(qA);
+        skel.localPos[BONE.THORAX].z -= BARK_CHEST_BACK * barkA;
+        skel.localPos[BONE.NECK].y += -0.012 * stalkS + 0.008 * airS;
+        skel.localPos[BONE.NECK].z += 0.018 * stalkS + BARK_NECK_FWD * barkA;
+        // Scratching: the neck turns and the head tips toward the scratching hind paw, the scratched
+        // ear lowered; each stroke of the paw bumps the head
+        const scr = scratchS * Math.sin(TAU * SCRATCH_HZ * scratchClock);
+        qA.setFromEuler(eul.set(-0.08 * stalkS - BARK_NECK * barkA - 0.22 * airS - 0.12 * yawnS + 0.45 * scratchS, scratchSide * 0.42 * scratchS, -scratchSide * 0.45 * scratchS, 'YXZ'));
+        skel.localQuat[BONE.NECK].multiply(qA);
+        // Prey-shake: the head whips side to side (the neck a beat behind it), rolling with it
+        const pw = TAU * PREY_SHAKE_HZ * preyClock;
+        const preyYaw = PREY_SHAKE_YAW * preyS * Math.sin(pw);
+        if (preyS > 0) {
+          qA.setFromEuler(eul.set(0, 0.22 * preyS * Math.sin(pw - 0.7), 0.05 * preyS * Math.sin(pw - 1.2), 'YXZ'));
+          skel.localQuat[BONE.NECK].multiply(qA);
+          qA.setFromEuler(eul.set(0, 0, 0.05 * preyS * Math.sin(pw - 1.6)));
+          skel.localQuat[BONE.THORAX].multiply(qA);
+        }
+        qA.setFromEuler(
+          eul.set(
+            -0.06 * stalkS + 0.03 * barkA - 0.3 * airS + airBob - 0.3 * yawnS + 0.12 * scratchS + 0.035 * scr,
+            scratchSide * 0.3 * scratchS + preyYaw,
+            -scratchSide * 0.42 * scratchS + 0.16 * preyS * Math.sin(pw + 0.4),
+            'YXZ'
+          )
+        );
+        skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+        extraHeadYaw = scratchSide * 0.72 * scratchS + preyYaw + 0.22 * preyS * Math.sin(pw - 0.7);
+        // (weight off the scratching haunch)
+        if (scratchS > 0) {
+          qA.setFromEuler(eul.set(0, 0, scratchSide * 0.05 * scratchS));
+          skel.localQuat[BONE.PELVIS].multiply(qA);
+          // (the chest curls round toward the paw too)
+          qA.setFromEuler(eul.set(0, scratchSide * 0.12 * scratchS, -scratchSide * 0.1 * scratchS));
+          skel.localQuat[BONE.THORAX].multiply(qA);
+        }
       }
 
       // Shake-off: each spine bone rolls about the body's long axis, the wave travelling from the
@@ -1364,6 +1513,29 @@ export function createDogGaitEngine(): DogGaitEngine {
           toeM[c].lerp(tmp2.set(0, -0.45, 0.89), kickW * 0.6).normalize();
         }
 
+        // Seated ear-scratch: the hind paw reaches up and forward toward the ear and paddles there
+        // (on top of the planted / posed spot, never written back, like the kick)
+        if (c === scratchLeg && scratchS > 1e-3 && !moving && jumpU < 0) {
+          const ph = time * TAU * SCRATCH_HZ;
+          pawM[c].y += scratchS * (SCRATCH_UP + 0.016 * Math.sin(ph));
+          pawM[c].z += scratchS * (SCRATCH_FWD + 0.022 * Math.sin(ph + 0.9));
+          pawM[c].x += scratchS * SCRATCH_OUT * (c === 0 ? 1 : -1);
+          toeM[c].lerp(tmp2.set(0, 0.2, 0.98), scratchS * 0.7).normalize();
+          grounded[c] = false;
+        }
+
+        // Dream twitches: one paw jerks, or all four paddle as if running in the dream
+        if (twitchPart >= 0 && jumpU < 0 && !moving) {
+          if (twitchPart === c) {
+            pawM[c].y += twitchW * 0.012;
+            pawM[c].z += twitchW * 0.016;
+          } else if (twitchPart === 7) {
+            const ph = time * TAU * 3.2 + c * 1.6;
+            pawM[c].z += twitchW * 0.014 * Math.sin(ph);
+            pawM[c].y += twitchW * 0.008 * Math.max(0, Math.sin(ph + 0.8));
+          }
+        }
+
         legSpec.paw = pawM[c];
         legSpec.distalDir = distalM[c];
         legSpec.toeDir = toeM[c];
@@ -1376,14 +1548,15 @@ export function createDogGaitEngine(): DogGaitEngine {
       const pant = clamp01(fin(cmd.pantAmount));
       const jawTarget = clamp(fin(cmd.jawOpenRad), 0, 0.7) + pant * (0.2 + 0.05 * Math.sin(time * TAU * 3.2));
       jawS += (jawTarget - jawS) * (1 - Math.exp(-14 * dt));
-      skel.updateHeadMatrices(jawS);
+      // A bark pops the jaw open and shut faster than the smoothing above (crisp, in time with the sound)
+      skel.updateHeadMatrices(barkW > 0 || yawnS > 0 ? Math.max(jawS, barkW * lerp(BARK_JAW_MIN, BARK_JAW_MAX, barkI), yawnS * 0.66) : jawS);
 
       // ---------------- Secondary: ears & tag ----------------
       skel.getBoneWorldPos(BONE.HEAD_ANCHOR, tmp);
       toWorld(tmp, tmp2);
       skel.getBoneWorldPos(BONE.THORAX, tmp);
       toWorld(tmp, chestW);
-      const headYawW = rootYaw + yawL;
+      const headYawW = rootYaw + yawL + extraHeadYaw;
       if (!secondaryInit || dt <= 1e-5) {
         prevHeadW.copy(tmp2);
         prevChestW.copy(chestW);
@@ -1416,10 +1589,18 @@ export function createDogGaitEngine(): DogGaitEngine {
       const airspeed = Math.hypot(headVel.x, headVel.z);
       const sweep = clamp(airspeed * 0.12, 0, 0.55);
       const perk = excitement * 0.12 * (1 - runW) * (cmd.headLookWorld ? 1 : 0);
+      // Mood: pricked forward (alert), swept back (happy), hanging wide (drowsy), one up one down
+      const perkW = clamp01(fin(cmd.earPerk ?? 0));
+      const backW = clamp01(fin(cmd.earBack ?? 0));
+      const relaxW = clamp01(fin(cmd.earRelax ?? 0));
+      const asym = clamp(fin(cmd.earAsym ?? 0), -1, 1);
       for (let e = 0; e < 2; e++) {
         const side = e === 0 ? 1 : -1;
-        stepSpring(earX[e], sweep - perk + Math.max(petW * 0.5, sleepS * 0.35), 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25), -0.6, 1.0);
-        stepSpring(earZ[e], 0.04 * excitement, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5 + side * shakeRollRate * 2.2, -40, 40), -0.25, 0.9);
+        const flick = Math.max(clamp01(fin((e === 0 ? cmd.earFlickL : cmd.earFlickR) ?? 0)), twitchPart === 4 + e ? twitchW * 0.6 : 0);
+        const moodX = -0.2 * perkW + 0.38 * backW + 0.1 * relaxW - side * asym * 0.16 - 0.1 * barkA + 0.06 * yawnS;
+        const moodZ = 0.05 * perkW + 0.14 * relaxW + 0.12 * barkA + side * asym * 0.04;
+        stepSpring(earX[e], sweep - perk + Math.max(petW * 0.5, sleepS * 0.35) + moodX, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25) - 45 * flick, -0.6, 1.0);
+        stepSpring(earZ[e], 0.04 * excitement + moodZ, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5 + side * shakeRollRate * 2.2, -40, 40) + 30 * flick, -0.25, 0.9);
       }
       diag.earRotL.x = earX[0].x;
       diag.earRotL.z = 0.05 + earZ[0].x;

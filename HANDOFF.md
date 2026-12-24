@@ -5,10 +5,57 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-23, after session 17):** `master` has session 17 (`fix: solid fur, no
-see-through alpha-to-coverage veil`) on top of session 16 (`0314e14` + docs commit `cb78637`),
-plus a docs commit for this file; **pushed** to `origin` and **deployed** to
-https://mitchallain.github.io/tajmashed/. `TODO.md` unchanged this session.
+**State (2026-12-24, after session 18):** session 18 (Dog Realism **Phase 3**: barking and
+lifelike behaviours) is in the **working tree, not committed** (the user hasn't been asked yet) on
+top of `35a1417` (session 17's docs commit; sessions 16–17 are pushed and deployed to
+https://mitchallain.github.io/tajmashed/). `TODO.md` unchanged (its barking item stays open until
+the user has heard it).
+
+**Session 18 (the user: "execute phase 3"):** everything in §1b Phase 3 is built. Details in
+`docs/ball-fetch-and-gaits.md` (gait "Expressions" and behaviour "Expressions").
+- **Opt-in, bit-identical when off:** `createDogBehavior(rng, { expressive: true, expressiveRng })`
+  (`dog.ts` turns it on). All its random draws go through `expressiveRng` and none of the code
+  runs without `expressive`; the new `GaitCommand` fields are no-ops when absent or 0. Proof:
+  `idleR.ts` / `snowR.ts` seeds 1–3 × 300 s and `fetchslide.ts` outputs byte-identical to
+  `35a1417` (`/tmp/tjp3/base/` vs `/tmp/tjp3/v2/`), plus a unit test comparing bone matrices with
+  the fields absent vs zero.
+- **Barking:** bursts of 1–3 barks, 2.8–6.3 s cooldown, never carrying or asleep; triggers on the
+  ball shaken / held still / grabbed, clicks, begging, free-zoomies bow teases, leaves, after a
+  listening freeze. Gait: jaw pop (unsmoothed, in time with the sound), neck jerk, chest push,
+  shoulder bounce, ear flare. Sound: new `src/audio/vocal.ts` (pure source–filter synth:
+  Rosenberg glottal pulses with jitter / shimmer / period doubling, aspiration, onset burst,
+  4 gliding formant resonators), each bark rendered fresh; `sound.bark/yawn/growl/scratch`.
+- **Micro-behaviours:** curiosity head tilts (pointer hovering, ball held still, leaf, listening)
+  with asymmetric ears; ear moods (perk / back / relax) and flicks; stalking crouch over a ball
+  held still; terrier prey-shake after a lunge catch (p 0.6, with a growl half the time); weaving
+  strolls with the nose sweeping and freeze-and-listen stops; at rest on the step (idle on) an
+  ear-scratch, air-scenting into the wind or a yawn every 9–25 s; dream twitches and muffled
+  dream "wuffs"; a yawn on waking. Debug: `__tj.fetch.express(kind)`, `getState().expression`,
+  `dog.setDebugCommand(fields)` (`doglab.html?cmd={json}`).
+- **Checks:** `npm test` 77/77 (9 new in `tests/dogExpressions.test.ts`: identical gait with the
+  fields off, bark bursts / cooldown, no bark carrying or asleep, tilt + ear asymmetry, scratch
+  (paw > 12 cm up, other paws < 5 mm slide), dream twitches + waking yawn, stalk + prey-shake +
+  home, synth finite / normalised / pitch drop); `tsc --noUnusedLocals --noUnusedParameters` clean;
+  `npm run build` clean (main chunk 1046 → 1061 KB); expressive node sim `/tmp/tjp3/sim/expr.ts`
+  seeds 1–3 × 400 s with a scripted user: no NaN, never out of the yard, max slide 0.9 cm/frame,
+  0 barks carrying or asleep, ≤ 2 barks a burst, ≥ 4.5 s between bursts; 16/16 scripted fetches
+  (home 10.3–15.7 s), clean console; doglab renders (`/tmp/tjp3/lab/`: `sheet1.png`, `scratchL3.png`,
+  `prey.png`) and live pup-cam shots (`/tmp/tjp3/live/vis_sheet.png`). Audio (analyser tap,
+  `/tmp/tjp3/live/snd.json`): bark peak 0.11 from the front camera (ambience 0.06), 0.31 from the pup
+  camera, no clipping; `BARK_LEVEL` was then raised 0.32 → 0.4 (not re-measured). WAVs to
+  audition offline: `/tmp/tjp3/audio/{barks,burst,dream,yawn,growl}.wav`
+  (`render.ts`). No shader change, so GPU / mesh hashes weren't re-measured.
+- **Not heard by anyone:** the bark, yawn, growl and scratch sounds were only checked
+  numerically (spectrum: energy centred 0.5–2 kHz, 4 kHz band −15 dB; pitch 420 → 290 Hz).
+  Expect tuning (knobs: `barkSpec` in `vocal.ts`, `BARK_LEVEL`, trigger probabilities in
+  `dogBehavior.ts`).
+- **Found on the way:** the intermittent "bare skin, fins / cards hanging apart" glitch (sessions
+  15 and 17) showed up in 2 of 3 doglab runs of the same scratch render, in the 4th panel: the
+  dog drew **with no fur shells at all**, only skin, fins and cards (`/tmp/tjp3/lab/cmp_rear.png`).
+  Likely doglab-only: it has no shader warm-up, so the shell program may not be ready for that
+  draw. Not seen in the app; not investigated further.
+- **Prey-shake not caught live:** it's random (p 0.6) and the one live throw didn't roll it; it's
+  covered by the unit test and `doglab.html?pose=stand&view=front&dt=0.035&cmd={"headShakeWeight":1}`.
 
 **Session 17 (the user: "fur still looks strange, semi translucent. Fix it"; then commit, push,
 deploy, update this file):**
@@ -137,7 +184,13 @@ then to commit, push, deploy and update this file and `TODO.md`.
   profile follow-cam, home portraits, Christmas hat, rain, night) against `0fbb65e`. GPU not
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
-**First thing next session:** ask the user
+**First thing next session:** ask the user whether to commit / push / deploy session 18 (Phase 3),
+then for a listen and a look: sound on (`M`), shake the ball over the pup and hold it still
+(stalk, tilt, demanding bark), click it, hover the pointer by it, throw a ball on the lawn (lunge,
+maybe a prey-shake and growl), leave it alone on the step with idle on (scratch / scent / yawn),
+let it nap (twitches, waking yawn). Then the older items below.
+
+**Before session 18, the first thing was:** ask the user
 1. (sessions 16–17 are committed and live: start with the reviews)
 2. how the pup camera follows (`?cam=pup`, throw the ball, orbit while it runs) and whether the
    fur still looks translucent after session 17 (zoom in on the head, ears and legs; Medium vs
@@ -581,6 +634,12 @@ deviations / notes for later:
 ---
 
 ### Phase 3 — Barking & Lifelike Behaviors (`src/scene/dogBehavior.ts`, `src/scene/dogGait.ts`, `src/scene/dog.ts`, `src/audio/soundscape.ts`, `src/main.ts`)
+
+**Done in session 18 (uncommitted, awaiting the user's review; see §1 "Session 18").** Differences
+from the plan below: `sound.bark(pos, intensity, pitch, muffled)` (pitch instead of `kind`), the
+synth lives in its own pure module `src/audio/vocal.ts` and renders offline per bark; the
+expressions are opt-in (`expressive`) with their own RNG stream; extras: a play growl with the
+prey-shake, muffled dream barks, a yawn among the rest actions, the scratch sound.
 
 **Goals (including the `TODO.md` open item on barking):**
 1. **Barking animation timed with Web Audio bark sound (`TODO.md`):**
@@ -1193,6 +1252,16 @@ turns the mode on when `PRE="window.__XM=true"`), `noff.js` (hide fireflies for 
 for a phase strip. Its treadmill poses don't exercise the stop / idle-step paths. Session 12 added
 `&focus=head` (four head close-ups: front, front 3/4, right side, high 3/4; use `zoom=3`).
 
+**Session 18 tooling: `/tmp/tjp3/`** (local only): `base/` and `v1/`, `v2/` (node sim outputs at
+`35a1417` vs the working tree, for `cmp`), `sim/expr.ts <seed> <secs>` (behaviour + gait with
+expressions on and a scripted user grabbing / shaking / throwing / hovering / clicking: barks per
+state, burst gaps, expression times, slide; `V=1` logs expression changes), `sim/scratch.ts`
+(paw vs ear-root position in the sit + scratch; `SIDE=-1`), `audio/render.ts` (renders
+`barks/burst/dream/yawn/growl.wav` and prints f0 / octave bands, `spec.ts`), `lab/` (doglab renders
+with `cmd=`), `live/snd.json` (levels with `PRE=/tmp/tjnew/audiotap.js`), `live/vis.json`
+(pup-cam scratch / scent / yawn / stalk / shake-the-ball / prey-shake sequence). `doglab.html`
+gained `cmd={json}` (extra gait command fields held in the debug pose).
+
 **Session 15 tooling: `/tmp/tjap/`** (local only): `base/` (doglab renders at `0fbb65e`),
 `v1/`–`v4/`, `final/` (working tree), `live_base/` / `live_v4/` (fetch profile follow-cam,
 `steps/fetch2.json`), `live_xmas|rain|night/` (`steps/portrait.json`: head portraits at home),
@@ -1319,6 +1388,10 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
+- **2026-12-24, session 18 (working tree, uncommitted):** Dog Realism Phase 3: barking (procedural
+  vocal-tract synth + bark animation), curiosity tilts, ear moods / flicks, stalking crouch,
+  prey-shake + growl, weaving strolls with listening freezes, seated ear-scratch / air-scenting /
+  yawn, dream twitches and wuffs, waking yawn. Opt-in `expressive`; old paths bit-identical.
 - **2026-12-23, session 14 (pushed and deployed, pending review):** fixed the occasional
   black-frame flicker (adaptive-resolution resizes ran after the draw and wiped the canvas; now
   before it); the pup lunges at a ball on the ground (surge, chest dive, mouth to the ball, scoop

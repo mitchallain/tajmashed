@@ -37,11 +37,13 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/trample.ts` | Interactive grass and snow footprints: a top-down field of where the lawn is pressed flat or snow is dented, read by the grass and snow shaders |
 | `src/scene/santaHat.ts` | Christmas-mode Santa hat mounted on `dog.headAttachment` with a damped-pendulum floppy tip |
 | `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
+| `src/audio/vocal.ts` | Pure source–filter synthesis of the pup's barks, the dream "wuff", the yawn's whine and the play growl (`synthVocal` + `barkSpec` / `yawnSpec` / `growlSpec`), played by `soundscape.ts` |
 | `src/main.ts` | Pointer capture + OrbitControls handoff (ball drag, petting), dog ↔ ball ↔ doors ↔ leaf frame sync, offer-spot and nap-spot pickers, grass/snow stamping, `?debug` harness |
 
 Pure modules (`yard`, `ball`, `dogSkeleton`, `dogGait`, `dogBehavior`) import each other with
 explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.test.ts`
-(`nix develop --command npm test`, 59 tests across all suites).
+(`nix develop --command npm test`, 77 tests across all suites; the expressions are in
+`tests/dogExpressions.test.ts`).
 
 ## World facts (Y-up, metres)
 
@@ -249,6 +251,27 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   `PELVIS` (0.1, 2.1) and out into the tail (lag 2.6 + 0.5 · i), crouching 1 cm over planted paws.
   The head's roll rate flings the ear springs sideways (`side * shakeRollRate * 2.2`). `shakeWeight`
   eases in fast (18 s⁻¹) and out (10 s⁻¹).
+- **Expressions** (optional `GaitCommand` fields, all no-ops when absent or 0, tested bit-identical):
+  - `barkWeight` / `barkIntensity`: the behaviour's ~0.2 s pulse. The jaw pops open to 0.4–0.56 rad
+    **without** the jaw smoothing (so it is in time with the sound), the neck jerks up (0.13 rad)
+    and its base thrusts 1.2 cm forward, the chest lifts 0.045 rad and pushes back 6 mm, the
+    shoulders get an upward kick on the spring at the onset (the front-end bounce), the ears flare.
+  - `scratchWeight` / `scratchSide`: seated ear-scratch. The hind paw on that side reaches
+    19 cm up / 7 cm forward / 4.5 cm out from its posed spot and paddles at 5.5 Hz (on top of the
+    posed spot, never written back; marked not grounded, so it gets a footfall when it comes down),
+    while the neck pitches down 0.45, yaws 0.42 and rolls 0.45 toward it, the head tips the scratched
+    ear down (roll 0.42) and bumps with each stroke, the chest curls toward it and the pelvis shifts
+    off that haunch. The paw ends ~10 cm from the ear root (the leg can't reach further).
+  - `airScentWeight` (nose up 0.3 + neck 0.22, with 5.5 Hz nose bobs while `sniffing`), `yawnWeight`
+    (jaw 0.66 rad, head back 0.3; `dog.ts` screws the eyes shut and curls the tongue up),
+    `stalkWeight` (body down 3 cm, chest 0.16 rad, neck base forward / low, tail low and still),
+    `tailStill`, `headShakeWeight` (prey-shake: the head yaws ±0.42 rad at 7.2 Hz with the neck a
+    beat behind and a roll; the shake's yaw feeds the ears' head-yaw-rate fling).
+  - Ears: `earPerk` (forward), `earBack`, `earRelax` (wide), `earAsym` (+ perks the left ear, the
+    right falls back: used in head tilts), `earFlickL/R` (a force pulse on one ear's springs).
+  - `twitchWeight` / `twitchPart` (dreams): a paw jerks 1.2 cm up / 1.6 cm forward, an ear flicks,
+    the tail flips, or all four paws paddle (3.2 Hz); eased at 30 s⁻¹ so a twitch cut short relaxes.
+  - `headTilt` now clamps at ±0.5 rad (was ±0.4) for the curiosity tilt.
 - **Footfall and activity events:** `dog.onFootfall(pos, hind, speed)` fires when a paw's
   `groundedFeet` flag goes false → true (not in debug poses), `dog.onLand(pos)` when a hop ends,
   `dog.onSniff(nose)` when a burst of sniffs starts, `dog.onLieDown(head)` when it lies down (a
@@ -397,6 +420,56 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     toward the sun misses the shed's box and the tree crowns modelled as 7 spheres), scored by
     distance from the pup plus noise, +20 if off screen (NDC |x| < 0.75, y −0.7 … 0.45). None when
     the sun is weak or low (dusk / night).
+- **Expressions** (opt-in: `createDogBehavior(rng, { expressive: true, expressiveRng? })`; `dog.ts`
+  turns them on). Every random draw for them goes through `expressiveRng` (default: the main rng)
+  and none of the code runs without `expressive`, so the old tests and node sims are bit-identical
+  (checked: `idleR.ts`, `snowR.ts`, `fetchslide.ts`). `expression` reports what's showing, and
+  `express(kind)` forces one for debugging (`__tj.fetch.express`).
+  - *Barking:* `requestBark(n, intensity)` starts a burst of 1–3 barks (0.16–0.22 s each, 0.16–0.33 s
+    apart, each a touch lower), then a 2.8–6.3 s cooldown. Never with the ball in the mouth (a
+    catch cancels a burst) or asleep. `cb.onBark(intensity, pitch, muffled)` fires as each bark
+    starts; the burst runs every frame, mid-hop too. Triggers: the ball shaken over the pup
+    (`ANTICIPATING`, 1–2 barks, and it switches to tippy-taps or a bow), held still for > 3.2 s
+    (now and then a demanding bark), a grab (p 0.3), a click at rest (p 0.5, 1–2) or while begging
+    / strolling (p 0.5 / 0.3), a beg pose starting (p 0.45), a play-bow tease in zoomies without
+    the ball (p 0.6), a leaf noticed (p 0.45), the end of a listening freeze (p 0.18). Asleep, the
+    paddling dream twitch sometimes gives one or two muffled "wuffs" (`muffled`, the jaw barely
+    moving).
+  - *Curiosity tilts:* 0.26–0.42 rad of head roll, alternating sides, with the upper ear pricked
+    (`earAsym`): after the pointer hovers near the resting pup for 0.6 s (again every 1.4–3 s while
+    it stays), over a ball held still for 2.2 s, on noticing a leaf, and in half the listening
+    freezes.
+  - *Ear moods:* pricked forward with the pointer near, chasing, begging, noticing a leaf,
+    listening, stalking; back when happy (clicked) or racing about (zoomies, the gallop home);
+    relaxed and wide sitting calm or lying awake. At rest an ear flicks every 3–11 s.
+  - *Stalking:* a ball held still (< 0.12 m/s) over the posed pup for 1.2 s: it drops into the
+    stalking crouch (no tippy-taps or bow), mouth shut, tail still.
+  - *Prey-shake:* after a lunge catch (p 0.6; not on the steps, not when bringing the ball to the
+    viewer) the head stays down for the scoop, then shakes the ball for 0.36–0.52 s, standing, with
+    a play growl through it half the time (`cb.onGrowl`), before the zoomies.
+  - *Strolls:* the walk to each stop weaves (a yaw bias of `0.3 sin(3.6 s) + 0.12 sin(1.3 s)` over
+    the distance walked `s`, only on a clear run to the stop and fading out over the last 1.5 m:
+    `steerTo`'s `yawBias`), the nose sweeping side to side ahead and dipping to a scent now and
+    then; every 5–19 s of walking it freezes for 1.2–1.9 s to listen (head up toward a point 4 m
+    off, ears pricked, tail still).
+  - *At rest on the step* (sitting settled, `poseWeight > 0.85`, idle activities on, nothing going
+    on): every 9–25 s an ear-scratch (1.6–2.5 s, `cb.onScratch`), a sniff of the breeze (1.8–3.2 s,
+    nose up into the wind, `UPWIND`, with sniff bursts) or a yawn (1.6 s, `cb.onYawn`). Petting,
+    a click or the pointer cut it short.
+  - *Naps:* dream twitches every 1.5–6.5 s while asleep (a paw, an ear, the tail, or 1.2–2.2 s of
+    paddling); waking by itself (not when clicked) it yawns first (p 0.85; the wake phase grows
+    from 1.6 to 2.15 s).
+  - *Sounds* (`soundscape.ts` via `dog.onBark` / `onYawn` / `onGrowl` / `onScratch` in `main.ts`):
+    each bark is synthesised fresh (`vocal.ts`): Rosenberg glottal pulses (differentiated) along a
+    pitch contour starting 400–450 Hz × pitch, rising ~8 % and falling to ~0.64, with jitter,
+    shimmer and period doubling for roughness, breathy aspiration pulsing with the flow and a
+    noise burst at the onset, through parallel formant resonators (680 / 1380 / 2600 / 3600 Hz,
+    gliding to 0.8× as the jaw closes). Played at the mouth with `at(pos, EVENT_REF)` (muffled
+    indoors like the rest), peak level `BARK_LEVEL` 0.4 × (0.55 + 0.45 × intensity). Measured with
+    the analyser tap: peak 0.11 from the front camera (ambience 0.06), ~0.3–0.4 from the pup camera,
+    no clipping. The yawn: a breath in, then a 0.8–1.05 s whine (560 Hz rising to ×1.45);
+    the growl: 105 Hz, very rough, 22–28 Hz tremolo; the scratch: paw thumps at 5.5 Hz with the
+    tag jingling. Nobody has listened to them yet.
 - Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
@@ -440,8 +513,10 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
   `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`
   (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
-  `startActivity(kind)` (`'wander' | 'nap' | 'zoomies' | 'snow' | 'shake'`), `dropLeaf(x?, y?, z?)`,
-  `setIdle(on)`; `getState()` includes `activity`.
+  `startActivity(kind)` (`'wander' | 'nap' | 'zoomies' | 'snow' | 'shake'`), `express(kind)`
+  (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`), `dropLeaf(x?, y?, z?)`,
+  `setIdle(on)`; `getState()` includes `activity` and `expression`. `dog.setDebugCommand(fields)` holds
+  extra gait fields in a debug pose (`doglab.html?cmd={...}`).
 - Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460
   budget); full fetch cycle 9–12 s; clean console.
 - Local-only tooling (git-ignored): `doglab.html` dog-only lab (see `HANDOFF.md`).

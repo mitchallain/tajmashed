@@ -108,6 +108,15 @@ export interface DogBehaviorOptions {
   idleAfter?: readonly [number, number];
   /** A sunny spot to nap in (in view of the camera), or null to nap by the steps. */
   napSpot?: (dogPos: THREE.Vector3) => XZ | null;
+  /**
+   * Expressions (default off): barking, curiosity head tilts, ear moods and flicks, the stalking
+   * crouch over a ball held still, the prey-shake of a caught ball, a weaving, now and then
+   * listening stroll, dream twitches, a waking yawn and, with the idle activities on, an
+   * ear-scratch / air-scenting / a yawn while sitting at rest.
+   */
+  expressive?: boolean;
+  /** RNG for the expressions (default: the main one). A separate stream keeps them from shifting it. */
+  expressiveRng?: () => number;
 }
 
 export interface BallSnapshot {
@@ -124,6 +133,14 @@ export interface BehaviorCallbacks {
   onPounceLeaf?(id: number): void;
   /** Snapped at a snowflake (the jaws closing). */
   onSnap?(caught: boolean): void;
+  /** A bark starts now (the jaw pops open with it): `intensity` 0..1, `pitch` ~1, `muffled` a dream "wuff". */
+  onBark?(intensity: number, pitch: number, muffled: boolean): void;
+  /** A yawn starts now (it lasts ~1.5 s). */
+  onYawn?(): void;
+  /** A playful growl through the ball, `dur` s (the prey-shake). */
+  onGrowl?(dur: number): void;
+  /** A seated ear-scratch starts now (`dur` s; `side` +1 the dog's left hind paw). */
+  onScratch?(dur: number, side: number): void;
 }
 
 export interface DogBehaviorController {
@@ -159,6 +176,10 @@ export interface DogBehaviorController {
   readonly snowFlake: SnowFlakeSnapshot | null;
   /** It's raining (rain mode): the pup keeps under the roof when left to itself. */
   setRaining(on: boolean): void;
+  /** The expression showing right now, e.g. 'bark', 'scratch', 'tilt', 'stalk' ('' if none). */
+  readonly expression: string;
+  /** Debug / tests: show an expression now if it can be (see ExpressionKind). Returns false if it can't. */
+  express(kind: ExpressionKind): boolean;
   /** How wet the coat is 0..1: a soaked pup shakes it off when it gets home. */
   setCoatWet(wet: number): void;
   triggerHappy(): void;
@@ -181,6 +202,11 @@ export interface DogBehaviorController {
 }
 
 export type IdleActivityKind = 'wander' | 'nap' | 'zoomies' | 'snow' | 'shake';
+/**
+ * 'bark' (any time but asleep or carrying), 'tilt', 'flick', 'scratch' / 'scent' / 'yawn' (sitting
+ * at rest), 'twitch' (asleep), 'listen' (strolling between stops).
+ */
+export type ExpressionKind = 'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen';
 
 const DOG_RADIUS = 0.22;
 /** A full shake, head to tail (s). */
@@ -205,6 +231,8 @@ const LUNGE_DECEL = 8;
 const LUNGE_ARRIVE_SPEED = 0.6;
 /** Head held down with the ball after the catch (s) before it comes up. */
 const LUNGE_SCOOP = 0.12;
+/** Into the wind (the grass shader's gusts travel along +x, a little +z): where the pup scents the air. */
+const UPWIND = { x: -0.944, z: -0.33 } as const;
 const REST_YAW_STEP = -0.82;
 const REST_YAW_ASIDE = -1.27;
 /** In the rain with the doors open: the resting spot beside the steps, but tucked in under the eaves. */
@@ -401,6 +429,72 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let raining = false;
   let coatWet = 0;
 
+  // Expressions (opt-in, see DogBehaviorOptions.expressive). Every random draw for them goes through
+  // `xr`, and none of this runs unless `expressive`, so the old paths are untouched without it.
+  const expressive = opts.expressive === true;
+  const xr = opts.expressiveRng ?? rng;
+  /** The gait's pose weight last passed to update (is the sit settled?). */
+  let poseW = 0;
+  /** The callbacks last passed to update (for express()). */
+  let lastCb: BehaviorCallbacks | null = null;
+  // Barking: bursts of 1–3 barks with short gaps, then a cooldown
+  let barkLeft = 0;
+  let barkT = -1;
+  let barkDur = 0.19;
+  let barkGap = 0;
+  let barkCool = 0;
+  let barkInt = 0.8;
+  let barkPitch = 1;
+  let barkMuffled = false;
+  // Curiosity head tilt (alternating sides)
+  let tiltS = 0;
+  let tiltSide = 1;
+  let tiltAmt = 0.32;
+  let tiltLeft = 0;
+  let tiltCool = 0;
+  /** How long the pointer has been hovering near the pup. */
+  let attnTime = 0;
+  // Ear flicks at rest
+  let flickIn = 4;
+  let flickT = -1;
+  let flickEar = 0;
+  // Sitting at rest: now and then an ear-scratch, a sniff of the breeze, or a yawn
+  type RestAct = 'scratch' | 'scent' | 'yawn';
+  let restAct: RestAct | null = null;
+  let restT = 0;
+  let restDur = 0;
+  let restIn = 10;
+  let scratchSide = 1;
+  const scentAt = new THREE.Vector3();
+  let scentSniffT = 0;
+  let scentSniffOn = false;
+  // Waking from a nap with a yawn
+  let wakeYawn = false;
+  let yawned = false;
+  // Dream twitches
+  let twitchIn = 2;
+  let twitchT = -1;
+  let twitchDur = 0.2;
+  let twitchPart = 0;
+  // The ball held still or shaken over the pup (ANTICIPATING)
+  const lastBallPos = new THREE.Vector3();
+  let ballSpeedS = 0;
+  let ballStill = 0;
+  let ballShake = 0;
+  let shakeReacted = false;
+  let stalkW = 0;
+  // Prey-shake of the caught ball
+  let preyT = -1;
+  let preyDur = 0.45;
+  let growled = false;
+  // Strolling: a weaving path and nose, now and then a freeze to listen
+  let meander = 0;
+  let meanderSeed = 0;
+  let listenT = -1;
+  let listenDur = 1.5;
+  let listenIn = 8;
+  const listenAt = new THREE.Vector3();
+
   const cmd: GaitCommand = {
     speed: 0,
     yawRate: 0,
@@ -437,6 +531,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     if (s === 'ANTICIPATING') posing = false;
     if (s !== 'SNOW_PLAY') flake.active = false;
     if (s !== 'SNOW_PLAY' && s !== 'NAPPING') shakeT = -1;
+    restAct = null;
+    listenT = -1;
+    preyT = -1;
+    twitchT = -1;
+    stalkW = 0;
   };
 
   const home = (): { x: number; y: number; z: number } => (doorsOpen ? (raining ? ASIDE_DRY_POS : ASIDE_POS) : STEP_POS);
@@ -486,12 +585,14 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
    * Steer toward `target` (routing around the shed), accelerate to `topSpeed`, slow for sharp
    * turns and arrival. Returns the remaining straight-line distance.
    */
-  const steerTo = (target: XZ, topSpeed: number, dt: number, arrive = 0.0): number => {
+  const steerTo = (target: XZ, topSpeed: number, dt: number, arrive = 0.0, yawBias = 0): number => {
     const dist = Math.hypot(target.x - position.x, target.z - position.z);
     const wp = nextWaypointAroundShed({ x: position.x, z: position.z }, target, DOG_RADIUS, doorsOpen);
     const wdx = wp.x - position.x;
     const wdz = wp.z - position.z;
-    const desiredYaw = Math.hypot(wdx, wdz) > 1e-3 ? Math.atan2(wdx, wdz) : yaw;
+    let desiredYaw = Math.hypot(wdx, wdz) > 1e-3 ? Math.atan2(wdx, wdz) : yaw;
+    // A meander off the straight line (only on a clear run to the target, fading out on arrival)
+    if (yawBias !== 0 && wp.x === target.x && wp.z === target.z) desiredYaw += yawBias * smoothstep(0.5, 1.5, dist);
     const maxRate = lerp(6.5, 3.4, clamp(speed / 4.5, 0, 1)) * (1 + burstTimer * 0.2);
     const err = Math.abs(wrapAngle(desiredYaw - yaw));
     turnToward(desiredYaw, maxRate, dt);
@@ -609,6 +710,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       case 'playBowTease':
         maneuverLeft = 0.6 + rng() * 0.5;
         maneuverSpeed = 0;
+        // (zoomies without the ball: "chase me!")
+        if (expressive && freeZoomies && xr() < 0.6) requestBark(xr() < 0.4 ? 2 : 1, 0.9);
         break;
     }
   };
@@ -745,6 +848,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     dwelling = false;
     legTime = 0;
     wanderSpeed = 0.5 + rng() * 0.3;
+    if (expressive) {
+      meander = 0;
+      meanderSeed = xr() * Math.PI * 2;
+      listenIn = 5 + xr() * 10;
+    }
     sitting = false;
     resetSniff();
     enter('WANDERING');
@@ -819,6 +927,125 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   /** Shake-off envelope 0..1 for the gait (`u` = time into the shake / SHAKE_DUR). */
   const shakeEnvelope = (u: number): number => smoothstep(0, 0.12, u) * (1 - smoothstep(0.78, 1, u));
 
+  // ---------------- Expressions ----------------
+
+  /** Ask for a burst of `n` barks (1–3). Not with the ball, asleep, mid-burst or cooling down. */
+  const requestBark = (n: number, intensity: number): boolean => {
+    if (!expressive || carrying || barkT >= 0 || barkLeft > 0 || barkCool > 0) return false;
+    if (state === 'NAPPING' && napPhase === 'sleep') return false;
+    barkLeft = clamp(Math.round(n), 1, 3);
+    barkGap = 0.03;
+    barkInt = clamp(intensity, 0, 1);
+    barkMuffled = false;
+    return true;
+  };
+
+  /** Dreaming: a muffled "wuff" or two with the mouth barely moving. */
+  const dreamBark = (): void => {
+    if (barkT >= 0 || barkLeft > 0) return;
+    barkLeft = xr() < 0.4 ? 2 : 1;
+    barkGap = 0.05;
+    barkInt = 0.2;
+    barkMuffled = true;
+  };
+
+  /** Runs the bark burst (every frame, mid-hop too) and shapes the pulse for the gait. */
+  const tickBark = (dt: number, cb: BehaviorCallbacks): void => {
+    barkCool = Math.max(0, barkCool - dt);
+    // Never with the ball in the mouth
+    if (carrying && !barkMuffled) {
+      barkLeft = 0;
+      barkT = -1;
+    }
+    if (barkT >= 0) {
+      barkT += dt;
+      if (barkT >= barkDur) {
+        barkT = -1;
+        if (barkLeft > 0) barkGap = 0.16 + xr() * 0.17;
+        else barkCool = barkMuffled ? 3 : 2.8 + xr() * 3.5;
+      }
+    } else if (barkLeft > 0) {
+      barkGap -= dt;
+      if (barkGap <= 0) {
+        barkLeft--;
+        barkT = 0;
+        barkDur = barkMuffled ? 0.13 : 0.16 + xr() * 0.06;
+        // (each bark of a burst a touch lower; harder barks pitch up)
+        barkPitch = (0.95 + xr() * 0.1) * (1 + 0.1 * (barkInt - 0.7)) * (1 - 0.025 * barkLeft);
+        cb.onBark?.(barkMuffled ? barkInt : clamp(barkInt * (0.88 + 0.12 * xr()), 0, 1), barkPitch, barkMuffled);
+      }
+    }
+    if (barkT >= 0) {
+      // Pop open, a beat held, snap shut
+      const u = barkT / barkDur;
+      cmd.barkWeight = smoothstep(0, 0.2, u) * (1 - smoothstep(0.55, 0.92, u)) * (barkMuffled ? 0.12 : 1);
+      cmd.barkIntensity = barkInt;
+    }
+  };
+
+  /** A curiosity tilt of the head, to the other side from the last one unless `side` is given. */
+  const startTilt = (dur: number, side = -tiltSide): void => {
+    tiltSide = side >= 0 ? 1 : -1;
+    tiltAmt = 0.26 + xr() * 0.16;
+    tiltLeft = dur;
+  };
+
+  /** Sitting at rest: an ear-scratch, a sniff of the breeze or a yawn (`kind` forces one). */
+  const startRestAct = (cb: BehaviorCallbacks | null, kind?: RestAct): void => {
+    const r = xr();
+    restAct = kind ?? (r < 0.42 ? 'scratch' : r < 0.84 ? 'scent' : 'yawn');
+    restT = 0;
+    if (restAct === 'scratch') {
+      restDur = 1.6 + xr() * 0.9;
+      scratchSide = xr() < 0.5 ? 1 : -1;
+      cb?.onScratch?.(restDur, scratchSide);
+    } else if (restAct === 'scent') {
+      restDur = 1.8 + xr() * 1.4;
+      const a = Math.atan2(UPWIND.x, UPWIND.z) + (xr() - 0.5) * 0.8;
+      scentAt.set(position.x + Math.sin(a) * 2.5, position.y + 1.1 + xr() * 0.5, position.z + Math.cos(a) * 2.5);
+      scentSniffT = 0.3;
+      scentSniffOn = false;
+    } else {
+      restDur = 1.6;
+      cb?.onYawn?.();
+    }
+  };
+
+  /** The rest action's pose (inside IDLE_STOOP; false once it's over). */
+  const applyRestAct = (dt: number): boolean => {
+    if (!restAct) return false;
+    restT += dt;
+    const u = restT / restDur;
+    if (u >= 1) {
+      restAct = null;
+      restIn = 9 + xr() * 16;
+      return false;
+    }
+    if (restAct === 'scratch') {
+      cmd.scratchWeight = smoothstep(0, 0.18, u) * (1 - smoothstep(0.84, 1, u));
+      cmd.scratchSide = scratchSide;
+      // (looking ahead: the gait turns the head toward the paw itself)
+      cmd.headLookWorld = look.set(position.x + fwdX() * 1.5, position.y + 0.25, position.z + fwdZ() * 1.5);
+      cmd.earRelax = 0.5;
+    } else if (restAct === 'scent') {
+      const w = smoothstep(0, 0.22, u) * (1 - smoothstep(0.82, 1, u));
+      cmd.airScentWeight = w;
+      scentSniffT -= dt;
+      if (scentSniffT <= 0) {
+        scentSniffOn = !scentSniffOn;
+        scentSniffT = scentSniffOn ? 0.35 + xr() * 0.4 : 0.25 + xr() * 0.5;
+      }
+      cmd.sniffing = scentSniffOn && w > 0.5;
+      cmd.headLookWorld = look.copy(scentAt);
+      cmd.earPerk = 0.5 * w;
+    } else {
+      cmd.yawnWeight = smoothstep(0, 0.35, u) * (1 - smoothstep(0.65, 1, u));
+      cmd.headLookWorld = look.set(position.x + fwdX() * 1.2, position.y + 1.1, position.z + fwdZ() * 1.2);
+      cmd.earBack = 0.4;
+    }
+    return true;
+  };
+
   /** Pick something to do after a while at rest. Returns false if nothing suits right now. */
   const startIdleActivity = (ball: BallSnapshot): boolean => {
     const choices: Array<[() => void, number]> = [];
@@ -861,6 +1088,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     resetSniff();
     freeZoomies = false;
     enter('LEAF_CHASE');
+    if (expressive) {
+      // "What's that?": a tilt of the head, and now and then an alarm bark
+      startTilt(noticeDur + 0.25, xr() < 0.5 ? 1 : -1);
+      if (xr() < 0.45) requestBark(1, 0.85);
+    }
   };
 
   const controller: DogBehaviorController = {
@@ -925,6 +1157,46 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     setCoatWet(wet: number) {
       coatWet = Number.isFinite(wet) ? clamp(wet, 0, 1) : 0;
+    },
+    get expression() {
+      if (barkT >= 0 && !barkMuffled) return 'bark';
+      if (restAct) return restAct;
+      if (preyT >= 0) return 'preyShake';
+      if (listenT >= 0) return 'listen';
+      if (twitchT >= 0) return 'twitch';
+      if (state === 'NAPPING' && napPhase === 'wake' && wakeYawn) return 'yawn';
+      if (stalkW > 0.3) return 'stalk';
+      if (tiltLeft > 0) return 'tilt';
+      return '';
+    },
+    express(kind: ExpressionKind) {
+      if (!expressive) return false;
+      switch (kind) {
+        case 'bark':
+          barkCool = 0;
+          return requestBark(xr() < 0.5 ? 1 : 2, 0.85);
+        case 'tilt':
+          startTilt(1.6);
+          return true;
+        case 'flick':
+          flickIn = 0;
+          return true;
+        case 'scratch':
+        case 'scent':
+        case 'yawn':
+          if (state !== 'IDLE_STOOP' || !sitting || jumpLeft > 0 || petting) return false;
+          startRestAct(lastCb, kind);
+          return true;
+        case 'twitch':
+          if (state !== 'NAPPING' || napPhase !== 'sleep') return false;
+          twitchIn = 0;
+          return true;
+        case 'listen':
+          if (state !== 'WANDERING' || dwelling) return false;
+          listenIn = 0;
+          return true;
+      }
+      return false;
     },
     get snowFlake() {
       flakeSnap.active = flake.active;
@@ -991,6 +1263,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           napPhase = 'wake';
           napT = 0.6;
           excitement = 0.8;
+          wakeYawn = false;
+          twitchT = -1;
         } else if (napPhase === 'go' || napPhase === 'circle') {
           finishOuting();
           happyTimer = 2;
@@ -1003,6 +1277,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         happyTimer = 1.8;
         happyKind = 'wiggle';
         excitement = Math.max(excitement, 0.9);
+        if (expressive && xr() < 0.3) requestBark(1, 0.75);
         return;
       }
       if (state === 'LEAF_CHASE') {
@@ -1013,6 +1288,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         begPose = 'tap';
         begPoseLeft = 1.6;
         excitement = 1;
+        if (expressive && xr() < 0.5) requestBark(1, 0.8);
         return;
       }
       if (state === 'ZOOMIES') {
@@ -1033,6 +1309,9 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       const r = rng();
       happyKind = r < 0.45 ? 'wiggle' : r < 0.75 ? 'bow' : 'hop';
       excitement = Math.max(excitement, 0.9);
+      restAct = null;
+      // A happy bark or two
+      if (expressive && xr() < 0.5) requestBark(xr() < 0.4 ? 2 : 1, 0.8);
     },
     onBallDragStart(ballPos: THREE.Vector3) {
       ignoredFor = 0;
@@ -1048,6 +1327,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       pickPersonality(ballPos);
       excitement = 1;
       dropTarget = null;
+      if (expressive) {
+        lastBallPos.copy(ballPos);
+        ballSpeedS = 0;
+        ballStill = 0;
+        ballShake = 0;
+        shakeReacted = false;
+        // "Throw it!"
+        if (xr() < 0.3) requestBark(1, 0.85);
+      }
     },
     onBallReleased(ballPos: THREE.Vector3) {
       ignoredFor = 0;
@@ -1125,6 +1413,20 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       cmd.sniffing = false;
       cmd.shakeWeight = 0;
       cmd.headLookWorld = null;
+      cmd.barkWeight = 0;
+      cmd.earPerk = 0;
+      cmd.earBack = 0;
+      cmd.earRelax = 0;
+      cmd.earAsym = 0;
+      cmd.earFlickL = 0;
+      cmd.earFlickR = 0;
+      cmd.scratchWeight = 0;
+      cmd.airScentWeight = 0;
+      cmd.yawnWeight = 0;
+      cmd.twitchWeight = 0;
+      cmd.headShakeWeight = 0;
+      cmd.stalkWeight = 0;
+      cmd.tailStill = 0;
       // After a lunge the head stays down on the ball a moment, then comes up with it
       lungeHold = Math.max(0, lungeHold - dt);
       lungeCool = Math.max(0, lungeCool - dt);
@@ -1132,6 +1434,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       lungeEst += ((lungeHold > 0 || lungeT >= 0 ? 1 : 0) - lungeEst) * (1 - Math.exp(-16 * dt));
       cmd.jawOpenRad = carrying ? JAW_CARRY : 0;
       cmd.pantAmount = carrying ? 0 : Math.min(1, pantTimer / 3);
+      if (expressive) {
+        poseW = Number.isFinite(poseWeight) ? poseWeight : 0;
+        lastCb = cb;
+        tickBark(dt, cb);
+        tiltLeft = Math.max(0, tiltLeft - dt);
+        tiltCool = Math.max(0, tiltCool - dt);
+        tiltS += ((tiltLeft > 0 ? tiltSide * tiltAmt : 0) - tiltS) * (1 - Math.exp(-6 * dt));
+        attnTime = attentionLeft > 0 ? attnTime + dt : 0;
+      }
 
       // ---------------- In flight: wait for touchdown ----------------
       if (jumpLeft > 0 || isJumping) {
@@ -1252,6 +1563,19 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           } else if (attentionLeft > 0) {
             cmd.headLookWorld = look.copy(attention);
           }
+          if (expressive) {
+            // Sat quietly with nothing going on: now and then a scratch behind the ear, a sniff of the
+            // breeze or a yawn (with the idle activities on); anything else going on cuts it short
+            const calm = idleOn && sitting && poseW > 0.85 && !petting && happyTimer <= 0 && attentionLeft <= 0 && jumpLeft <= 0 && stateTime > 2.5;
+            if (!calm) restAct = null;
+            else if (!applyRestAct(dt)) {
+              restIn -= dt;
+              if (restIn <= 0 && barkT < 0 && barkLeft <= 0) {
+                startRestAct(cb);
+                applyRestAct(0);
+              }
+            }
+          }
           break;
         }
 
@@ -1270,6 +1594,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               begPoseTimer = 4 + rng() * 4;
               begPose = rng() < 0.6 ? 'tap' : 'bow';
               begPoseLeft = 1.3;
+              // "Throw it!"
+              if (expressive && xr() < 0.45) requestBark(xr() < 0.3 ? 2 : 1, 0.75);
             }
           }
           if (begPoseLeft > 0 && !petting) {
@@ -1332,8 +1658,36 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             else if (personality === 'bouncyShift') cmd.tippyTapWeight = 0.45 + 0.35 * Math.max(0, Math.sin(elapsed * 4.2));
             else cmd.tippyTapWeight = 1;
           }
+          if (expressive) {
+            // Watching the ball: held still over the pup, a fixed stare in a low stalking crouch (the
+            // head tilting now and then, a demanding bark if it goes on); shaken, barks and bounces
+            if (ball.state === 'dragging' && dt > 0) ballSpeedS += (Math.min(8, lastBallPos.distanceTo(ball.pos) / dt) - ballSpeedS) * (1 - Math.exp(-10 * dt));
+            lastBallPos.copy(ball.pos);
+            ballStill = ballSpeedS < 0.12 ? ballStill + dt : ballSpeedS > 0.35 ? 0 : ballStill;
+            ballShake = clamp(ballShake + (ballSpeedS > 1.1 ? dt : -0.6 * dt), 0, 1);
+            if (ballShake > 0.3 && !shakeReacted) {
+              shakeReacted = true;
+              requestBark(xr() < 0.55 ? 1 : 2, 0.95);
+              personality = xr() < 0.65 ? 'tippyTaps' : 'playBow';
+              personalityTimer = 1.5 + xr();
+            } else if (ballShake <= 0) shakeReacted = false;
+            stalkW = posing && ball.state === 'dragging' ? smoothstep(1.2, 1.9, ballStill) : 0;
+            if (stalkW > 0) {
+              cmd.tippyTapWeight *= 1 - stalkW;
+              if (stalkW > 0.3) cmd.playBowWeight = 0;
+              cmd.stalkWeight = stalkW;
+              cmd.tailStill = stalkW;
+            }
+            cmd.earPerk = 0.55 + 0.45 * stalkW;
+            if (ballStill > 2.2 && tiltLeft <= 0 && tiltCool <= 0) {
+              startTilt(1 + xr() * 0.6);
+              tiltCool = tiltLeft + 0.7 + xr() * 1.8;
+            }
+            if (ballStill > 3.2 && xr() < dt * 0.4) requestBark(1, 0.7);
+          }
           cmd.headLookWorld = look.copy(ball.pos);
-          cmd.pantAmount = Math.max(cmd.pantAmount, 0.55);
+          // (mouth shut, staring, in the stalk)
+          cmd.pantAmount = Math.max(cmd.pantAmount, 0.55 * (1 - stalkW));
           break;
         }
 
@@ -1492,6 +1846,12 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               dropTimer = 0;
             } else {
               startZoomies();
+              // Got it! A terrier's shake of the "prey" before tearing off with it
+              if (expressive && lungeCatch && xr() < 0.6) {
+                preyT = 0;
+                preyDur = 0.36 + xr() * 0.16;
+                growled = false;
+              }
             }
           } else if (chaseTime > 12 && !onStep(position)) {
             // Out of reach (e.g. tucked under an open door beside the steps): give up and head
@@ -1513,6 +1873,24 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         case 'ZOOMIES': {
           excitement = 1;
           if (freeZoomies && hopOff(dt, cb, maneuverTarget)) break;
+          if (preyT >= 0) {
+            // The prey-shake (after the scoop), then off on the zoomies
+            preyT += dt;
+            brake(dt);
+            const s = preyT - LUNGE_SCOOP - 0.02;
+            if (s > 0) {
+              if (!growled) {
+                growled = true;
+                if (xr() < 0.5) cb.onGrowl?.(preyDur + 0.2);
+              }
+              const u = s / preyDur;
+              cmd.headShakeWeight = smoothstep(0, 0.12, u) * (1 - smoothstep(0.78, 1, u));
+            }
+            cmd.headLookWorld = look.set(position.x + fwdX() * 1.2, position.y + 0.12, position.z + fwdZ() * 1.2);
+            cmd.earBack = 0.35;
+            if (s < preyDur) break;
+            preyT = -1;
+          }
           zoomieLeft -= dt;
           maneuverLeft -= dt;
           switch (maneuver) {
@@ -1693,10 +2071,47 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           }
           legTime += dt;
           if (!dwelling) {
-            const d = steerTo(st, wanderSpeed, dt, 0.0);
+            if (expressive && listenT >= 0) {
+              // Frozen mid-stroll, listening: head up, ears pricked, tail still
+              listenT += dt;
+              brake(dt);
+              resetSniff();
+              cmd.headLookWorld = look.copy(listenAt);
+              cmd.earPerk = 1;
+              cmd.tailStill = 1;
+              if (listenT > listenDur) {
+                listenT = -1;
+                listenIn = 7 + xr() * 12;
+                if (xr() < 0.18) requestBark(1, 0.75);
+              }
+              break;
+            }
+            // (expressive: a meandering line rather than a ruler-straight one)
+            let bias = 0;
+            if (expressive) {
+              meander += speed * dt;
+              bias = 0.3 * Math.sin(meander * 3.6 + meanderSeed) + 0.12 * Math.sin(meander * 1.3 + 2 * meanderSeed);
+            }
+            const d = steerTo(st, wanderSpeed, dt, 0.0, bias);
             // The nose goes down over the last stretch to something worth a sniff
             sniffWant = st.act === 'sniff' ? 0.75 * smoothstep(0.8, 0.25, d) : 0;
             cmd.headLookWorld = look.set(st.lookX, position.y + 0.2, st.lookZ);
+            if (expressive && d > 1.1) {
+              // On the way the nose weaves from side to side, dipping to a scent now and then, and
+              // once in a while the pup stops dead to listen
+              const a = yaw + 0.45 * Math.sin(meander * 2.6 + meanderSeed);
+              const far = smoothstep(1.1, 2.0, d);
+              look.set(lerp(st.lookX, position.x + Math.sin(a) * 0.9, far), position.y + lerp(0.2, 0.1, far), lerp(st.lookZ, position.z + Math.cos(a) * 0.9, far));
+              sniffWant = Math.max(sniffWant, 0.3 * far * smoothstep(0.3, 0.9, Math.sin(meander * 1.1 + meanderSeed)));
+              listenIn -= dt;
+              if (listenIn <= 0 && d > 1.4 && legTime > 1.5) {
+                listenT = 0;
+                listenDur = 1.2 + xr() * 0.7;
+                const la = yaw + (xr() - 0.5) * 2.2;
+                listenAt.set(position.x + Math.sin(la) * 4, position.y + 0.9 + xr() * 1.2, position.z + Math.cos(la) * 4);
+                if (xr() < 0.5) startTilt(listenDur * 0.7, xr() < 0.5 ? 1 : -1);
+              }
+            }
             if (d < 0.12 || legTime > 14) {
               dwelling = true;
               dwellLeft = st.dur;
@@ -1793,12 +2208,49 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
                 // Stroking a sleeping pup half-wakes it: drowsy eyes, and it sleeps on afterwards
                 cmd.sleepWeight = petting ? 0.35 : 1;
                 if (petting) napT = Math.min(napT, napDur - 8);
+                if (petting) twitchT = -1;
+                if (expressive && !petting) {
+                  // Dreaming: a paw, an ear or the tail twitches now and then; once in a while all four
+                  // paws paddle (running in the dream), with a muffled "wuff"
+                  if (twitchT >= 0) {
+                    twitchT += dt;
+                    const u = twitchT / twitchDur;
+                    if (u >= 1) twitchT = -1;
+                    else {
+                      cmd.twitchWeight = twitchPart === 7 ? smoothstep(0, 0.2, u) * (1 - smoothstep(0.75, 1, u)) : Math.sin(Math.PI * u);
+                      cmd.twitchPart = twitchPart;
+                    }
+                  } else if ((twitchIn -= dt) <= 0) {
+                    twitchIn = 1.5 + xr() * 5;
+                    twitchT = 0;
+                    const r = xr();
+                    if (r < 0.45) {
+                      twitchPart = Math.floor(xr() * 4) % 4;
+                      twitchDur = 0.14 + xr() * 0.1;
+                    } else if (r < 0.7) {
+                      twitchPart = xr() < 0.5 ? 4 : 5;
+                      twitchDur = 0.12;
+                    } else if (r < 0.86) {
+                      twitchPart = 6;
+                      twitchDur = 0.25;
+                    } else {
+                      twitchPart = 7;
+                      twitchDur = 1.2 + xr();
+                      if (xr() < 0.45) dreamBark();
+                    }
+                  }
+                }
                 if (napT > napDur) {
                   napPhase = 'wake';
                   napT = 0;
                   tired = 0;
+                  // Waking by itself: a big yawn first
+                  twitchT = -1;
+                  wakeYawn = expressive && xr() < 0.85;
+                  yawned = false;
                 }
               } else {
+                if (expressive) cmd.earRelax = petting ? 0.3 : 0.6;
                 glanceTimer -= dt;
                 if (glanceTimer <= 0) {
                   glanceTimer = 1.5 + rng() * 2.5;
@@ -1822,9 +2274,21 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               cmd.lieWeight = 1;
               excitement = lerp(excitement, 0.5, 1 - Math.exp(-2 * dt));
               cmd.headLookWorld = look.copy(cameraPos);
-              if (napT > 1.6) {
+              // (the waking yawn: jaw wide, head back, eyes screwed shut)
+              const yawnU = wakeYawn ? (napT - 0.35) / 1.5 : -1;
+              if (yawnU > 0 && yawnU < 1) {
+                if (!yawned) {
+                  yawned = true;
+                  cb.onYawn?.();
+                }
+                cmd.yawnWeight = smoothstep(0, 0.35, yawnU) * (1 - smoothstep(0.65, 1, yawnU));
+                cmd.headLookWorld = look.set(position.x + fwdX() * 1.0, position.y + 1.2, position.z + fwdZ() * 1.0);
+                cmd.earBack = 0.4;
+              }
+              if (napT > (wakeYawn ? 2.15 : 1.6)) {
                 napPhase = 'stretch';
                 napT = 0;
+                wakeYawn = false;
               }
               break;
             }
@@ -2053,6 +2517,44 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           }
           break;
         }
+      }
+
+      if (expressive) {
+        // Curiosity tilt at the pointer hovering by the pup (alternating sides while it stays)
+        const watching = state === 'IDLE_STOOP' || state === 'BEGGING' || (state === 'NAPPING' && napPhase === 'down') || (state === 'WANDERING' && dwelling);
+        if (watching && attnTime > 0.6 && !petting && tiltLeft <= 0 && tiltCool <= 0) {
+          startTilt(0.9 + xr() * 0.9);
+          tiltCool = tiltLeft + 0.5 + xr() * 1.5;
+        }
+        // An ear flicks now and then at rest (asleep too)
+        if (flickT >= 0) {
+          flickT += dt;
+          const u = flickT / 0.13;
+          if (u >= 1) flickT = -1;
+          else if (flickEar === 0) cmd.earFlickL = Math.sin(Math.PI * u);
+          else cmd.earFlickR = Math.sin(Math.PI * u);
+        } else if ((watching || (state === 'NAPPING' && napPhase === 'sleep')) && (flickIn -= dt) <= 0) {
+          flickIn = 3 + xr() * 8;
+          flickT = 0;
+          flickEar = xr() < 0.5 ? 0 : 1;
+        }
+        // Mood: ears up and forward when alert, back when happy or racing about, wide when drowsy;
+        // in a tilt the upper ear pricks and the lower one falls back
+        let perk = cmd.earPerk ?? 0;
+        if (attentionLeft > 0 && !petting) perk = Math.max(perk, 0.6);
+        if (state === 'LEAF_CHASE' && leafPhase === 'notice') perk = 1;
+        else if (state === 'CHASING' || state === 'LEAP_OFF_STOOP' || state === 'LEAF_CHASE') perk = Math.max(perk, 0.35);
+        if (state === 'BEGGING') perk = Math.max(perk, 0.35);
+        let back = cmd.earBack ?? 0;
+        if (happyTimer > 0) back = Math.max(back, 0.55);
+        if (state === 'ZOOMIES' || state === 'RETURNING') back = Math.max(back, 0.45 * smoothstep(2, 4, speed));
+        let relax = cmd.earRelax ?? 0;
+        if (state === 'IDLE_STOOP' && sitting && excitement < 0.35 && !petting) relax = Math.max(relax, 0.3);
+        cmd.earPerk = Math.max(perk, Math.min(1, Math.abs(tiltS) * 2.2));
+        cmd.earBack = back;
+        cmd.earRelax = relax;
+        cmd.earAsym = clamp(tiltS * 2.2, -1, 1);
+        cmd.headTilt = (cmd.headTilt ?? 0) + tiltS;
       }
 
       if (!turnedThisFrame) turnVel = 0;

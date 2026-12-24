@@ -1094,6 +1094,10 @@ async function boot(): Promise<void> {
   dog.onSniff = (nose) => sound.sniff(nose);
   dog.onLieDown = (head) => sound.sigh(head);
   dog.onSnap = (mouth, caught) => sound.snap(mouth, caught);
+  dog.onBark = (mouth, intensity, pitch, muffled) => sound.bark(mouth, intensity, pitch, muffled);
+  dog.onYawn = (mouth) => sound.yawn(mouth);
+  dog.onGrowl = (mouth, dur) => sound.growl(mouth, dur);
+  dog.onScratch = (head, dur) => sound.scratch(head, dur);
   dog.onShake = (body) => {
     sound.shake(body, rain.coat);
     if (xmas.cover > 0.2) xmas.snowfall.spray(body, 90);
@@ -1459,6 +1463,7 @@ async function boot(): Promise<void> {
       getState: () => ({
         behavior: dog.behaviorState,
         activity: dog.activity,
+        expression: dog.expression,
         carrying: dog.carryingBall,
         ball: ball.state,
         ballPos: ball.position.toArray(),
@@ -1490,6 +1495,8 @@ async function boot(): Promise<void> {
       getDrawCalls: () => quality.stats.drawCalls,
       /** Start an idle activity now ('wander' | 'nap' | 'zoomies' | 'snow' | 'shake'), or drop a leaf to chase. */
       startActivity: (kind: Parameters<typeof dog.startActivity>[0]) => dog.startActivity(kind),
+      /** Show an expression now: 'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'. */
+      express: (kind: Parameters<typeof dog.express>[0]) => dog.express(kind),
       dropLeaf: (x?: number, y?: number, z?: number) => environment.leaves.spawn(x === undefined ? undefined : new THREE.Vector3(x, y ?? 3, z ?? 4)),
       setIdle: (on: boolean) => {
         idleOn = on;
