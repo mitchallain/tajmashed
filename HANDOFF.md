@@ -5,17 +5,18 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-23, after session 16):** session 16's work (pup camera follow, fur close-up
-rendering) is in the **working tree, not committed** (ask before committing / pushing /
-deploying). `master` = `d31a6a9` (session 15), pushed and deployed. `TODO.md` (working tree): the
-tail wag is ticked (the user confirmed it), plus the user's two session-16 reports as closed items.
+**State (2026-12-23, after session 16):** `master` has session 16 (pup camera follow, fur
+close-up rendering) on top of `d31a6a9` (session 15), as `0314e14` (`feat: pup camera follows the
+pup; fur close-ups ...`, with `TODO.md`) plus a docs commit for this file; **pushed** to `origin` and **deployed** to https://mitchallain.github.io/tajmashed/
+(`npm run deploy` from that commit). The working tree is clean. `TODO.md`: the tail wag is ticked
+(the user confirmed it), plus the user's two session-16 reports as closed items.
 
 **Session 16 user feedback:** tail wag good; no black flicker so far; "the pup cam doesn't
 actually follow him as he moves"; "the transparency of the fur looks a bit strange up close —
 research modeling fur effectively in three.js". Then: "yes do it all" (follow cam + fur items
 1–4 below).
 
-**Session 16 (working tree):**
+**Session 16 (committed, pushed, deployed):**
 - **Pup camera follow (`src/pupFollowCam.ts`, wired in `main.ts`):** the `pup` preset was a fixed
   position aimed at the top step. Now `goToPreset('pup')` (and `?cam=pup`) frames the pup wherever
   it is and `pupCam.update()` (after `dog.update`) keeps following: the look target eases to the
@@ -106,7 +107,7 @@ then to commit, push, deploy and update this file and `TODO.md`.
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
 **First thing next session:** ask the user
-1. whether to commit / push / deploy session 16 (if not done already);
+1. (session 16 is committed and live: start with the reviews)
 2. how the pup camera follows (`?cam=pup`, throw the ball, orbit while it runs) and how the fur
    looks up close now (zoom in on the head, ears and legs; Medium vs High);
 3. how the appearance pass and the lunge look (still unreviewed; the black flicker is gone and
