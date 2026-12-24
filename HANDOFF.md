@@ -6,9 +6,8 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 ## 1. Start Here
 
 **State (2026-12-24, after session 18):** session 18 (Dog Realism **Phase 3**: barking and
-lifelike behaviours) is in the **working tree, not committed** (the user hasn't been asked yet) on
-top of `35a1417` (session 17's docs commit; sessions 16–17 are pushed and deployed to
-https://mitchallain.github.io/tajmashed/). `TODO.md` unchanged (its barking item stays open until
+lifelike behaviours) is committed as `9634205` on top of `35a1417`, plus a docs commit for this
+file; **pushed** to `origin` and **deployed** to https://mitchallain.github.io/tajmashed/. `TODO.md` unchanged (its barking item stays open until
 the user has heard it).
 
 **Session 18 (the user: "execute phase 3"):** everything in §1b Phase 3 is built. Details in
@@ -184,8 +183,7 @@ then to commit, push, deploy and update this file and `TODO.md`.
   profile follow-cam, home portraits, Christmas hat, rain, night) against `0fbb65e`. GPU not
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
-**First thing next session:** ask the user whether to commit / push / deploy session 18 (Phase 3),
-then for a listen and a look: sound on (`M`), shake the ball over the pup and hold it still
+**First thing next session:** ask the user for a listen and a look at session 18 (Phase 3, live): sound on (`M`), shake the ball over the pup and hold it still
 (stalk, tilt, demanding bark), click it, hover the pointer by it, throw a ball on the lawn (lunge,
 maybe a prey-shake and growl), leave it alone on the step with idle on (scratch / scent / yawn),
 let it nap (twitches, waking yawn). Then the older items below.
@@ -635,7 +633,7 @@ deviations / notes for later:
 
 ### Phase 3 — Barking & Lifelike Behaviors (`src/scene/dogBehavior.ts`, `src/scene/dogGait.ts`, `src/scene/dog.ts`, `src/audio/soundscape.ts`, `src/main.ts`)
 
-**Done in session 18 (uncommitted, awaiting the user's review; see §1 "Session 18").** Differences
+**Done in session 18 (`9634205`, deployed, awaiting the user's review; see §1 "Session 18").** Differences
 from the plan below: `sound.bark(pos, intensity, pitch, muffled)` (pitch instead of `kind`), the
 synth lives in its own pure module `src/audio/vocal.ts` and renders offline per bark; the
 expressions are opt-in (`expressive`) with their own RNG stream; extras: a play growl with the
@@ -1388,7 +1386,7 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
-- **2026-12-24, session 18 (working tree, uncommitted):** Dog Realism Phase 3: barking (procedural
+- **2026-12-24, session 18 (`9634205`, pushed and deployed, pending review):** Dog Realism Phase 3: barking (procedural
   vocal-tract synth + bark animation), curiosity tilts, ear moods / flicks, stalking crouch,
   prey-shake + growl, weaving strolls with listening freezes, seated ear-scratch / air-scenting /
   yawn, dream twitches and wuffs, waking yawn. Opt-in `expressive`; old paths bit-identical.
