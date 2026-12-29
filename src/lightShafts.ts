@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
-import { SHED } from './scene/dimensions';
+import { SHED } from './scene/dimensions.ts';
 
 // Sunbeams in the shed's dusty air. At half resolution each view ray is clipped to the room and to
 // the scene depth, then stepped through the sun's shadow map: what is lit scatters light toward the

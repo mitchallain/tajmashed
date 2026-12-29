@@ -15,6 +15,8 @@ export interface AttractHost {
   dog: DogController;
   ball: BallController;
   doorsOpen(): boolean;
+  /** Sunbeams are showing inside the shed (the knob is on and the sun is bright). */
+  sunbeams(): boolean;
   /** Not now (photo mode, a drag or petting in progress, the settings panel open...). */
   blocked(): boolean;
   /** Called when attract mode starts / ends (HUD, day cycle, camera fly-back). */
@@ -29,6 +31,8 @@ interface Shot {
   frame(u: number, pos: THREE.Vector3, target: THREE.Vector3, dt: number): void;
   /** Called once when the shot starts. */
   begin?(): void;
+  /** Skip the shot while this is false (checked when its turn comes). */
+  when?(): boolean;
 }
 
 const FADE = 0.55;
@@ -168,6 +172,17 @@ export function createAttractMode(host: AttractHost, idleSeconds: number, fadeEl
       },
     },
     {
+      // Inside, along the front wall, with the sun slanting in through the doorway
+      name: 'sunbeams',
+      duration: 11,
+      when: () => host.doorsOpen() && host.sunbeams(),
+      frame(u, pos, target) {
+        const e = ease(u);
+        lerpV(pos, [1.75, 1.5, -0.35], [1.45, 1.35, 0.1], e);
+        lerpV(target, [-1.0, 1.3, 1.15], [-1.2, 1.2, 1.2], e);
+      },
+    },
+    {
       name: 'pup',
       duration: 10,
       begin: pickPortraitYaw,
@@ -227,6 +242,7 @@ export function createAttractMode(host: AttractHost, idleSeconds: number, fadeEl
 
   const beginShot = (i: number): void => {
     shotIndex = i % shots.length;
+    while (shots[shotIndex].when?.() === false) shotIndex = (shotIndex + 1) % shots.length;
     shotTime = 0;
     smoothValid = false;
     shots[shotIndex].begin?.();

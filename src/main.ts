@@ -8,6 +8,8 @@ import { FUR_TUNING, createDog, startDogFurBake } from './scene/dog';
 import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
+import { shaftStrength } from './lightShafts';
+import { createDustMotes } from './scene/dustMotes';
 import { createFireflies } from './scene/fireflies';
 import { enableSnowPrints, excludeFromSnow, installSnowShader, snowState } from './scene/snowShader';
 import { createChristmasMode } from './christmas';
@@ -165,6 +167,8 @@ async function boot(): Promise<void> {
   // Added before the warm-up compile below (they're hidden by day)
   const fireflies = createFireflies();
   scene.add(fireflies.points);
+  const dustMotes = createDustMotes(lighting.sunLight);
+  scene.add(dustMotes.points);
 
   await loader.step(0.18, 'Framing the shed');
   const shed = createShed(textures);
@@ -860,6 +864,11 @@ async function boot(): Promise<void> {
       dog,
       ball,
       doorsOpen: () => doorsWanted,
+      sunbeams: () => {
+        const { intensity, position, target } = lighting.sunLight;
+        const height = (position.y - target.position.y) / position.distanceTo(target.position);
+        return settings.lightShafts && lighting.sunLight.castShadow && shaftStrength(intensity, height) > 0.3;
+      },
       blocked: () => photo.active || drag.active || pet.active || reducedMotion.matches || !qualityPanelEl.hidden || document.hidden,
       onStart() {
         attractSaved = { pos: camera.position.clone(), target: controls.target.clone(), time: currentTimeVal, cycling, pup: pupCam.anchor(new THREE.Vector3()) };
@@ -1428,6 +1437,7 @@ async function boot(): Promise<void> {
     if (camera.position.y < 0.25) {
       camera.position.y = 0.25;
     }
+    dustMotes.update(elapsed, settings.lightShafts, camera);
 
     // Camera-dependent level of detail (fur shells, grass blade density)
     dog.updateLod(camera, quality.stats.height || window.innerHeight);
@@ -1522,6 +1532,7 @@ async function boot(): Promise<void> {
         photo,
         sound,
         fireflies,
+        dustMotes,
         xmas,
         snowState,
         /** Christmas mode on / off (`instant` skips the transitions; not remembered). */
