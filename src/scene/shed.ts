@@ -7,7 +7,7 @@ import { mergeStaticMeshes } from './merge';
 import { BENCH, PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
 import { buildInteriorProps } from './interiorProps';
 import type { PropFinish } from './propGeometry';
-import { installInteriorLightMask, setInteriorLightDoorOpening } from './interiorLightMask';
+import { INTERIOR_LIGHT, installInteriorLightMask, setInteriorLightDoorOpening, setInteriorLightGlow } from './interiorLightMask';
 import { layOutGlass, markRainGlass } from './rainGlass';
 import { DOOR_MAX_ANGLE } from './yard';
 
@@ -1755,8 +1755,8 @@ export function createShed(textures: TextureBundle): ShedController {
   setShadow(pendantGroup, true, true);
   interiorGroup.add(pendantGroup);
 
-  const interiorLight = new THREE.PointLight(0xffd291, 0.4, 4.4, 1.6);
-  interiorLight.position.set(0, gablePeakY - 0.85, -0.15);
+  const interiorLight = new THREE.PointLight(INTERIOR_LIGHT.color, 0.4, 4.4, INTERIOR_LIGHT.decay);
+  interiorLight.position.set(...INTERIOR_LIGHT.position);
   interiorGroup.add(interiorLight);
 
   // Light switch plate right beside the door inside
@@ -1906,6 +1906,7 @@ export function createShed(textures: TextureBundle): ShedController {
     setInteriorLightIntensity(factor: number) {
       const clamped = THREE.MathUtils.clamp(factor, 0, 1);
       interiorLight.intensity = 0.35 + clamped * 12.0;
+      setInteriorLightGlow(interiorLight.intensity);
       interiorBulbMat.emissiveIntensity = 0.15 + clamped * 3.4;
     },
     update(dt: number) {

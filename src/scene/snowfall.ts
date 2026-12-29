@@ -3,6 +3,7 @@ import { mulberry32 } from './noise';
 import { SHED } from './dimensions';
 import { snowState } from './snowUniforms';
 import { bulbGlsl, glowGlsl } from './xmasLights';
+import { maskState, roomSpillGlsl } from './interiorLightMask';
 
 // Christmas mode's falling snow and the snow the pup kicks up.
 //
@@ -17,7 +18,8 @@ import { bulbGlsl, glowGlsl } from './xmasLights';
 //   bigger than the rest so it reads on screen.
 //
 // Both are lit by a single ambient colour from the scene's lights (setLight) plus the Christmas
-// lights' glow near the shed (the same tjXmasGlow the lit materials use, without the normal term).
+// lights' glow near the shed (the same tjXmasGlow the lit materials use, without the normal term) and
+// the light from the shed's room, so flakes light up as they fall past the open doorway.
 
 export interface Snowfall {
   falling: THREE.Points;
@@ -48,6 +50,7 @@ uniform vec3 uLight;
 uniform float uGlow;
 ${bulbGlsl()}
 ${glowGlsl()}
+${roomSpillGlsl()}
 `;
 
 const FALL_VERT = /* glsl */ `
@@ -81,7 +84,7 @@ void main() {
   a *= min( 1.0, px / 1.6 );
   vAlpha = a * 0.94;
   gl_PointSize = a > 0.003 ? clamp( px, 1.8, 42.0 ) : 0.0;
-  vColor = uLight * 1.25 + uGlow * 0.42 * tjXmasGlowAt( p, vec3( 0.0, 1.0, 0.0 ), 0.0 );
+  vColor = uLight * 1.25 + uGlow * 0.42 * tjXmasGlowAt( p, vec3( 0.0, 1.0, 0.0 ), 0.0 ) + 0.3 * tjRoomSpill( p );
 }
 `;
 
@@ -99,7 +102,7 @@ void main() {
   float a = aSizeAlpha.y * smoothstep( 0.1, 0.5, dist ) * min( 1.0, px / 1.6 );
   vAlpha = a;
   gl_PointSize = a > 0.003 ? clamp( px, 1.6, 48.0 ) : 0.0;
-  vColor = uLight + uGlow * 0.35 * tjXmasGlowAt( position, vec3( 0.0, 1.0, 0.0 ), 0.0 );
+  vColor = uLight + uGlow * 0.35 * tjXmasGlowAt( position, vec3( 0.0, 1.0, 0.0 ), 0.0 ) + 0.3 * tjRoomSpill( position );
 }
 `;
 
@@ -138,7 +141,7 @@ export function createSnowfall(): Snowfall {
   const glow = { value: 0 };
   const scale = { value: 1000 };
   const fallUniforms = {
-    tjSnow: { value: snowState },
+    tjSnow: { value: snowState }, tjInteriorLight: { value: maskState },
     uLight: light,
     uGlow: glow,
     uScale: scale,
@@ -183,7 +186,7 @@ export function createSnowfall(): Snowfall {
   const puffMat = new THREE.ShaderMaterial({
     vertexShader: PUFF_VERT,
     fragmentShader: FRAG,
-    uniforms: { tjSnow: { value: snowState }, uLight: light, uGlow: glow, uScale: scale },
+    uniforms: { tjSnow: { value: snowState }, tjInteriorLight: { value: maskState }, uLight: light, uGlow: glow, uScale: scale },
     transparent: true,
     depthWrite: false,
   });

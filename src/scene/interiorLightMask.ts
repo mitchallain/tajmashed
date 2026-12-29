@@ -12,6 +12,11 @@
 // pediment around the transom) see it through the openings in the wall's inner face, and trims
 // within the other walls' thickness don't see it at all.
 //
+// Outside, the light also carries on past the cutoff that keeps it tidy in the room: through the open
+// doorway and the window panes it lies on the ground as a crisp patch, less the shadows of the open
+// door leaves. On top of that, the lit room itself shines out of the doorway and the window as two
+// soft area lights (tjRoomGlow). Falling snow uses the same light (roomSpillGlsl).
+//
 // Assumes the interior light is the scene's only PointLight (spot lights are untouched).
 //
 // The same idea dims daylight indoors: the sky IBL, the hemisphere light and the shadowless
@@ -23,14 +28,25 @@
 // takes its env map from scene.environment.)
 
 import * as THREE from 'three';
-import { SHED } from './dimensions';
+import { SHED } from './dimensions.ts';
+import { DOOR_MAX_ANGLE } from './yard.ts';
+
+/** The hanging bulb: its colour, where it is, and how it falls off (three's `decay`). */
+export const INTERIOR_LIGHT = {
+  color: 0xffd291,
+  position: [0, SHED.gablePeakY - 0.85, -0.15],
+  decay: 1.6,
+} as const;
+
+/** Radiance of the lit room as seen through the doorway, per unit of the bulb's intensity. */
+const ROOM_RADIANCE = 0.045;
 
 /**
  * Shared by every lit material's uniforms (see install): x = door opening 0..1, y = how much
- * indoor skylight is cut (0 = none). Both default to 0, so a material that misses the uniform
- * sees closed doors and undimmed skylight.
+ * indoor skylight is cut (0 = none), z = radiance of the lit room. All default to 0, so a material
+ * that misses the uniform sees closed doors, undimmed skylight and a dark room.
  */
-const maskState = new Float32Array(4);
+export const maskState = new Float32Array(4);
 
 /** Share of the outdoor skylight that still reaches the room with the doors shut. */
 const INDOOR_SKY_DOORS_CLOSED = 0.2;
@@ -40,6 +56,115 @@ const INDOOR_BOUNCE = 0.78;
 const INDOOR_DIRECT = 2.6;
 
 const f = (v: number): string => v.toFixed(4);
+
+/**
+ * GLSL (world space): the room's light out in the front yard. Needs `uniform vec4 tjInteriorLight`.
+ * - `tjBulbThrough(p, d, e, s)`: what the bulb's ray p -> p + d gets through the front wall at e, a
+ *   share s of the way along, in the open.
+ * - `tjRoomGlow(p, n, useNormal)`: irradiance from the lit room seen through doorway and window.
+ */
+function spillGlsl(): string {
+  const d = SHED.door;
+  const w = SHED.window;
+  const leafW = d.width * 0.5 - 0.004;
+  const leafY0 = d.bottomY + 0.006;
+  const leafY1 = leafY0 + d.height - 0.012;
+  const hingeZ = SHED.halfD - 0.03;
+  // Window panes: either side of the mullion, two sashes high (sizes as built in shed.ts)
+  const inset = 0.048 * 0.9;
+  const paneX0 = 0.075 * 0.5 + inset;
+  const paneX1 = w.width * 0.5 - inset;
+  const paneY1 = w.height * 0.5 - inset;
+  const c = new THREE.Color(INTERIOR_LIGHT.color);
+  return /* glsl */ `
+const vec3 TJ_ROOM_COLOR = vec3( ${f(c.r)}, ${f(c.g)}, ${f(c.b)} );
+
+// Rectangle r = ( x0, y0, x1, y1 ) with edges w soft
+float tjSoftRect( vec2 e, vec4 r, float w ) {
+  vec2 a = smoothstep( r.xy - w, r.xy + w, e );
+  vec2 b = 1.0 - smoothstep( r.zw - w, r.zw + w, e );
+  return a.x * a.y * b.x * b.y;
+}
+
+// Shadow (0) of a door leaf standing in plan from hinge h along dir, on the ray p + t * d, t in 0..1
+float tjLeafClear( vec3 p, vec3 d, vec2 h, vec2 dir, float w ) {
+  vec2 n = vec2( - dir.y, dir.x );
+  float den = dot( n, d.xz );
+  if ( abs( den ) < 1e-5 ) return 1.0;
+  float t = dot( n, h - p.xz ) / den;
+  if ( t <= 0.0 || t >= 1.0 ) return 1.0;
+  vec3 q = p + d * t;
+  return 1.0 - tjSoftRect( vec2( dot( q.xz - h, dir ), q.y ), vec4( -0.1, ${f(leafY0)}, ${f(leafW)}, ${f(leafY1)} ), w );
+}
+
+float tjBulbThrough( vec3 p, vec3 d, vec2 e, float s ) {
+  // (the bulb is a few centimetres wide: the further on, the softer the edges)
+  float w = 0.012 + 0.03 * s;
+  vec2 q = vec2( abs( e.x - ${f(w.centerX)} ), abs( e.y - ${f((w.bottomY + w.topY) * 0.5)} ) );
+  float panes = tjSoftRect( q, vec4( ${f(paneX0)}, ${f(inset)}, ${f(paneX1)}, ${f(paneY1)} ), w );
+  float through = 0.85 * panes;
+  if ( tjInteriorLight.x > 0.0 ) {
+    float door = tjSoftRect( e, vec4( ${f(d.leftX)}, ${f(d.bottomY)}, ${f(d.rightX)}, ${f(d.topY)} ), w );
+    if ( door > 0.0 ) {
+      float a = tjInteriorLight.x * ${f(DOOR_MAX_ANGLE)};
+      vec2 dir = vec2( cos( a ), sin( a ) );
+      door *= tjLeafClear( p, d, vec2( ${f(d.leftX + 0.004)}, ${f(hingeZ)} ), dir, w );
+      door *= tjLeafClear( p, d, vec2( ${f(d.rightX - 0.004)}, ${f(hingeZ)} ), vec2( - dir.x, dir.y ), w );
+      through += door * smoothstep( 0.0, 0.12, tjInteriorLight.x );
+    }
+  }
+  return through;
+}
+
+// Share of a hemisphere (cosine-weighted) filled by the part of an opening between span.x and span.y
+float tjGlowFrom( vec3 p, vec3 n, float useNormal, vec2 span, float y, float height ) {
+  float area = max( span.y - span.x, 0.0 ) * height;
+  vec3 v = vec3( ( span.x + span.y ) * 0.5, y, ${f(SHED.halfD)} ) - p;
+  float r2 = dot( v, v );
+  vec3 l = v / sqrt( r2 );
+  float receive = mix( 0.5, max( dot( n, l ), 0.0 ), useNormal );
+  return area * max( - l.z, 0.0 ) * receive / ( 3.1416 * r2 + area );
+}
+
+vec3 tjRoomGlow( vec3 p, vec3 n, float useNormal ) {
+  float level = tjInteriorLight.z - 0.03;
+  float out1 = p.z - ${f(SHED.halfD)};
+  if ( level <= 0.0 || out1 <= 0.0 ) return vec3( 0.0 );
+  // What the open leaves leave in view: the sight line past each leaf's edge, carried on to the wall
+  float a = tjInteriorLight.x * ${f(DOOR_MAX_ANGLE)};
+  float reach = ${f(leafW)} * cos( a );
+  float tipZ = max( ${f(leafW)} * sin( a ) - 0.03, 0.0 );
+  float k = tipZ / max( out1 - tipZ, 0.001 );
+  float tipL = ${f(d.leftX + 0.004)} + reach;
+  float tipR = ${f(d.rightX - 0.004)} - reach;
+  float pastL = tipL + ( tipL - p.x ) * k;
+  float pastR = tipR + ( tipR - p.x ) * k;
+  vec2 door = vec2( max( ${f(d.leftX)}, pastL ), min( ${f(d.rightX)}, pastR ) );
+  vec2 window = vec2( max( ${f(w.leftX)}, pastR ), ${f(w.rightX)} );
+  float share = smoothstep( 0.0, 0.5, tjInteriorLight.x ) * tjGlowFrom( p, n, useNormal, door, ${f((d.bottomY + d.topY) * 0.5)}, ${f(d.height)} );
+  // (a fifth of the window is sash)
+  share += 0.68 * tjGlowFrom( p, n, useNormal, window, ${f((w.bottomY + w.topY) * 0.5)}, ${f(w.height)} );
+  return TJ_ROOM_COLOR * ( 3.1416 * level * share );
+}
+`;
+}
+
+/** GLSL for particles: `vec3 tjRoomSpill(vec3 worldPos)`, the room's light on a speck out front. */
+export function roomSpillGlsl(): string {
+  const [x, y, z] = INTERIOR_LIGHT.position;
+  return `
+uniform vec4 tjInteriorLight;
+${spillGlsl()}
+vec3 tjRoomSpill( vec3 p ) {
+  if ( tjInteriorLight.z <= 0.03 || p.z <= ${f(SHED.halfD + 0.012)} ) return vec3( 0.0 );
+  vec3 d = vec3( ${f(x)}, ${f(y)}, ${f(z)} ) - p;
+  float s = ( p.z - ${f(SHED.halfD + 0.012)} ) / - d.z;
+  float far = length( d );
+  float bulb = tjBulbThrough( p, d, ( p + d * s ).xy, s ) * pow( far, ${f(-INTERIOR_LIGHT.decay)} ) * ( 1.0 - smoothstep( 9.0, 14.0, far ) );
+  return tjRoomGlow( p, vec3( 0.0 ), 0.0 ) + TJ_ROOM_COLOR * ( tjInteriorLight.z * ${f(1 / ROOM_RADIANCE)} * bulb );
+}
+`;
+}
 
 function maskGlsl(): string {
   const d = SHED.door;
@@ -67,7 +192,7 @@ function maskGlsl(): string {
   const transomGlassZ = SHED.halfD - 0.02;
   return /* glsl */ `
 uniform vec4 tjInteriorLight;
-
+${spillGlsl()}
 // Soft-edged rectangle r = ( x0, y0, x1, y1 ) grown by g
 float tjRect( vec2 e, vec4 r, float g ) {
   vec2 a = smoothstep( r.xy - g - 0.012, r.xy - g + 0.012, e );
@@ -91,7 +216,9 @@ void tjEnter( vec3 n, float c, vec3 p, vec3 d, int id, inout float tIn, inout in
   }
 }
 
-float tjInteriorLightVisibility( vec3 posView, vec3 lightView ) {
+// How much of the bulb a fragment gets: 'inRoom' is its falloff as three has it (with the cutoff),
+// which holds in the room and close to the facade; further out it is the plain power law.
+float tjInteriorLightReach( vec3 posView, vec3 lightView, float far, float decay, float inRoom ) {
   mat3 toWorld = transpose( mat3( viewMatrix ) );
   vec3 p = toWorld * ( posView - viewMatrix[ 3 ].xyz );
   vec3 l = toWorld * ( lightView - viewMatrix[ 3 ].xyz );
@@ -115,22 +242,27 @@ float tjInteriorLightVisibility( vec3 posView, vec3 lightView ) {
       float open = tjRect( e, vec4( ${f(w.leftX)}, ${f(w.bottomY)}, ${f(w.rightX)}, ${f(w.topY)} ), 0.012 );
       open += tjRect( e, vec4( ${f(d.leftX)}, ${f(d.bottomY)}, ${f(d.rightX)}, ${f(d.topY)} ), 0.012 );
       open += tjTransom( e, 0.012 );
-      return clamp( open, 0.0, 1.0 );
+      return inRoom * clamp( open, 0.0, 1.0 );
     }
     // Within the side or back walls' thickness (corner boards, trims): solid. Above the wall tops
     // the rafter ends and top plates belong to the room.
     if ( p.y < ${f(SHED.wallTopY)} && ( abs( p.x ) > ${f(innerHalfW + 0.002)} || p.z < ${f(-innerZ)} ) ) return 0.0;
-    return 1.0; // inside the room
+    return inRoom; // inside the room
   }
   if ( face != 0 ) return 0.0; // through a solid wall, the roof or the floor
   vec2 e = ( p + d * tIn ).xy;
   float glass = tjRect( e, vec4( ${f(w.leftX)}, ${f(w.bottomY)}, ${f(w.rightX)}, ${f(w.topY)} ), 0.0 );
-  glass += tjRect( e, vec4( ${f(d.leftX + hinge + liteX0)}, ${f(liteBot)}, ${f(d.leftX + hinge + liteX1)}, ${f(liteTop)} ), 0.0 );
-  glass += tjRect( e, vec4( ${f(d.rightX - hinge - liteX1)}, ${f(liteBot)}, ${f(d.rightX - hinge - liteX0)}, ${f(liteTop)} ), 0.0 );
-  glass += tjTransom( e, 0.0 );
-  float doorway = tjRect( e, vec4( ${f(d.leftX)}, ${f(d.bottomY)}, ${f(d.rightX)}, ${f(d.topY)} ), 0.0 ) * tjInteriorLight.x;
-  // The tinted glass passes most of it
-  return clamp( max( doorway, 0.85 * glass ), 0.0, 1.0 );
+  float lites = tjRect( e, vec4( ${f(d.leftX + hinge + liteX0)}, ${f(liteBot)}, ${f(d.leftX + hinge + liteX1)}, ${f(liteTop)} ), 0.0 );
+  lites += tjRect( e, vec4( ${f(d.rightX - hinge - liteX1)}, ${f(liteBot)}, ${f(d.rightX - hinge - liteX0)}, ${f(liteTop)} ), 0.0 );
+  // (the lites swing away with the leaves)
+  lites *= 1.0 - smoothstep( 0.0, 0.12, tjInteriorLight.x );
+  float transom = tjTransom( e, 0.0 );
+  // Right at the wall the window is one opening (its own casing and sill); further out the light
+  // falls in panes
+  float away = smoothstep( 0.1, 0.4, p.z - ${f(SHED.halfD)} );
+  float through = tjBulbThrough( p, d, e, tIn ) + 0.85 * ( glass * ( 1.0 - away ) + lites + transom );
+  float open = pow( far, - decay ) * ( 1.0 - smoothstep( 9.0, 14.0, far ) );
+  return min( through, 1.0 ) * mix( inRoom, open, away );
 }
 
 // Skylight scale for a fragment: 1 outdoors; 1 - tjInteriorLight.y inside the room. Within the
@@ -146,6 +278,12 @@ float tjOpening( vec3 p, vec3 n, vec3 c, float area ) {
   vec3 l = d / sqrt( r2 );
   // (wrapped receiving cosine: an opening is wide, and its light spreads round corners)
   return area * max( l.z, 0.0 ) * max( 0.0, 0.7 * dot( n, l ) + 0.3 ) / ( 3.1416 * r2 + area );
+}
+
+vec3 tjRoomGlowView( vec3 posView, vec3 normalView ) {
+  if ( tjInteriorLight.z <= 0.03 ) return vec3( 0.0 );
+  mat3 toWorld = transpose( mat3( viewMatrix ) );
+  return tjRoomGlow( toWorld * ( posView - viewMatrix[ 3 ].xyz ), toWorld * normalView, 1.0 );
 }
 
 vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
@@ -183,7 +321,7 @@ export function installInteriorLightMask(): void {
   installed = true;
   const pars = THREE.ShaderChunk.lights_pars_begin;
   // A re-evaluated module (fresh flag) may meet an already patched chunk
-  if (pars.includes('tjInteriorLightVisibility')) return;
+  if (pars.includes('tjInteriorLightReach')) return;
   const hook = 'light.visible = ( light.color != vec3( 0.0 ) );';
   const pointStart = pars.indexOf('void getPointLightInfo');
   const hookAt = pars.indexOf(hook, pointStart);
@@ -204,9 +342,10 @@ export function installInteriorLightMask(): void {
   const dirShadowEnd =
     'vDirectionalShadowCoord[ i ] ) : 1.0;\n\t\t#endif\n';
   const hemiCall = 'irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );';
+  const ambientCall = 'vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );';
   const maps = THREE.ShaderChunk.lights_fragment_maps;
   if (
-    [normalHook, dirShadowEnd, hemiCall].some((s) => frag.split(s).length !== 2) ||
+    [normalHook, dirShadowEnd, ambientCall, hemiCall].some((s) => frag.split(s).length !== 2) ||
     !frag.includes('vec3 iblIrradiance') ||
     !frag.includes('vec3 radiance') ||
     !maps.includes('iblIrradiance +=') ||
@@ -218,7 +357,8 @@ export function installInteriorLightMask(): void {
   THREE.ShaderChunk.lights_pars_begin =
     maskGlsl() +
     pars.slice(0, hookAt) +
-    'light.color *= tjInteriorLightVisibility( geometryPosition, pointLight.position );\n\t\t' +
+    'light.color = pointLight.color * tjInteriorLightReach( geometryPosition, pointLight.position, lightDistance, pointLight.decay,\n\t\t\t' +
+    'getDistanceAttenuation( lightDistance, pointLight.distance, pointLight.decay ) );\n\t\t' +
     pars.slice(hookAt);
   THREE.ShaderChunk.lights_fragment_begin = frag
     .replace(
@@ -230,6 +370,7 @@ export function installInteriorLightMask(): void {
       `${dirShadowEnd}\t\t#if ! ( defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) )\n` +
         '\t\tdirectLight.color *= tjSky;\n\t\t#endif\n'
     )
+    .replace(ambientCall, `${ambientCall}\n\tirradiance += tjRoomGlowView( geometryPosition, geometryNormal );`)
     .replace(hemiCall, 'irradiance += tjSky * getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );');
   // The sky IBL (diffuse and specular); lights_fragment_maps only ever adds the env map's share
   THREE.ShaderChunk.lights_fragment_maps =
@@ -251,4 +392,9 @@ export function setInteriorLightDoorOpening(amount: number): void {
   const open = Number.isFinite(amount) ? Math.min(1, Math.max(0, amount)) : 0;
   maskState[0] = open;
   maskState[1] = (1 - open) * (1 - INDOOR_SKY_DOORS_CLOSED);
+}
+
+/** The bulb's intensity: how brightly the lit room shines out into the yard. */
+export function setInteriorLightGlow(intensity: number): void {
+  maskState[2] = Number.isFinite(intensity) ? Math.max(0, intensity) * ROOM_RADIANCE : 0;
 }
