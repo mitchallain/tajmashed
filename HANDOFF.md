@@ -5,7 +5,55 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 6/10 (session 26) — 2026-12-28 — sunlight through the window glass
+### Loop session 7/10 (session 27) — 2026-12-28 — sunbeams in the shed
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits this session:** `67df525` sunbeams, plus this docs commit. (Earlier in the loop: see sessions
+21–26 below. `8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done (`67df525`, `src/lightShafts.ts`):** `LightShaftsPass`, after GTAO and before DOF / bloom.
+- Half resolution (R = scattered light, G = view depth): the view ray is clipped to the room and the
+  scene depth, then takes 24 steps through the sun's shadow map (a `sampler2DShadow`;
+  `sun.shadow.map.depthTexture`), with drifting noise as dust. A 4×4 Bayer step offset is averaged out
+  by the depth-aware, sliding 4×4 box in the full-resolution blend.
+- `needsSwap` is set per frame. After GTAO the beams are added straight onto the read buffer; with AO
+  off the read buffer owns the scene depth, so the frame is copied to the write buffer first.
+- Skipped when the sun is dim (`shaftStrength`: dusk, moon, rain), when the camera is outside and not in
+  front of the shed (`roomInView`), or with shadows off. From in front it is scissored to the facade.
+- Knob `lightShafts` ("Sunbeams" in the panel): on for High / Ultra, off for Low / Medium. Stored
+  presets without it take their own preset's value. While on, it keeps the scene depth texture.
+- `DENSITY` (0.07) is the overall strength, chosen by eye.
+
+**Checked:** 99/99 tests, `tsc` and build clean. Headless pictures at t 0.5 and 0.18, doors open, from
+the High preset with AO half / off / full and MSAA 0 / 2 / 4: no GL or console errors. GPU at High, on
+vs off in one page (4 readings each): inside 0.974–0.989 vs 0.920–0.932 ms; front 1.182–1.204 vs
+1.182–1.208 ms (no measurable cost). **Not checked:** the real Ultra preset, photo-mode DOF and
+high-resolution capture with the beams on, rain / Christmas / night, doors shut, the dust's motion at
+playback speed. `shaftStrength` and `roomInView` have no unit tests.
+
+**Next, in the recommended order:**
+1. Finish the shafts item:
+   - The unchecked cases above, DOF and capture first (both use the scene depth).
+   - Dust motes: one `Points` draw inside the room as in `fireflies.ts`, lit in the vertex shader from
+     the shadow map (set its uniform in `onBeforeRender`). Use custom blending that leaves scene alpha
+     alone (it carries GTAO participation), `noAO`, a minimum size of about 1.5 px with the brightness
+     scaled down to match, and hide them with the same conditions and knob as the beams.
+   - `cam=interior` faces the back-right corner and shows no beams. The good view is
+     (1.75, 1.45, 0.2) looking at (-0.9, 1.35, 1.5), fov 62. Consider an attract-mode shot from there
+     rather than changing the preset.
+2. Seasons (fall oak leaves, spring camellias), or the photo-mode framing shortcut.
+3. Optional AO polish: see session 23.
+4. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item and the thunder
+   level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj27/`: `s2.json` (six views and quality mixes for `/tmp/tjnew/run.mjs`),
+`gpu.js` (on / off GPU toggle for `/tmp/tjprof/evalfile.mjs`), `sheet2.png`. 5180 was serving.
+
+### Loop session 6/10 (session 26) — 2026-12-28 — sunlight through the window glass (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
@@ -1241,7 +1289,7 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
 ## 3. Key technical facts & gotchas
 
 **Rendering pipeline (`src/quality.ts`)**
-- `QualityManager` always renders through the composer: Render → [GTAO] → [Bloom] → Output, into a
+- `QualityManager` always renders through the composer: Render → [GTAO] → [Sunbeams] → [DOF] → [Bloom] → Output, into a
   HalfFloat target. The canvas context uses `antialias: false`; MSAA (0/2/4) is on the HDR target.
 - **Shader warm-up must compile against a render target.** `compileForComposer()` in `main.ts`
   compiles against a 1×1 HalfFloat target. `compileAsync` without a target compiles the canvas
@@ -1795,6 +1843,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
 - `src/quality.ts`, `src/settings.ts`, `src/ui/settingsPanel.ts`, `src/ui/loader.ts`: render
   pipeline, presets and persistence, Quality panel, loading screen.
 - `src/dofPass.ts`, `src/ui/photoMode.ts`: photo-mode depth of field, toolbar, pause and capture.
+- `src/lightShafts.ts`: sunbeams in the shed (half-resolution march through the sun shadow map).
 - `src/attract.ts`: attract mode (idle cinematic shots, invisible thrower).
 - `src/pupFollowCam.ts`: the pup camera's follow (smoothed anchors, preferred offset, shed swing).
 - `src/christmas.ts`: Christmas mode controller (eased snow/weather/lights/decor transitions,
