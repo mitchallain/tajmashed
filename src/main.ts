@@ -13,7 +13,7 @@ import { shaftStrength } from './lightShafts';
 import { createDustMotes } from './scene/dustMotes';
 import { createFireflies } from './scene/fireflies';
 import { createButterflies } from './scene/butterflies';
-import { enableSnowPrints, excludeFromSnow, installSnowShader, snowState } from './scene/snowShader';
+import { enableSnowPrints, excludeFromSnow, installSnowShader, markSnowCoat, snowState } from './scene/snowShader';
 import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
 import { isSeason, nextSeason, type Season } from './scene/season';
@@ -221,7 +221,11 @@ async function boot(): Promise<void> {
     const mat = (o as THREE.Mesh).material;
     if (!mat) return;
     for (const m of Array.isArray(mat) ? mat : [mat]) {
-      if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial && (m as THREE.MeshStandardMaterial).roughness >= 0.7) markWetCoat(m);
+      if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial && (m as THREE.MeshStandardMaterial).roughness >= 0.7) {
+        markWetCoat(m);
+        // (and in Christmas mode the snow settles on it)
+        markSnowCoat(m);
+      }
     }
   });
   const xmas = createChristmasMode({ scene, lighting, environment, shed, dog, compile: () => compileForComposer(renderer, scene, camera) });
@@ -1250,7 +1254,7 @@ async function boot(): Promise<void> {
   dog.onScratch = (head, dur) => sound.scratch(head, dur);
   dog.onShake = (body) => {
     sound.shake(body, rain.coat);
-    if (xmas.cover > 0.2) xmas.snowfall.spray(body, 90);
+    if (xmas.coat > 0.04) xmas.snowfall.spray(body, Math.round(15 + 85 * xmas.coat));
     rain.shookOff(body);
   };
 

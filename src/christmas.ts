@@ -8,7 +8,8 @@ import { createSnowfall, MAX_FLAKES, type Snowfall } from './scene/snowfall';
 import { createXmasDecor, type XmasDecor } from './scene/xmasDecor';
 import { createXmasLights, type XmasLights } from './scene/xmasLights';
 import { createSantaHat, type SantaHat } from './scene/santaHat';
-import { excludeFromSnow, setSnowState, setXmasShaders, snowOpenness } from './scene/snowShader';
+import { excludeFromSnow, setSnowCoat, setSnowState, setXmasShaders, snowOpenness } from './scene/snowShader';
+import { stepSnowCoat } from './scene/snowCoat';
 import { SHED } from './scene/dimensions';
 import { SNOW_RES } from './scene/trample';
 import { setYardExtraObstacles } from './scene/yard';
@@ -45,6 +46,8 @@ export interface ChristmasMode {
   snowAt(x: number, y: number, z: number): boolean;
   /** Snow cover 0..1. */
   readonly cover: number;
+  /** Snow on the pup's back 0..1 (see snowCoat.ts). */
+  readonly coat: number;
   /** Snow is lying thick enough for paw prints (rather than flattened grass). */
   readonly printing: boolean;
   /** Fraction of the flakes drawn (quality: the grass density knob). */
@@ -65,7 +68,7 @@ export interface ChristmasMode {
   /** The pup's breath in the cold. */
   readonly breath: Breath;
   /** Debug: the eased amounts. */
-  readonly state: Readonly<Record<'weather' | 'fall' | 'cover' | 'lights' | 'decor', number>>;
+  readonly state: Readonly<Record<'weather' | 'fall' | 'cover' | 'lights' | 'decor' | 'coat', number>>;
 }
 
 /** Seconds for each piece to come in / go out. */
@@ -103,7 +106,8 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
   });
 
   let on = false;
-  const amt = { weather: 0, fall: 0, cover: 0, lights: 0, decor: 0 };
+  const amt = { weather: 0, fall: 0, cover: 0, lights: 0, decor: 0, coat: 0 };
+  const coatIn = { fall: 0, open: 0, speed: 0, shake: 0, on: false };
   /** The Christmas shader variant is in use. */
   let variant = false;
   let compiling = false;
@@ -145,6 +149,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
       if (instant) {
         const v = on ? 1 : 0;
         amt.weather = amt.fall = amt.cover = amt.lights = amt.decor = v;
+        if (!on) amt.coat = 0;
         // (before the first frames: the boot's own compile picks the variant up)
         if (on !== variant) switchVariant(on, booted);
       }
@@ -157,6 +162,9 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
     },
     get cover() {
       return amt.cover;
+    },
+    get coat() {
+      return amt.coat;
     },
     get printing() {
       return printing;
@@ -184,7 +192,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
     },
     update(dt: number, elapsed: number, night: number, camera: THREE.Camera, soffit: number) {
       booted = true;
-      const fadedOut = amt.weather + amt.fall + amt.cover + amt.lights + amt.decor === 0;
+      const fadedOut = amt.weather + amt.fall + amt.cover + amt.lights + amt.decor + amt.coat === 0;
       // Christmas shaders for as long as anything of the mode shows; nothing moves while they compile
       if (!compiling && (on || !fadedOut) !== variant) switchVariant(on || !fadedOut, true);
       if (compiling) dt = 0;
@@ -194,9 +202,19 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
       amt.cover = ease(amt.cover, target, RATES.cover, dt);
       amt.lights = ease(amt.lights, target, RATES.lights, dt);
       amt.decor = ease(amt.decor, target, RATES.decor, dt);
+      // The snow on the pup's back
+      const p = dog.group.position;
+      coatIn.fall = amt.fall;
+      coatIn.open = snowOpenness(p.x, p.y + 0.35, p.z);
+      coatIn.speed = dog.speed;
+      coatIn.shake = dog.shakeAmount;
+      coatIn.on = on;
+      amt.coat = stepSnowCoat(amt.coat, dt, coatIn);
+      setSnowCoat(amt.coat);
+      dog.setCoatSnow(amt.coat);
       const weather = smooth(amt.weather);
       const cover = amt.cover;
-      const active = amt.weather + amt.fall + amt.cover + amt.lights + amt.decor > 0;
+      const active = amt.weather + amt.fall + amt.cover + amt.lights + amt.decor + amt.coat > 0;
 
       if (weather !== lighting.overcast) {
         lighting.setOvercast(weather);

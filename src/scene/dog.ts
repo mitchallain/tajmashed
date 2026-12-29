@@ -5,6 +5,7 @@ import { buildGuardHairs } from './dogHair.ts';
 import { mulberry32 } from './noise';
 import { clamp01, smoothstep } from './mathUtil';
 import { boundPupBlockers, setRoomBlocker } from './roomShadows';
+import { snowAsWet } from './snowCoat';
 import {
   BODY_BONE_COUNT,
   BALL_SOCKET,
@@ -103,6 +104,8 @@ export interface DogController {
   setRaining(on: boolean): void;
   /** How wet the coat is 0..1 (a soaked pup shakes when it gets home). */
   setCoatWet(wet: number): void;
+  /** How much snow lies on the coat 0..1 (it shakes that off at home, too). */
+  setCoatSnow(snow: number): void;
   /** How hard the pup is shaking itself off right now, 0..1. */
   readonly shakeAmount: number;
   /** Follows the head (skull frame: +Y up, +Z the nose), for things worn on it. */
@@ -803,6 +806,7 @@ diffuseColor.rgb *= mix(1.0, 0.74, smoothstep(0.002, 0.01, vFurLength));${
         }`
       );
   };
+  material.defines = { ...material.defines, ...snowCoatDefines('0.0', skin) };
   material.customProgramCacheKey = () => `tj-dog-fur-skin-v5-${skin?.key ?? 'rigid'}${mouthShut ? '-mouth' : ''}`;
   return material;
 }
@@ -876,6 +880,14 @@ vFurGrizzle = furGrizzle;
 vec4 furWp = modelMatrix * vec4(transformed, 1.0);
 vFurViewDir = normalize(cameraPosition - furWp.xyz);
 vFurWorldNorm = normalize(mat3(modelMatrix) * furNrm);`;
+}
+
+/**
+ * Where the snow settles on a coat material (see TJ_SNOW_COAT in snowShader.ts): `tip` is the GLSL for how
+ * far out along the hair a fragment is (0..1). The head and the ears hold about half as much as the back.
+ */
+function snowCoatDefines(tip: string, skin: SkinBinding | undefined): Record<string, string> {
+  return { TJ_COAT_TIP: tip, TJ_COAT_AMOUNT: skin?.key.startsWith('body') ? '1.0' : '0.5' };
 }
 
 const FUR_HASH_GLSL = /* glsl */ `
@@ -1001,6 +1013,7 @@ tjFurSheen = 0.06 * (1.0 - smoothstep(0.08, 0.25, furLum)) * smoothstep(0.15, 0.
 tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`
       );
   };
+  material.defines = { ...material.defines, ...snowCoatDefines('furT', skin) };
   material.customProgramCacheKey = () => `tj-dog-fur-shell-v7-${skin?.key ?? 'rigid'}`;
   return material;
 }
@@ -1072,6 +1085,7 @@ diffuseColor.rgb = tjFurStrandColor(diffuseColor.rgb, vLockRnd, vHairRnd, vFurH,
 tjFurSheen = 0.045 * (1.0 - smoothstep(0.08, 0.25, diffuseColor.g)) * vFurH;
 tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`);
   };
+  material.defines = { ...material.defines, ...snowCoatDefines('vFurH', skin), TJ_COAT_REST: 'hairRoot' };
   material.customProgramCacheKey = () => `tj-dog-guard-hair-${skin?.key ?? 'rigid'}`;
   return material;
 }
@@ -1417,6 +1431,7 @@ tjFurSheen = 0.05 * (1.0 - smoothstep(0.08, 0.25, dot(diffuseColor.rgb, vec3(0.2
 tjFurTint = min(diffuseColor.rgb * 4.0 + 0.04, vec3(1.0));`
       );
   };
+  mat.defines = { ...mat.defines, ...snowCoatDefines('vCardTip', skin) };
   mat.customProgramCacheKey = () => `tj-dog-tuft-cards-v4-${skin?.key ?? 'rigid'}`;
   return mat;
 }
@@ -3179,6 +3194,8 @@ outgoingLight *= 1.0 - 0.94 * cavity;
   const contactB = new THREE.Vector3();
   const footScratch = new THREE.Vector3();
   let lastCmd: GaitCommand | null = null;
+  let coatWet = 0;
+  let coatSnow = 0;
 
   const syncRig = (cmd: GaitCommand, dt: number, elapsed: number): void => {
     lastCmd = cmd;
@@ -3341,7 +3358,12 @@ outgoingLight *= 1.0 - 0.94 * cavity;
       behavior.setRaining(on);
     },
     setCoatWet(wet: number) {
-      behavior.setCoatWet(wet);
+      coatWet = wet;
+      behavior.setCoatWet(Math.max(coatWet, snowAsWet(coatSnow)));
+    },
+    setCoatSnow(snow: number) {
+      coatSnow = snow;
+      behavior.setCoatWet(Math.max(coatWet, snowAsWet(coatSnow)));
     },
     get shakeAmount() {
       return lastCmd?.shakeWeight ?? 0;

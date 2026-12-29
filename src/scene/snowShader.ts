@@ -11,6 +11,9 @@
 //   the interactive-grass trample field doubles as the depth of the prints pressed into the snow.
 //   Its gradient tilts the normal (the walls of a print catch the light or shade) and the floor of
 //   a print is a little darker and bluer.
+// - The pup's back (materials opted in with markSnowCoat): snow gathers in clumps on what faces up in
+//   his REST pose, so it stays put on the coat however he moves. How much there is comes from
+//   snowCoatState (snowCoat.ts), not from the yard's cover.
 // - The bulbs' light (lights_fragment_end): tjXmasGlow from xmasLights.ts, added as direct diffuse.
 //
 // All of it is compiled only into the Christmas variant of each program (the define TJ_XMAS, set on
@@ -23,11 +26,11 @@
 
 import * as THREE from 'three';
 import { ROOF_COVER, SHED } from './dimensions';
-import { snowState } from './snowUniforms';
+import { snowCoatState, snowState } from './snowUniforms';
 import { markDefine, setLitDefine } from './shaderDefines';
 import { bulbGlsl, glowGlsl } from './xmasLights';
 
-export { snowState };
+export { snowCoatState, snowState };
 
 const f = (v: number): string => (Number.isInteger(v) ? v.toFixed(1) : v.toFixed(5));
 
@@ -57,6 +60,10 @@ function parsGlsl(): string {
   return /* glsl */ `
 #ifdef TJ_XMAS
 uniform vec4 tjSnow;
+#ifdef TJ_SNOW_COAT
+uniform vec4 tjSnowCoat;
+varying vec4 vTjCoat;
+#endif
 #ifdef TJ_SNOW_PRINTS
 uniform sampler2D tjPrints;
 uniform vec4 tjPrintsXform;
@@ -111,6 +118,43 @@ ${glowGlsl()}
 `;
 }
 
+// A material says where a point sits on the coat with these defines (the defaults suit a plain skinned
+// mesh): TJ_COAT_REST its rest position (vec3), TJ_COAT_TIP how far out along the hair it is (0..1),
+// TJ_COAT_AMOUNT how much of the snow it holds.
+const COAT_VERTEX_PARS = /* glsl */ `
+#if defined( TJ_XMAS ) && defined( TJ_SNOW_COAT )
+varying vec4 vTjCoat;
+#endif
+`;
+const COAT_VERTEX = /* glsl */ `
+#if defined( TJ_XMAS ) && defined( TJ_SNOW_COAT )
+  #ifndef TJ_COAT_REST
+    #define TJ_COAT_REST position
+  #endif
+  #ifndef TJ_COAT_AMOUNT
+    #define TJ_COAT_AMOUNT 1.0
+  #endif
+  vTjCoat = vec4( TJ_COAT_REST, smoothstep( 0.2, 0.9, normal.y ) * TJ_COAT_AMOUNT );
+#endif
+`;
+const COAT_APPLY = /* glsl */ `
+#if defined( TJ_XMAS ) && defined( TJ_SNOW_COAT )
+#ifndef TJ_COAT_TIP
+  #define TJ_COAT_TIP 1.0
+#endif
+if ( tjSnowCoat.x * vTjCoat.w > 0.002 ) {
+  // a dusting: loose clumps, broken up at the scale of the locks and again at the strands
+  vec2 tjCq = vTjCoat.xz + vTjCoat.y * vec2( 0.31, 0.17 );
+  float tjCn = tjSnowNoise( tjCq * 48.0 ) * 0.3 + tjSnowNoise( tjCq * 170.0 + 5.0 ) * 0.35 + tjSnowNoise( tjCq * 560.0 + 11.0 ) * 0.35;
+  float tjCk = tjSnowCoat.x * vTjCoat.w;
+  // it lies on the ends of the hair; the roots show dark between the clumps
+  float tjCc = smoothstep( 0.0, 0.42, tjCk * 0.46 - ( 1.0 - tjCn ) * 0.8 + 0.2 ) * smoothstep( 0.0, 0.15, tjCk ) * mix( 0.15, 0.9, TJ_COAT_TIP );
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${SNOW_ALBEDO.map(f).join(', ')} ), tjCc );
+  roughnessFactor = mix( roughnessFactor, 0.8, tjCc );
+}
+#endif
+`;
+
 const SNOW_APPLY = /* glsl */ `
 #if defined( TJ_XMAS ) && ! defined( TJ_NO_SNOW )
 if ( tjSnow.x > 0.0 ) {
@@ -134,7 +178,7 @@ if ( tjSnow.x > 0.0 ) {
   }
 }
 #endif
-`;
+${COAT_APPLY}`;
 
 const GLOW_APPLY = /* glsl */ `
 #if defined( TJ_XMAS ) && defined( STANDARD )
@@ -155,6 +199,7 @@ export function installSnowShader(): void {
   const pars = THREE.ShaderChunk.lights_pars_begin;
   const phys = THREE.ShaderChunk.lights_physical_fragment;
   const end = THREE.ShaderChunk.lights_fragment_end;
+  const project = THREE.ShaderChunk.project_vertex;
   if (pars.includes('tjSnowCover')) return;
   if (!phys.includes('material.diffuseColor = diffuseColor.rgb;') || !phys.includes('roughnessFactor') || !end.includes('RE_IndirectDiffuse')) {
     console.error('[tajmashed] snow shader: three.js light chunks changed; not installed');
@@ -163,10 +208,14 @@ export function installSnowShader(): void {
   THREE.ShaderChunk.lights_pars_begin = parsGlsl() + pars;
   THREE.ShaderChunk.lights_physical_fragment = SNOW_APPLY + phys;
   THREE.ShaderChunk.lights_fragment_end = GLOW_APPLY + end;
+  // (skinning_pars_vertex: a chunk every lit vertex shader has at global scope)
+  THREE.ShaderChunk.skinning_pars_vertex = COAT_VERTEX_PARS + THREE.ShaderChunk.skinning_pars_vertex;
+  THREE.ShaderChunk.project_vertex = COAT_VERTEX + project;
   // Built-in materials take their uniforms from a clone of these; the typed array is shared by
   // reference, so one write reaches every material
   for (const id of ['standard', 'physical', 'lambert', 'phong', 'toon'] as const) {
     THREE.ShaderLib[id].uniforms.tjSnow = { value: snowState };
+    THREE.ShaderLib[id].uniforms.tjSnowCoat = { value: snowCoatState };
   }
 }
 
@@ -182,6 +231,11 @@ export function setXmasShaders(root: THREE.Object3D, on: boolean): number {
 /** Keep the snow off these materials (the glow still reaches them). */
 export function excludeFromSnow(root: THREE.Object3D | THREE.Material): void {
   markDefine(root, 'TJ_NO_SNOW');
+}
+
+/** These materials are the pup's coat: snow settles on his back (snowCoatState). */
+export function markSnowCoat(root: THREE.Object3D | THREE.Material): void {
+  markDefine(root, 'TJ_SNOW_COAT');
 }
 
 export interface SnowPrintUniforms {
@@ -215,4 +269,9 @@ export function setSnowState(cover: number, lightsOn: number, time: number, glow
   snowState[1] = Math.min(1, Math.max(0, lightsOn));
   snowState[2] = time;
   snowState[3] = Math.max(0, glow);
+}
+
+/** How much snow lies on the pup's back 0..1. */
+export function setSnowCoat(coat: number): void {
+  snowCoatState[0] = Math.min(1, Math.max(0, coat));
 }

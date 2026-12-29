@@ -5,3 +5,6 @@
  * the patched shaders then skip their snow and glow code entirely.
  */
 export const snowState = new Float32Array(4);
+
+/** x = how much snow lies on the pup's back 0..1 (materials marked with markSnowCoat). */
+export const snowCoatState = new Float32Array(4);
