@@ -14,8 +14,6 @@
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
-- [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
-  - Designed, not built (`HANDOFF.md` §1): average many frames of the existing renderer for real lens blur, soft sun shadows and clean edges. Keeps the fur, grass and weather; no bounced light
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
@@ -30,6 +28,8 @@
 
 ## Closed Todos
 
+- [x] Path-traced stills in photo mode (progressive refinement)
+  - Built as refined stills instead of a path tracer: paused pictures and saved photos average 64 frames of the normal renderer for real lens blur, soft sun shadows and clean fur and edges. No bounced light (`f925863`)
 - [x] mobile optimized UI, along with general desktop UI optimizations
   - Phones and tablets: a tabbed dock (View / Time / Scene / Shed) with finger-sized buttons, Quality as a bottom sheet, the whole shed in frame on an upright phone. Desktop: scene toggles and app tools grouped, lower bottom bar. Still to be tried on a real phone
 - [x] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or asleep
