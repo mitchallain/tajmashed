@@ -1,4 +1,6 @@
-import { STEP_POS, resolveYardCollision } from './scene/yard.ts';
+import { SHED } from './scene/dimensions.ts';
+import { SILL } from './scene/interiorLayout.ts';
+import { DOOR_MAX_ANGLE, STEP_POS, canWalkInShed, getShedSurface, resolveYardCollision } from './scene/yard.ts';
 import type { DoorState, XZ } from './scene/yard.ts';
 
 // Photo mode's portrait shortcut: where to put the camera for a flattering shot of the pup, in
@@ -54,6 +56,7 @@ export interface PortraitSubject {
 export interface PortraitView {
   pos: Vec3;
   target: Vec3;
+  fov: number;
 }
 
 /** The camera isn't placed below this (the render loop keeps it above 0.25 m). */
@@ -81,6 +84,40 @@ export function clearView(pos: Vec3, to: Vec3, doors: DoorState): boolean {
   return true;
 }
 
+function shedSubject(pup: XZ, doors: DoorState): boolean {
+  const footing = getShedSurface(pup.x, pup.z);
+  return !!footing && (footing.surface === 'mat' || footing.surface === 'floor' || doors === true || doors === 1);
+}
+
+// Unlike a paw, a sightline needs no tread below it. At full swing the leaves
+// flare outward. Start the flare a little late and run it past the tips.
+const LEAF_TIP_Z = SHED.halfD + SHED.door.width / 2;
+const FLARE = Math.tan(DOOR_MAX_ANGLE - Math.PI / 2);
+function betweenLeaves(p: XZ, margin: number): boolean {
+  const halfWidth = SHED.door.width / 2 + FLARE * (Math.min(p.z, LEAF_TIP_Z) - SILL.frontZ);
+  return Math.abs(p.x - SHED.door.centerX) <= halfWidth - margin;
+}
+
+/** Low portrait lens to a subject in the room or on the crossing. */
+export function clearShedView(pos: Vec3, to: Vec3, doors: DoorState): boolean {
+  const inner = pos.z < to.z ? pos : to;
+  const outer = pos.z < to.z ? to : pos;
+  const atZ = (z: number): XZ => ({ x: inner.x + (outer.x - inner.x) * (z - inner.z) / (outer.z - inner.z), z });
+  if (pos.z <= SILL.frontZ && !canWalkInShed(pos, pos, CAMERA_RADIUS, doors)) return false;
+  if (outer.z <= SILL.frontZ) return canWalkInShed(inner, outer, 0.1, doors);
+  if (doors !== true && doors !== 1) return false;
+
+  // Clip the indoor leg at the sill. Between the leaves, checking both ends
+  // suffices. Keep the lens itself farther off the door than the ray.
+  const start = inner.z < SILL.frontZ ? atZ(SILL.frontZ) : inner;
+  if (inner.z < SILL.frontZ && !canWalkInShed(inner, start, 0.1, doors)) return false;
+  const end = outer.z > LEAF_TIP_Z ? atZ(LEAF_TIP_Z) : outer;
+  if (!betweenLeaves(start, 0.13) || !betweenLeaves(end, 0.13)) return false;
+  if (pos.z <= LEAF_TIP_Z + CAMERA_RADIUS) return pos.z <= SILL.frontZ || betweenLeaves(pos, CAMERA_RADIUS + 0.02);
+  // Beyond the leaves only the ordinary yard obstacles remain.
+  return clearView(pos, { ...end, y: pos.y }, false);
+}
+
 /**
  * The view for a shot, or null when the pup is hemmed in all round. `camera` is where the camera
  * is now (it stays on that side of the pup when it can), `sunYaw` the heading toward the sun, or
@@ -91,15 +128,26 @@ export function planPortrait(shot: PortraitShot, pup: PortraitSubject, camera: X
   const { head, feet } = pup;
   // A turned head leads the portrait; from the side it's the body that shows
   const facing = shot === 'profile' ? pup.bodyYaw : pup.headYaw;
+  const indoor = shedSubject(feet, doors);
+  const visible = indoor ? clearShedView : clearView;
+  // Keep some width for the tail in a tight room, especially on a phone:
+  // centre full-length shots over the feet instead of leading with the head.
+  const fullLength = indoor && shot !== 'face';
+  const onHeadXZ = fullLength ? 0 : spec.onHead;
+  const halfWidth = fullLength ? 0.49 : spec.radius;
   const body: Vec3 = { x: feet.x, y: Math.min(head.y, feet.y + 0.17), z: feet.z };
   const mid: Vec3 = {
-    x: body.x + (head.x - body.x) * spec.onHead,
+    x: body.x + (head.x - body.x) * onHeadXZ,
     y: body.y + (head.y - body.y) * spec.onHead,
-    z: body.z + (head.z - body.z) * spec.onHead,
+    z: body.z + (head.z - body.z) * onHeadXZ,
   };
-  const halfV = (PORTRAIT_FOV / 2) * DEG;
-  const half = Math.min(halfV, Math.atan(Math.tan(halfV) * aspect));
-  const dist = Math.max(MIN_DISTANCE, spec.radius / Math.sin(half));
+  // In a narrow frame the long lens can put the camera beyond the far wall.
+  // Trade a little focal length for a better angle rather than crop the pup.
+  const lenses = (indoor ? [PORTRAIT_FOV, 36, 46, 60] : [PORTRAIT_FOV]).map((fov) => {
+    const halfV = (fov / 2) * DEG;
+    const halfH = Math.atan(Math.tan(halfV) * aspect);
+    return { fov, dist: Math.max(MIN_DISTANCE, spec.radius / Math.sin(halfV), halfWidth / Math.sin(halfH)) };
+  });
   const cameraYaw = Math.atan2(camera.x - mid.x, camera.z - mid.z);
 
   let best: PortraitView | null = null;
@@ -116,17 +164,22 @@ export function planPortrait(shot: PortraitShot, pup: PortraitSubject, camera: X
       const uz = Math.cos(yaw);
       // Room to look into: shift the frame a little the way the pup faces (the camera's right is
       // (uz, -ux)), and sit it a little high, clear of the toolbar
-      const lead = (Math.sin(facing) * uz - Math.cos(facing) * ux) * spec.radius * 0.22;
+      const lead = (Math.sin(facing) * uz - Math.cos(facing) * ux) * (fullLength ? 0.02 : spec.radius * 0.22);
       const target: Vec3 = { x: mid.x + uz * lead, y: mid.y - spec.radius * 0.12, z: mid.z - ux * lead };
-      const flat = dist * Math.cos(spec.rise);
-      const pos: Vec3 = {
-        x: target.x + ux * flat,
-        y: Math.max(MIN_CAMERA_Y, target.y + dist * Math.sin(spec.rise)),
-        z: target.z + uz * flat,
-      };
-      if (!clearView(pos, head, doors) || !clearView(pos, body, doors)) continue;
-      best = { pos, target };
-      bestCost = cost;
+      for (const { fov, dist } of lenses) {
+        const score = cost + (fov - PORTRAIT_FOV) * 0.04;
+        if (score >= bestCost) break;
+        const flat = dist * Math.cos(spec.rise);
+        const pos: Vec3 = {
+          x: target.x + ux * flat,
+          y: Math.max(indoor ? SILL.topY + 0.18 : MIN_CAMERA_Y, target.y + dist * Math.sin(spec.rise)),
+          z: target.z + uz * flat,
+        };
+        if (!visible(pos, head, doors) || !visible(pos, body, doors)) continue;
+        best = { pos, target, fov };
+        bestCost = score;
+        break;
+      }
     }
   }
   return best;
@@ -134,6 +187,8 @@ export function planPortrait(shot: PortraitShot, pup: PortraitSubject, camera: X
 
 /** Can the camera fly straight from `a` to `b` without going through the shed or the pup? */
 export function clearFlight(a: Vec3, b: Vec3, pup: XZ, doors: DoorState): boolean {
+  // The outdoor sweep below knows neither the room's props nor the actual leaves.
+  if (shedSubject(pup, doors)) return false;
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1));

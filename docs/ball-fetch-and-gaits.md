@@ -88,8 +88,14 @@ Pup while he's between the leaves or inside leaves the doors open. From the top 
 lens stays in the yard, beyond the leaves, looking through the opening. It projects the jambs
 and leaf tips from Tuck onto the camera plane to limit an orbit, including a preset flight's
 endpoint. The original offset returns when he comes out. This covers the mat and nearby floor;
-not every spot around the corner inside the room is visible from outside. The separate photo-mode
-portrait planner doesn't use this view.
+not every spot around the corner inside the room is visible from outside.
+
+Photo mode's **Portrait** (`G`, `pupPortrait.ts`) can instead cut to a shot inside. For a subject
+on the mat, on clear floor or making the fully open crossing, it checks both the head and body.
+Inside, the sightlines use `canWalkInShed` up to the sill. Past it they can pass between the
+flared leaves even where there's no tread. Closed or moving doors keep the shot inside. The
+planner prefers the usual 28° lens but can go wider to fit a profile between walls on a tall
+screen. These shots have been checked with staged positions, not a live crossing.
 
 ## Ball
 

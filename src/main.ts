@@ -29,7 +29,7 @@ import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
 import { createPhotoMode } from './ui/photoMode';
 import { createStillRefiner } from './stillRefiner';
-import { PORTRAIT_FOV, clearFlight, planPortrait, shotOrder } from './pupPortrait';
+import { clearFlight, planPortrait, shotOrder } from './pupPortrait';
 import type { PortraitShot } from './pupPortrait';
 import { QualityManager } from './quality';
 import {
@@ -637,7 +637,7 @@ async function boot(): Promise<void> {
     }
     const cut = !clearFlight(camera.position, view.pos, feet, shed.doorSwing);
     moveCamera(new THREE.Vector3().copy(view.pos), new THREE.Vector3().copy(view.target), PORTRAIT_FLIGHT, cut);
-    moveFov(PORTRAIT_FOV, PORTRAIT_FLIGHT, cut);
+    moveFov(view.fov, PORTRAIT_FLIGHT, cut);
     return true;
   }
   /** Back to the view from before the portraits (of the pup where it is now, if it was followed). */
