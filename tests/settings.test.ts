@@ -13,6 +13,7 @@ const store = new Map<string, string>();
 function storeLegacy(settings: QualitySettings, userChosen = true): void {
   const legacy: Partial<QualitySettings> = { ...settings };
   delete legacy.shadowHalfRate;
+  delete legacy.lightShafts;
   store.set('tajmashed.quality.v1', JSON.stringify({ settings: legacy, userChosen }));
 }
 
@@ -33,6 +34,7 @@ describe('quality settings', () => {
       const loaded = loadSettings(id === 'low' ? 'ultra' : 'low');
       assert.equal(loaded.settings.preset, id);
       assert.equal(loaded.settings.shadowHalfRate, PRESETS[id].shadowHalfRate);
+      assert.equal(loaded.settings.lightShafts, id === 'high' || id === 'ultra');
       assert.equal(loaded.userChosen, true);
     }
   });

@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import type { QualitySettings, ShadowMode } from './settings';
 import { DofPass } from './dofPass';
+import { LightShaftsPass } from './lightShafts';
 
 const SHADOW_MAP_SIZE: Record<Exclude<ShadowMode, 'off'>, number> = {
   low: 1024,
@@ -122,6 +123,7 @@ export class QualityManager {
   private bloomPass: UnrealBloomPass | null = null;
   private dofPass: DofPass | null = null;
   private dofOn = false;
+  private shaftsPass: LightShaftsPass | null = null;
   /** Half-resolution AO upsamples against the full-resolution scene depth. */
   private aoWantsDepth = false;
   /** The composer target the RenderPass drew the scene (and its depth) into this frame. */
@@ -198,6 +200,7 @@ export class QualityManager {
     }
     if (!prev || prev.antialias !== next.antialias) this.setMsaa(next.antialias);
     if (!prev || prev.ambientOcclusion !== next.ambientOcclusion) this.setAo(next.ambientOcclusion);
+    if (!prev || prev.lightShafts !== next.lightShafts) this.setLightShafts(next.lightShafts);
     if (!prev || prev.bloom !== next.bloom) this.setBloom(next.bloom);
     if (!prev || prev.shadows !== next.shadows) this.setShadows(next.shadows);
     if (!next.showStats) {
@@ -557,13 +560,13 @@ export class QualityManager {
       (baseRender as (...a: unknown[]) => void)(renderer, writeBuffer, readBuffer, ...rest);
     };
 
-    // Keep pass order: Render -> GTAO -> Bloom -> Output
+    // Keep pass order: Render -> GTAO -> light shafts -> DOF -> Bloom -> Output
     this.composer.insertPass(pass, 1);
     return pass;
   }
 
   private syncSceneDepth(): void {
-    this.setSceneDepthTexture(this.aoWantsDepth || this.dofOn);
+    this.setSceneDepthTexture(this.aoWantsDepth || this.dofOn || this.shaftsPass?.enabled === true);
   }
 
   /** Attach (or drop) a depth texture on the composer targets so passes can read scene depth. */
@@ -574,6 +577,16 @@ export class QualityManager {
       rt.depthTexture = on ? new THREE.DepthTexture(rt.width, rt.height) : null;
       rt.dispose(); // GL framebuffer is rebuilt with the new depth attachment on next use
     }
+  }
+
+  private setLightShafts(on: boolean): void {
+    if (on && !this.shaftsPass) {
+      this.shaftsPass = new LightShaftsPass(this.camera, this.sun, () => this.sceneTarget);
+      // Right after GTAO (which goes in at 1, also when it is switched on later)
+      this.composer.insertPass(this.shaftsPass, this.gtaoPass ? this.composer.passes.indexOf(this.gtaoPass) + 1 : 1);
+    }
+    if (this.shaftsPass) this.shaftsPass.enabled = on;
+    this.syncSceneDepth();
   }
 
   private setBloom(on: boolean): void {

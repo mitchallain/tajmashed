@@ -255,6 +255,13 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     'Updates sun shadows every other frame',
     () => settings.shadows !== 'off'
   );
+  toggle(
+    'Sunbeams',
+    () => settings.lightShafts,
+    (v) => commit({ lightShafts: v }),
+    'Light shafts in the dusty air inside the shed',
+    () => settings.shadows !== 'off'
+  );
   toggle('Bloom', () => settings.bloom, (v) => commit({ bloom: v }), 'Glow around lights at dusk and night');
   slider(
     'Grass density',
