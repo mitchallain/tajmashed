@@ -270,6 +270,9 @@ export interface FoliageMaterialOptions {
 
 const foliageVertexPars = /* glsl */ `
   attribute vec3 aCanopyN;
+  attribute vec4 aFall;
+  varying vec4 vFall;
+  varying float vFlush;
   uniform float uTime;
   uniform float uWind;
   uniform float uSway;
@@ -320,6 +323,7 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
     shader.uniforms.uSunDir = ENV_UNIFORMS.uSunDir;
     shader.uniforms.uSunColor = ENV_UNIFORMS.uSunColor;
+    shader.uniforms.uSeason = ENV_UNIFORMS.uSeason;
     shader.uniforms.uSway = sway;
     shader.uniforms.uTransl = transl;
     shader.vertexShader = shader.vertexShader
@@ -337,7 +341,10 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
         #ifdef USE_INSTANCING
           fwp = instanceMatrix * fwp;
         #endif
-        vFolWorld = (modelMatrix * fwp).xyz;`
+        vFolWorld = (modelMatrix * fwp).xyz;
+        vFall = aFall;
+        // which cards carry the spring's new leaves (about half of them, unevenly)
+        vFlush = smoothstep(0.35, 0.8, fract(sin(dot(fInst, vec3(12.99, 78.23, 37.72))) * 437.58));`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -346,7 +353,21 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
         uniform float uTransl;
+        uniform vec2 uSeason;
+        varying vec4 vFall;
+        varying float vFlush;
         varying vec3 vFolWorld;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        // Spring: bright new leaves among the old. Fall: the trees that turn take their colour,
+        // keeping only the light and dark of the green leaf
+        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.75, 1.5, 0.9), uSeason.x * vFlush);
+        if (uSeason.y * vFall.a > 0.0) {
+          float fLum = dot(sampledDiffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vFall.rgb * min(fLum * 4.0, 1.0), uSeason.y * vFall.a);
+        }`
       )
       .replace(
         '#include <normal_fragment_begin>',
@@ -598,6 +619,8 @@ export interface CardInstance {
   scale: number;
   color: THREE.Color;
   canopyN: THREE.Vector3;
+  /** Colour in fall (linear); evergreen without it. */
+  fall?: THREE.Color;
 }
 
 /**
@@ -642,6 +665,9 @@ export function buildCardMesh(
   const cn = new Float32Array(cards.length * 3);
   cards.forEach((c, i) => cn.set([c.canopyN.x, c.canopyN.y, c.canopyN.z], i * 3));
   geo.setAttribute('aCanopyN', new THREE.InstancedBufferAttribute(cn, 3));
+  const fall = new Float32Array(cards.length * 4);
+  cards.forEach((c, i) => c.fall && fall.set([c.fall.r, c.fall.g, c.fall.b, 1], i * 4));
+  geo.setAttribute('aFall', new THREE.InstancedBufferAttribute(fall, 4));
   const mesh = new THREE.InstancedMesh(geo, mats.material, cards.length);
   const up = new THREE.Vector3(0, 1, 0);
   const q = new THREE.Quaternion();

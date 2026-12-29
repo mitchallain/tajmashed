@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { SHED } from './dimensions';
 import type { TextureBundle } from './textures';
 import { createBall, type BallBlocker, type BallController } from './ball';
-import { FALLEN_BLOOMS, underRoof, type DoorState } from './yard';
+import { FALLEN_BLOOMS, setBloomsOnLawn, underRoof, type DoorState } from './yard';
 import { pickDripSites, type DripSite } from './canopyDrips';
-import { ENV_UNIFORMS, mulberry32 } from './noise';
+import { ENV_UNIFORMS, GLSL_NOISE, mulberry32 } from './noise';
+import { createSeasonState, type Season } from './season';
 import { createLawn, type GroundRect } from './grass';
 import { buildCamelliaBloom, buildFallenCamellias } from './camellia';
 import { createFence } from './fence';
@@ -35,6 +36,9 @@ export interface EnvironmentController {
   snowPrintMaterials: THREE.Material[];
   /** Christmas mode's snow cover 0..1: the grass sinks into it, the distant tree line whitens. */
   setSnowCover: (amount: number) => void;
+  /** Time of year (eases over a few seconds unless `instant`). */
+  setSeason: (season: Season, instant?: boolean) => void;
+  readonly season: Season;
 }
 
 // ---------------------------------------------------------------------------
@@ -86,6 +90,7 @@ export async function createEnvironment(
   group.name = 'BackyardEnvironment';
   const rng = mulberry32(4242);
   const backdropSnow = { value: 0 };
+  const season = createSeasonState();
 
   // =========================================================================
   // 1. LAWN: shared dormant olive/straw albedo on the ground + ~200k blades
@@ -254,6 +259,8 @@ export async function createEnvironment(
   fallenBlooms.receiveShadow = true;
   fallenBlooms.name = 'FallenCamellias';
   treesGroup.add(fallenBlooms);
+  const shrubBlooms = new THREE.Group();
+  treesGroup.add(shrubBlooms);
   {
     const rngB = mulberry32(1217);
     const center = new THREE.Vector3(-6.8, 3.4, 12.0);
@@ -285,7 +292,7 @@ export async function createEnvironment(
     blooms.castShadow = true;
     blooms.receiveShadow = true;
     blooms.name = 'CamelliaBlooms';
-    treesGroup.add(blooms);
+    shrubBlooms.add(blooms);
   }
 
   // D. Sunlit broadleaf evergreen mass on the right (IMG_3781 right edge)
@@ -333,6 +340,13 @@ export async function createEnvironment(
     [24, 12, 1.0, 57, 'oak'],
     [-23, 14, 1.05, 58, 'oak'],
   ];
+  // What turns in fall (by seed): sweetgum, bald cypress, tallow, hickory; the oaks stay green
+  const bgFall: Record<number, number[]> = {
+    52: [0xa8481f, 0x7a1f24, 0xc98a2b],
+    53: [0x9a5226, 0xb06a30],
+    54: [0xc23a1e, 0xd9a02c, 0x8c2420],
+    56: [0xc99a2e, 0xa87a28],
+  };
   const bgOakMats = createFoliageMaterial(createFoliageTexture('oak', 51), {
     translucency: 0.4,
     sway: 0.035,
@@ -361,6 +375,7 @@ export async function createEnvironment(
       cardsPerTerminal: 1,
       maxCards: 700,
       hsl: kind === 'oak' ? [0.25, 0.38, 0.17] : [0.23, 0.38, 0.22],
+      fallColors: bgFall[seed],
       translucency: 0.4,
       barkMat: oakBark,
       foliageMats: kind === 'oak' ? bgOakMats : bgBroadMats,
@@ -437,11 +452,22 @@ export async function createEnvironment(
     // Christmas mode: snow on the distant crowns
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uSnowTint = backdropSnow;
+      shader.uniforms.uSeason = ENV_UNIFORMS.uSeason;
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform float uSnowTint;')
+        .replace('#include <common>', '#include <common>\nuniform float uSnowTint;\n' + GLSL_NOISE)
         .replace(
           '#include <map_fragment>',
           `#include <map_fragment>
+          // Spring: a flush of new green. Fall: a crown here and there turns, among the evergreens
+          if (uSeason.x + uSeason.y > 0.0) {
+            vec2 cp = vMapUv * vec2(70.0, 9.0);
+            float turn = smoothstep(0.52, 0.72, tjNoise(cp));
+            float hue = tjNoise(cp * 0.6 + 31.0);
+            vec3 leaf = mix(vec3(1.9, 0.62, 0.35), vec3(2.1, 1.25, 0.4), smoothstep(0.35, 0.65, hue));
+            float lum = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1));
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(1.25, 1.3, 0.85), uSeason.x * turn);
+            diffuseColor.rgb = mix(diffuseColor.rgb, leaf * lum, uSeason.y * turn * 0.8);
+          }
           #ifdef TJ_XMAS
           if (uSnowTint > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.58, 0.62) * (0.7 + 0.6 * diffuseColor.g), uSnowTint * 0.55);
           #endif`
@@ -577,8 +603,19 @@ export async function createEnvironment(
       // The fallen blooms are buried as the blanket builds (and come back as it melts)
       fallenBlooms.position.y = -THREE.MathUtils.smoothstep(a, 0.3, 0.85) * 0.12;
     },
+    setSeason(next: Season, instant = false) {
+      season.set(next, instant);
+      setBloomsOnLawn(next !== 'fall');
+    },
+    get season() {
+      return season.season;
+    },
     update(dt: number, elapsed: number, doors: DoorState = false, ballBlockers?: readonly BallBlocker[]) {
       ENV_UNIFORMS.uTime.value = elapsed;
+      season.update(dt);
+      ENV_UNIFORMS.uSeason.value.set(season.spring, season.fall);
+      // Camellia japonica flowers from winter into spring: none in fall
+      fallenBlooms.visible = shrubBlooms.visible = season.fall < 0.5;
       ball.update(dt, doors, ballBlockers);
       leaves.update(dt, elapsed, doors);
       // A ball rolling through the lawn leaves a faint track

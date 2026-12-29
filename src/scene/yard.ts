@@ -478,9 +478,15 @@ export const SNIFF_SPOTS: readonly XZ[] = [
   ...FALLEN_BLOOMS.filter((b) => b.x > -5),
 ];
 
-/** SNIFF_SPOTS plus any the extra obstacles bring (the same array when there are none). */
+let baseSniffSpots = SNIFF_SPOTS;
+/** Are the camellia blooms lying on the lawn? (Not in fall: nothing there to sniff.) */
+export function setBloomsOnLawn(there: boolean): void {
+  baseSniffSpots = there ? SNIFF_SPOTS : SNIFF_SPOTS.filter((s) => !FALLEN_BLOOMS.includes(s));
+}
+
+/** The sniff spots there now, plus any the extra obstacles bring. */
 export function getSniffSpots(): readonly XZ[] {
-  return extraSniffSpots.length ? [...SNIFF_SPOTS, ...extraSniffSpots] : SNIFF_SPOTS;
+  return extraSniffSpots.length ? [...baseSniffSpots, ...extraSniffSpots] : baseSniffSpots;
 }
 
 /**

@@ -135,6 +135,7 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
     shader.uniforms.uTime = ENV_UNIFORMS.uTime;
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
     shader.uniforms.uSnow = ENV_UNIFORMS.uSnow;
+    shader.uniforms.uSeason = ENV_UNIFORMS.uSeason;
     shader.uniforms.tjRain = { value: rainState };
     shader.uniforms.uExcl = { value: excl };
     shader.uniforms.uGrassDensity = lodUniforms.uGrassDensity;
@@ -251,8 +252,8 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
 
         // Colour: lawn albedo at the root, per-blade straw/green jitter, root-to-tip gradient
         vec3 lawn = tjLawnAlbedo(rootW);
-        vec3 strawBlade = vec3(0.47, 0.37, 0.2);
-        vec3 greenBlade = vec3(0.16, 0.21, 0.07);
+        vec3 strawBlade = tjSeasonGrass(vec3(0.47, 0.37, 0.2));
+        vec3 greenBlade = tjSeasonGrass(vec3(0.16, 0.21, 0.07));
         float pick = aRoot.z;
         vec3 jitter = pick < 0.18 ? strawBlade : (pick > 0.86 ? greenBlade : lawn);
         vGrassCol = mix(lawn, jitter, 0.55) * (0.8 + aRoot.w * 0.4) * tShade;
@@ -360,6 +361,7 @@ export function createLawn(opts: LawnOptions): LawnController {
     bumpScale: 0.8,
   });
   groundMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSeason = ENV_UNIFORMS.uSeason;
     shader.uniforms.uDetail = { value: detail };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vGroundXZ;')

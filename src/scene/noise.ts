@@ -24,6 +24,8 @@ export const ENV_UNIFORMS = {
   uSunColor: { value: new THREE.Color(1, 0.95, 0.85) },
   /** Christmas mode's snow cover 0..1 (the grass sinks into it); 0 = no snow. */
   uSnow: { value: 0 },
+  /** Time of year: x = spring, y = fall, 0..1 each; both 0 = winter (see season.ts). */
+  uSeason: { value: new THREE.Vector2() },
 };
 
 const fract = (x: number): number => x - Math.floor(x);
@@ -96,6 +98,15 @@ float tjFbm(vec2 p) {
   return s;
 }
 
+// Time of year (x = spring, y = fall): the same lawn greened up, its patches kept as light and dark
+uniform vec2 uSeason;
+vec3 tjSeasonGrass(vec3 c) {
+  if (uSeason.x + uSeason.y <= 0.0) return c;
+  float l = dot(c, vec3(0.3, 0.6, 0.1));
+  c = mix(c, vec3(0.78, 1.19, 0.4) * (0.08 + 0.38 * l), uSeason.x * 0.85);
+  return mix(c, vec3(0.86, 1.14, 0.32) * (0.08 + 0.42 * l), uSeason.y * 0.72);
+}
+
 // Dormant winter lawn (IMG_3781): patchy olive green and straw, slightly
 // darker/greener in the low spots, warmer straw where it's thin.
 vec3 tjLawnAlbedo(vec2 xz) {
@@ -108,6 +119,6 @@ vec3 tjLawnAlbedo(vec2 xz) {
   vec3 deepGreen = vec3(0.12, 0.16, 0.06);
   float greenMask = smoothstep(0.44, 0.7, big * 0.65 + mid * 0.35);
   vec3 c = mix(mix(straw, paleStraw, fine * 0.6), mix(olive, deepGreen, mid), greenMask);
-  return c;
+  return tjSeasonGrass(c);
 }
 `;

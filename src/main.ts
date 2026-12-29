@@ -14,6 +14,7 @@ import { createFireflies } from './scene/fireflies';
 import { enableSnowPrints, excludeFromSnow, installSnowShader, snowState } from './scene/snowShader';
 import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
+import { isSeason, nextSeason, type Season } from './scene/season';
 import { coatState, enablePools, enablePuddles, excludeFromRain, installRainShader, markSoftWet, markWetCoat, rainState } from './scene/rainShader';
 import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
 import { createSoundscape } from './audio/soundscape';
@@ -409,6 +410,7 @@ async function boot(): Promise<void> {
   const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
   const btnXmas = document.getElementById('btn-xmas') as HTMLButtonElement;
   const btnRain = document.getElementById('btn-rain') as HTMLButtonElement;
+  const btnSeason = document.getElementById('btn-season') as HTMLButtonElement;
   const btnFireflies = document.getElementById('btn-fireflies') as HTMLButtonElement;
   const appEl = document.getElementById('app') as HTMLDivElement;
   const hudPanelEl = document.getElementById('hud-panel') as HTMLElement;
@@ -475,6 +477,7 @@ async function boot(): Promise<void> {
   function setChristmas(on: boolean, instant = false, save = true): void {
     // (snow or rain, not both)
     if (on && rain.on) setRain(false, instant, save);
+    if (on && environment.season !== 'winter') setSeason('winter', instant, save);
     xmas.set(on, instant);
     setPressed(btnXmas, on);
     environment.leaves.enabled = idleOn && !on && !rain.on;
@@ -503,6 +506,25 @@ async function boot(): Promise<void> {
     }
   }
   btnRain.addEventListener('click', () => setRain(!rain.on));
+
+  // --- Season (S): winter (the photo), spring, fall; the choice is remembered ---
+  const SEASON_KEY = 'tajmashed.season.v1';
+  function setSeason(season: Season, instant = false, save = true): void {
+    // (Christmas is in winter; it can rain in any season)
+    if (season !== 'winter' && xmas.on) setChristmas(false, instant, save);
+    environment.setSeason(season, instant);
+    const name = season[0].toUpperCase() + season.slice(1);
+    document.getElementById('season-name')!.textContent = name;
+    btnSeason.setAttribute('aria-label', `Season: ${name}`);
+    btnSeason.classList.toggle('active', season !== 'winter');
+    if (!save) return;
+    try {
+      localStorage.setItem(SEASON_KEY, season);
+    } catch {
+      // not persisted
+    }
+  }
+  btnSeason.addEventListener('click', () => setSeason(nextSeason(environment.season)));
 
   // --- Fireflies (F): after dusk, off by default; the choice is remembered ---
   const FIREFLIES_KEY = 'tajmashed.fireflies.v1';
@@ -682,6 +704,8 @@ async function boot(): Promise<void> {
       setChristmas(!xmas.on);
     } else if (key === 'r') {
       setRain(!rain.on);
+    } else if (key === 's') {
+      setSeason(nextSeason(environment.season));
     } else if (key === 'f') {
       setFireflies(!firefliesOn);
     } else if (key === 'p') {
@@ -1230,6 +1254,18 @@ async function boot(): Promise<void> {
   idleOn = idleParam === 'on' || (idleParam !== 'off' && !urlParams.has('debug'));
   dog.setIdleActivities(idleOn);
   environment.leaves.enabled = idleOn && !xmas.on && !rain.on;
+  // ?season=winter|spring|fall for this visit, else the remembered choice (?xmas=on, below, wins)
+  {
+    const param = urlParams.get('season');
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(SEASON_KEY);
+    } catch {
+      // storage unavailable: winter
+    }
+    const want = isSeason(param) ? param : stored;
+    if (isSeason(want)) setSeason(want, true, false);
+  }
   // Christmas mode: ?xmas=on|off for this visit, else the remembered choice
   const xmasParam = urlParams.get('xmas');
   let xmasStored = false;
@@ -1238,7 +1274,9 @@ async function boot(): Promise<void> {
   } catch {
     // storage unavailable: off
   }
-  setChristmas(xmasParam === 'on' || (xmasParam !== 'off' && xmasStored), true, false);
+  // (a season asked for in the URL beats a remembered Christmas)
+  const seasonAsked = isSeason(urlParams.get('season')) && environment.season !== 'winter';
+  setChristmas(xmasParam === 'on' || (xmasParam !== 'off' && xmasStored && !seasonAsked), true, false);
   // Rain: ?rain=on|off for this visit, else the remembered choice (it wins over a remembered
   // Christmas only when asked for in the URL)
   {
@@ -1542,6 +1580,7 @@ async function boot(): Promise<void> {
         coatState,
         /** Rain on / off (`instant` skips the transitions; not remembered). */
         setRain: (on: boolean, instant = false) => setRain(on, instant, false),
+        setSeason: (season: Season, instant = false) => setSeason(season, instant, false),
         /** Fireflies on / off (`instant` skips the fade; not remembered). */
         setFireflies: (on: boolean, instant = false) => setFireflies(on, instant, false),
         leaves: environment.leaves,

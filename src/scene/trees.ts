@@ -428,6 +428,8 @@ export interface LeafyTreeOptions {
   maxCards: number;
   hsl: [number, number, number];
   hslJitter?: [number, number, number];
+  /** Fall colours, mixed over the crown; evergreen without them. */
+  fallColors?: number[];
   translucency?: number;
   sway?: number;
   barkMat: THREE.Material;
@@ -524,6 +526,13 @@ export function createLeafyTree(o: LeafyTreeOptions): LeafyTree {
       sway: o.sway ?? 0.035,
       roughness: o.leafKind === 'camellia' ? 0.42 : 0.6,
     });
+  const fallRng = mulberry32(o.seed + 9000);
+  const fallColor = (): THREE.Color | undefined => {
+    const f = o.fallColors;
+    if (!f) return undefined;
+    const a = new THREE.Color(f[Math.floor(fallRng() * f.length)]);
+    return a.lerp(new THREE.Color(f[0]), fallRng() * 0.6).multiplyScalar(0.8 + fallRng() * 0.4);
+  };
   const cards: CardInstance[] = [];
   const shuffled = terminals.slice();
   for (let i = shuffled.length - 1; i > 0; i--) {
@@ -549,6 +558,7 @@ export function createLeafyTree(o: LeafyTreeOptions): LeafyTree {
         scale: o.cardSize * (0.75 + rng() * 0.5),
         color: new THREE.Color().setHSL(h0 + (rng() - 0.5) * hj * 2, s0 + (rng() - 0.5) * sj * 2, Math.max(0.05, light)),
         canopyN: n,
+        fall: fallColor(),
       });
     }
   }
