@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SHED } from '../scene/dimensions';
 import type { SurfaceKind } from '../scene/yard';
 import type { BallImpactSurface } from '../scene/ball';
+import { insideShed, openness, roomImpulse, roomWet, shellFilter, WARM_HZ } from './acoustics';
 import { barkPlay, growlPlay, yawnPlay, type VocalPlay } from './vocalClips';
 import { FIRST_ROLL, ROLL_GAP, thunderRoll } from './thunder';
 import { sampleWind } from './wind';
@@ -16,7 +17,10 @@ const VOCALS_URL = new URL('./tuck-vocals.mp3', import.meta.url).href;
 // - Events, placed in 3D around the camera: ball bounces (lawn / brick / step / wall / dog), paw
 //   steps (soft on grass, claw clicks on brick and the steps), hop landings, the ID tag jingling,
 //   panting, the fur rub while petting, door creaks and the latch.
-// - Heard from inside the closed shed, everything outside is muffled.
+// - The shed (acoustics.ts): from inside, the yard is dull and quiet behind shut doors and opens up
+//   towards the open doorway; everything rings a little in the small wooden room. A sound made
+//   inside is muffled the same way for a listener in the yard. The doors and the roof are part of
+//   the shell, so they are clear on both sides.
 // - Christmas mode's snow (setSnow) hushes the yard (snow soaks up sound: softer, duller wind,
 //   fewer birds, no crickets) and makes the pup's steps crunch; it also snaps at snowflakes and
 //   shakes itself off.
@@ -103,7 +107,14 @@ const EVENT_REF = 3;
 /** Peak level of a full-intensity bark at EVENT_REF (it's the loudest thing in the yard). */
 const BARK_LEVEL = 0.4;
 /** Peak gain of a roll of thunder: just over the rain. */
-const THUNDER_LEVEL = 0.3;
+const THUNDER_LEVEL = 0.21;
+/** Peak level of a bird's whistle at its panner's 4 m: heard over the breeze, well under a bark. */
+const BIRD_LEVEL = 0.085;
+/** Full rain (rain mode): the hiss, the low rumble, the separate drops and the metal roof. */
+const RAIN_HISS = 0.038;
+const RAIN_RUMBLE = 0.066;
+const RAIN_PATTER = 0.036;
+const RAIN_ROOF = 0.07;
 /** Peak levels of the yawn and the play growl at EVENT_REF. */
 const YAWN_LEVEL = 0.12;
 const GROWL_LEVEL = 0.2;
@@ -111,6 +122,10 @@ const GROWL_LEVEL = 0.2;
 const DRIP_X = SHED.halfW + SHED.sideOverhang + 0.03;
 const DRIP_Z: [number, number] = [-SHED.halfD - SHED.backOverhang, SHED.halfD + SHED.frontOverhang];
 const ROOF_POS: [number, number, number] = [0, SHED.gablePeakY - 0.4, 0];
+/** Where sounds made in the room are taken to come from, for a listener in the yard. */
+const ROOM_POINT: [number, number, number] = [0, 1.2, 0];
+/** How much of the yard's sound, once in through the walls and the doorway, rings in the room. */
+const YARD_WET = 0.3;
 const DOOR_POS: [number, number, number] = [SHED.door.centerX, 1.1, SHED.halfD + 0.05];
 
 /** Perches in the yard's trees (see environment.ts): live oak, right tree, pecan, camellia, far line. */
@@ -166,8 +181,21 @@ export function createSoundscape(): Soundscape {
 
   // Graph nodes (built on first enable)
   let master: GainNode;
+  /** Sounds in the yard, in the room, and of the shell itself (doors, roof). */
   let outdoor: GainNode;
+  let room: GainNode;
+  let shell: GainNode;
   let muffle: BiquadFilterNode;
+  let warm: BiquadFilterNode;
+  let roomMuffle: BiquadFilterNode;
+  let roomOut: GainNode;
+  let reverb: ConvolverNode;
+  let yardSend: GainNode;
+  let shellSend: GainNode;
+  let roomSend: GainNode;
+  /** The yard's and shell's sends are wired to the reverb (only while the listener is inside: their noise never stops, so it would never rest). */
+  let sending = false;
+  let insideAt = 0;
   let white: AudioBuffer;
   let pink: AudioBuffer;
   let creak: AudioBuffer;
@@ -283,7 +311,7 @@ export function createSoundscape(): Soundscape {
   /** Schedule one song phrase; returns its length (s). */
   function sing(b: Bird, t0: number): number {
     const dest = b.panner!;
-    const v = 0.16 * b.level;
+    const v = BIRD_LEVEL * b.level;
     let t = t0;
     const pitch = rand(0.96, 1.04);
     const P = (hz: number): number => hz * pitch;
@@ -386,8 +414,42 @@ export function createSoundscape(): Soundscape {
     muffle.type = 'lowpass';
     muffle.frequency.value = 20000;
     muffle.Q.value = 0.5;
+    warm = c.createBiquadFilter();
+    warm.type = 'peaking';
+    warm.frequency.value = WARM_HZ;
+    warm.Q.value = 0.6;
+    warm.gain.value = 0;
     outdoor = c.createGain();
-    outdoor.connect(muffle).connect(master);
+    outdoor.connect(warm).connect(muffle).connect(master);
+
+    // The shed: its doors and roof are heard as they are, what happens in the room (and the room's
+    // reverb) through the walls from the yard
+    shell = c.createGain();
+    shell.connect(master);
+    roomMuffle = c.createBiquadFilter();
+    roomMuffle.type = 'lowpass';
+    roomMuffle.frequency.value = 20000;
+    roomMuffle.Q.value = 0.5;
+    roomOut = c.createGain();
+    room = c.createGain();
+    room.connect(roomOut).connect(roomMuffle).connect(master);
+    reverb = c.createConvolver();
+    reverb.normalize = false;
+    const [irL, irR] = roomImpulse(rate);
+    const ir = c.createBuffer(2, irL.length, rate);
+    ir.copyToChannel(irL, 0);
+    ir.copyToChannel(irR, 1);
+    reverb.buffer = ir;
+    reverb.connect(roomOut);
+    roomSend = c.createGain();
+    roomSend.gain.value = roomWet(0);
+    room.connect(roomSend).connect(reverb);
+    yardSend = c.createGain();
+    yardSend.gain.value = 0;
+    muffle.connect(yardSend);
+    shellSend = c.createGain();
+    shellSend.gain.value = 0;
+    shell.connect(shellSend);
 
     // Noise: 3 s of white noise (stereo, decorrelated channels) and a 6 s pink copy for the breeze
     white = c.createBuffer(2, rate * 3, rate);
@@ -608,7 +670,7 @@ export function createSoundscape(): Soundscape {
       roofGain = c.createGain();
       roofGain.gain.value = 0;
       const roofPanner = makePanner(ROOF_POS[0], ROOF_POS[1], ROOF_POS[2], 2.5);
-      roof.connect(roofGain).connect(roofPanner).connect(master);
+      roof.connect(roofGain).connect(roofPanner).connect(shell);
       roof.start(0, 1.1);
     }
   }
@@ -633,11 +695,40 @@ export function createSoundscape(): Soundscape {
     }
   }
 
-  /** A positioned one-shot destination (the panner is discarded after the sound). */
-  function at(pos: THREE.Vector3 | [number, number, number], ref = 1): AudioNode {
-    const p = Array.isArray(pos) ? makePanner(pos[0], pos[1], pos[2], ref) : makePanner(pos.x, pos.y, pos.z, ref);
-    p.connect(outdoor);
+  /** A positioned one-shot destination (the panner is discarded after the sound), in the yard or in the room. */
+  function at(pos: THREE.Vector3 | [number, number, number], ref = 1, bus?: GainNode): AudioNode {
+    const [x, y, z] = Array.isArray(pos) ? pos : [pos.x, pos.y, pos.z];
+    const p = makePanner(x, y, z, ref);
+    p.connect(bus ?? (insideShed(x, y, z) ? room : outdoor));
     return p;
+  }
+
+  /** What the shed does to everything, for a listener at `camPos`. */
+  function updateShell(inside: boolean, doorSwing: number, now: number): void {
+    const yard = shellFilter(inside ? openness(camPos.x, camPos.y, camPos.z, doorSwing) : 1);
+    muffle.frequency.setTargetAtTime(yard.cutoff, now, 0.15);
+    outdoor.gain.setTargetAtTime(yard.gain, now, 0.15);
+    warm.gain.setTargetAtTime(yard.warmth, now, 0.15);
+    const out = shellFilter(inside ? 1 : openness(ROOM_POINT[0], ROOM_POINT[1], ROOM_POINT[2], doorSwing));
+    roomMuffle.frequency.setTargetAtTime(out.cutoff, now, 0.15);
+    roomOut.gain.setTargetAtTime(out.gain, now, 0.15);
+
+    const wet = roomWet(doorSwing);
+    roomSend.gain.setTargetAtTime(wet, now, 0.15);
+    yardSend.gain.setTargetAtTime(inside ? YARD_WET : 0, now, 0.15);
+    shellSend.gain.setTargetAtTime(inside ? wet : 0, now, 0.15);
+    if (inside) {
+      insideAt = now;
+      if (!sending) {
+        sending = true;
+        yardSend.connect(reverb);
+        shellSend.connect(reverb);
+      }
+    } else if (sending && now - insideAt > 1.5) {
+      sending = false;
+      yardSend.disconnect();
+      shellSend.disconnect();
+    }
   }
 
   /** Play a clip of the voice sprite once at `pos` (nothing until the sprite has loaded). */
@@ -744,11 +835,8 @@ export function createSoundscape(): Soundscape {
         l.setOrientation(camFwd.x, camFwd.y, camFwd.z, camUp.x, camUp.y, camUp.z);
       }
 
-      // Inside the shell the yard is muffled (less so with the doors open)
-      const inside = Math.abs(camPos.x) < SHED.halfW - 0.05 && Math.abs(camPos.z) < SHED.halfD - 0.05 && camPos.y < SHED.gablePeakY;
-      const m = inside ? 1 - 0.75 * f.doorSwing : 0;
-      muffle.frequency.setTargetAtTime(20000 * Math.pow(700 / 20000, m), now, 0.15);
-      outdoor.gain.setTargetAtTime(1 - 0.45 * m, now, 0.15);
+      const inside = insideShed(camPos.x, camPos.y, camPos.z);
+      updateShell(inside, f.doorSwing, now);
 
       // Wind & canopy leaves: slow, decorrelated multi-octave drift (see wind.ts)
       const w = sampleWind(f.elapsed, camPos.x, camPos.z, snow);
@@ -759,11 +847,11 @@ export function createSoundscape(): Soundscape {
       leafFilter.frequency.setTargetAtTime(w.leafCutoff, now, 0.7);
 
       // Rain: inside the shed the metal roof drums right overhead (and the yard is muffled, see above)
-      const roofNear = inside ? 3.2 - 1.6 * f.doorSwing : 1;
-      rainHissGain.gain.setTargetAtTime(rain * 0.07, now, 0.4);
-      rainRumbleGain.gain.setTargetAtTime(rain * 0.08, now, 0.4);
-      patterGain.gain.setTargetAtTime(rain * 0.05, now, 0.4);
-      roofGain.gain.setTargetAtTime(rain * 0.07 * roofNear, now, 0.4);
+      const roofNear = inside ? 2.6 - 1.3 * f.doorSwing : 1;
+      rainHissGain.gain.setTargetAtTime(rain * RAIN_HISS, now, 0.4);
+      rainRumbleGain.gain.setTargetAtTime(rain * RAIN_RUMBLE, now, 0.4);
+      patterGain.gain.setTargetAtTime(rain * RAIN_PATTER, now, 0.4);
+      roofGain.gain.setTargetAtTime(rain * RAIN_ROOF * roofNear, now, 0.4);
       // Drips off the eaves, now and then, where they'd be heard
       if (drip > 0.05 && now >= dripAt) {
         dripAt = now + rand(0.08, 0.3) / drip;
@@ -834,18 +922,18 @@ export function createSoundscape(): Soundscape {
         src.buffer = creak;
         src.playbackRate.value = dSwing > 0 ? rand(0.85, 0.95) : rand(1.05, 1.15);
         const g = ctx.createGain();
-        g.gain.value = 0.09;
-        src.connect(g).connect(at(DOOR_POS, EVENT_REF));
+        g.gain.value = 0.13;
+        src.connect(g).connect(at(DOOR_POS, EVENT_REF, shell));
         src.start(now + 0.02);
       }
       if (swingMoving && Math.abs(dSwing) < 1e-5) swingMoving = false;
       if (lastSwing > 0.004 && f.doorSwing <= 0.004) {
-        const d = at(DOOR_POS, EVENT_REF);
+        const d = at(DOOR_POS, EVENT_REF, shell);
         noiseBurst(d, now + 0.01, 'bandpass', 2400, 2, 0.12, 0.001, 0.025);
         tone(d, now + 0.01, 150, 95, 0.18, 0.002, 0.09);
         noiseBurst(d, now + 0.06, 'bandpass', 3400, 3, 0.07, 0.001, 0.02);
       } else if (lastSwing < 0.996 && f.doorSwing >= 0.996) {
-        tone(at(DOOR_POS, EVENT_REF), now + 0.01, 110, 80, 0.06, 0.004, 0.08);
+        tone(at(DOOR_POS, EVENT_REF, shell), now + 0.01, 110, 80, 0.06, 0.004, 0.08);
       }
       lastSwing = f.doorSwing;
     },
@@ -871,8 +959,8 @@ export function createSoundscape(): Soundscape {
         case 'stepLow':
         case 'stepHigh':
           // Hollow felt-covered rubber "pock"
-          tone(d, t, rand(560, 620), 420, 0.4 * v, 0.001, 0.05);
-          noiseBurst(d, t, 'bandpass', surface === 'brick' ? 1700 : 1300, 1.4, 0.3 * v, 0.001, 0.03);
+          tone(d, t, rand(560, 620), 420, 0.28 * v, 0.001, 0.05);
+          noiseBurst(d, t, 'bandpass', surface === 'brick' ? 1700 : 1300, 1.4, 0.24 * v, 0.001, 0.03);
           break;
         case 'wall':
           tone(d, t, 230, 190, 0.3 * v, 0.002, 0.09);
@@ -902,8 +990,9 @@ export function createSoundscape(): Soundscape {
       } else {
         // Pad thump plus a claw click or two on brick and the painted steps
         noiseBurst(d, t, 'lowpass', 260, 0.7, 0.06 * v, 0.002, 0.03);
-        noiseBurst(d, t + 0.004, 'highpass', 3600, 0.7, 0.08 * v, 0.0005, 0.006);
-        if (Math.random() < 0.6) noiseBurst(d, t + rand(0.01, 0.02), 'highpass', 4200, 0.7, 0.055 * v, 0.0005, 0.005);
+        // (band-passed: a high-pass let single samples through at half of full scale close up)
+        noiseBurst(d, t + 0.004, 'bandpass', rand(3400, 4400), 1.1, 0.075 * v, 0.001, 0.008);
+        if (Math.random() < 0.6) noiseBurst(d, t + rand(0.01, 0.02), 'bandpass', rand(4000, 5200), 1.1, 0.05 * v, 0.001, 0.007);
       }
       if (!hind && speed > 1.4 && Math.random() < 0.3) tagJingle(pos, 0.6 + Math.random() * 0.4);
     },
@@ -916,7 +1005,7 @@ export function createSoundscape(): Soundscape {
       if (inSnow) {
         for (let k = 0; k < 4; k++) noiseBurst(d, t + 0.004 + k * rand(0.01, 0.02), 'bandpass', rand(1200, 2600), 2.2, 0.05, 0.002, 0.025);
       } else if (surface !== 'lawn') {
-        for (let i = 0; i < 3; i++) noiseBurst(d, t + 0.005 + i * rand(0.012, 0.022), 'highpass', 3800, 0.7, 0.04, 0.0005, 0.006);
+        for (let i = 0; i < 3; i++) noiseBurst(d, t + 0.005 + i * rand(0.012, 0.022), 'bandpass', rand(3600, 4800), 1.1, 0.045, 0.001, 0.008);
       } else {
         noiseBurst(d, t, 'bandpass', 2400, 0.8, 0.04, 0.004, 0.05);
       }
