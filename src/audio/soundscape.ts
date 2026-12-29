@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { SHED } from '../scene/dimensions';
-import type { SurfaceKind } from '../scene/yard';
+import type { IndoorSurface, PawSurface } from '../scene/yard';
 import type { BallImpactSurface } from '../scene/ball';
 import { insideShed, openness, roomImpulse, roomWet, shellFilter, WARM_HZ } from './acoustics';
 import { barkPlay, growlPlay, yawnPlay, type VocalPlay } from './vocalClips';
@@ -15,7 +15,7 @@ const VOCALS_URL = new URL('./tuck-vocals.mp3', import.meta.url).href;
 //   songbirds in the trees by day (cardinal, Carolina wren, chickadee, titmouse phrases) and
 //   field crickets plus a distant chorus at night.
 // - Events, placed in 3D around the camera: ball bounces (lawn / brick / step / wall / dog), paw
-//   steps (soft on grass, claw clicks on brick and the steps), hop landings, the ID tag jingling,
+//   steps (soft on grass and the mat, claw clicks on hard surfaces), hop landings, the ID tag jingling,
 //   panting, the fur rub while petting, door creaks and the latch.
 // - The shed (acoustics.ts): from inside, the yard is dull and quiet behind shut doors and opens up
 //   towards the open doorway; everything rings a little in the small wooden room. A sound made
@@ -56,8 +56,8 @@ export interface Soundscape {
   /** `snow`: it landed in snow; `wet`: on wet ground in the rain (a splash). */
   ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, snow?: boolean, wet?: boolean): void;
   /** `snow`: the paw went into snow (a crunch); `wet`: onto wet ground (a splash). */
-  footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, snow?: boolean, wet?: boolean): void;
-  land(pos: THREE.Vector3, surface: SurfaceKind, snow?: boolean, wet?: boolean): void;
+  footfall(pos: THREE.Vector3, surface: PawSurface, hind: boolean, speed: number, snow?: boolean, wet?: boolean): void;
+  land(pos: THREE.Vector3, surface: PawSurface, snow?: boolean, wet?: boolean): void;
   /** How hard it's raining 0..1 (rain mode), and how fast the eaves drip (also after the rain). */
   setRain(amount: number, drip?: number): void;
   /** Snow cover 0..1 (Christmas mode). */
@@ -778,6 +778,25 @@ export function createSoundscape(): Soundscape {
     src.stop(t + r.dur + 0.05);
   }
 
+  /** Indoor contacts share the same positioned path and room reflections as Tuck's voice. */
+  function shedPaw(d: AudioNode, t: number, surface: IndoorSurface, v: number, landing: boolean): void {
+    if (surface === 'mat') {
+      // The thick weave takes the edge off the pad and catches the claws without a tick.
+      noiseBurst(d, t, 'lowpass', 480, 0.7, 0.065 * v, 0.006, 0.06);
+      noiseBurst(d, t + 0.005, 'bandpass', rand(850, 1250), 0.8, 0.03 * v, 0.006, 0.045);
+      return;
+    }
+    // A hollow knock under the click-vinyl; a shorter, brighter tap on the sill board.
+    const sill = surface === 'sill';
+    const hz = sill ? rand(380, 430) : rand(185, 215);
+    tone(d, t, hz, hz * 0.8, (sill ? 0.026 : 0.032) * v, 0.002, sill ? 0.035 : 0.065);
+    const n = landing ? 3 : Math.random() < 0.6 ? 2 : 1;
+    for (let i = 0; i < n; i++) {
+      const click = sill ? rand(3800, 4700) : rand(2400, 3300);
+      noiseBurst(d, t + 0.003 + i * rand(0.009, 0.016), 'bandpass', click, 1.3, (i ? 0.042 : 0.065) * v, 0.001, 0.012);
+    }
+  }
+
   function tagJingle(pos: THREE.Vector3, amount: number): void {
     const t = ctx!.currentTime + 0.005;
     const dest = at(pos, EVENT_REF);
@@ -973,7 +992,7 @@ export function createSoundscape(): Soundscape {
           break;
       }
     },
-    footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, inSnow = false, wet = false) {
+    footfall(pos: THREE.Vector3, surface: PawSurface, hind: boolean, speed: number, inSnow = false, wet = false) {
       if (!ctx || !enabled || ctx.state !== 'running' || stepBudget < 1) return;
       stepBudget -= 1;
       const t = ctx.currentTime + 0.003;
@@ -986,6 +1005,8 @@ export function createSoundscape(): Soundscape {
         noiseBurst(d, t, 'lowpass', 520, 0.7, 0.05 * v, 0.004, 0.05);
         const n = 2 + Math.floor(Math.random() * 2);
         for (let k = 0; k < n; k++) noiseBurst(d, t + 0.006 + k * rand(0.01, 0.022), 'bandpass', rand(1300, 2700), 2.4, 0.045 * v, 0.002, 0.02);
+      } else if (surface === 'floor' || surface === 'mat' || surface === 'sill') {
+        shedPaw(d, t, surface, v, false);
       } else if (surface === 'lawn') {
         noiseBurst(d, t, 'bandpass', rand(2100, 2900), 0.8, 0.05 * v, 0.004, 0.035);
       } else {
@@ -997,7 +1018,7 @@ export function createSoundscape(): Soundscape {
       }
       if (!hind && speed > 1.4 && Math.random() < 0.3) tagJingle(pos, 0.6 + Math.random() * 0.4);
     },
-    land(pos: THREE.Vector3, surface: SurfaceKind, inSnow = false, wet = false) {
+    land(pos: THREE.Vector3, surface: PawSurface, inSnow = false, wet = false) {
       if (!ctx || !enabled || ctx.state !== 'running') return;
       const t = ctx.currentTime + 0.003;
       const d = at(pos, EVENT_REF);
@@ -1005,6 +1026,8 @@ export function createSoundscape(): Soundscape {
       noiseBurst(d, t, 'lowpass', 220, 0.7, 0.14, 0.003, 0.07);
       if (inSnow) {
         for (let k = 0; k < 4; k++) noiseBurst(d, t + 0.004 + k * rand(0.01, 0.02), 'bandpass', rand(1200, 2600), 2.2, 0.05, 0.002, 0.025);
+      } else if (surface === 'floor' || surface === 'mat' || surface === 'sill') {
+        shedPaw(d, t, surface, 1, true);
       } else if (surface !== 'lawn') {
         for (let i = 0; i < 3; i++) noiseBurst(d, t + 0.005 + i * rand(0.012, 0.022), 'bandpass', rand(3600, 4800), 1.1, 0.045, 0.001, 0.008);
       } else {

@@ -77,6 +77,12 @@ furniture use conservative box clearances; the bed is an obstacle, not a nap tar
 (including its 15 mm overlap with the tread), plank floor 0.342 m, mat 0.354 m, `null` off this
 footprint. The heights and furniture positions are shared with the meshes via `interiorLayout.ts`.
 
+Paw sounds use `getPawSurface(x, z, shed.doorSwing)` for both pad contacts and hop landings.
+The projecting sill wins over the tread only at full swing. The sill has a short bright tap,
+the click-vinyl a lower hollow knock and claw ticks, the woven mat a soft scuff. All use the
+usual position-based room acoustics; the roof keeps the contacts dry even in rain or snow.
+Tested with staged contacts only: neither the gait nor the AI uses the indoor route yet.
+
 The **Pup** follow camera (`pupFollowCam.ts`) uses the actual leaf swing. At full swing, selecting
 Pup while he's between the leaves or inside leaves the doors open. From the top step inward the
 lens stays in the yard, beyond the leaves, looking through the opening. It projects the jambs

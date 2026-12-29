@@ -369,8 +369,11 @@ const FURNITURE = [
   { minX: ROOM.minX, maxX: ROOM.minX + 0.1, minZ: -0.07, maxZ: 0.25 }, // hanging broom
 ];
 
+export type IndoorSurface = 'sill' | 'floor' | 'mat';
+export type PawSurface = SurfaceKind | IndoorSurface;
+
 /** Physical footing from the top tread inward, independent of obstructions and door state. */
-export function getShedSurface(x: number, z: number): { y: number; surface: 'stepHigh' | 'sill' | 'floor' | 'mat' } | null {
+export function getShedSurface(x: number, z: number): { y: number; surface: 'stepHigh' | IndoorSurface } | null {
   // The sill projects 15 mm over the back of the tread.
   if (z >= SILL.backZ && z <= SILL.frontZ && x >= SHED.door.leftX && x <= SHED.door.rightX) {
     return { y: SILL.topY, surface: 'sill' };
@@ -379,6 +382,15 @@ export function getShedSurface(x: number, z: number): { y: number; surface: 'ste
   if (!inBox(ROOM, x, z)) return null;
   if (inBox(MAT, x, z)) return { y: FLOOR_Y + DOOR_MAT.thickness, surface: 'mat' };
   return { y: FLOOR_Y, surface: 'floor' };
+}
+
+/** Material for a paw sound, not a change to the yard's collision or ground heights. */
+export function getPawSurface(x: number, z: number, doors: DoorState): PawSurface {
+  // A paw can overhang the back of the step during a turn. Only count the
+  // projecting sill on a fully open crossing, never through a closed leaf.
+  const shed = getShedSurface(x, z);
+  if (shed && (shed.surface !== 'sill' || doorAmount(doors) === 1)) return shed.surface;
+  return getYardSurface(x, z).surface;
 }
 
 /**

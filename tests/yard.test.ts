@@ -7,6 +7,7 @@ import {
   VISIBLE_YARD_BOUNDS,
   getYardSurface,
   getShedSurface,
+  getPawSurface,
   canWalkInShed,
   getStepFrontApproach,
   clampToYard,
@@ -111,6 +112,28 @@ describe('indoor walk (opt-in, from the top tread)', () => {
     assert.equal(getShedSurface(sill.x, SHED.halfD + 0.05)?.surface, 'stepHigh');
     assert.equal(getShedSurface(sill.x, SHED.halfD + 0.45), null);
     assert.equal(getShedSurface(0, SHED.halfD - 0.05), null);
+  });
+
+  it('sounds the sill only on an open crossing, not for paws hanging over the tread', () => {
+    const z = SHED.halfD + 0.04; // 5 mm in from the lip, still over the tread
+    for (const swing of [0, 0.5, 0.99999, NaN]) {
+      assert.equal(getPawSurface(sill.x, z, swing), 'stepHigh');
+    }
+    assert.equal(getPawSurface(sill.x, z, 1), 'sill');
+    assert.equal(getPawSurface(sill.x, z + 0.01, 1), 'stepHigh');
+    assert.equal(getPawSurface(sill.x, sill.z, 1), 'sill');
+  });
+
+  it('uses the actual contact material on either side of the doorway regardless of swing', () => {
+    for (const swing of [0, 0.5, 1]) {
+      assert.equal(getPawSurface(DOOR_MAT.x, DOOR_MAT.z, swing), 'mat');
+      assert.equal(getPawSurface(DOOR_MAT.x + DOOR_MAT.halfX + 0.01, DOOR_MAT.z, swing), 'floor');
+      assert.equal(getPawSurface(floor.x, floor.z, swing), 'floor');
+      assert.equal(getPawSurface(STEP_POS.x, STEP_POS.z, swing), 'stepHigh');
+      assert.equal(getPawSurface(STEP_POS.x, SHED.halfD + 0.45, swing), 'stepLow');
+      assert.equal(getPawSurface(ASIDE_POS.x, ASIDE_POS.z, swing), 'brick');
+      assert.equal(getPawSurface(0, -SHED.halfD - 1, swing), 'lawn');
+    }
   });
 
   it('requires full swing for the crossing, not for walking around the room', () => {

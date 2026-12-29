@@ -18,7 +18,7 @@ import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
 import { isSeason, nextSeason, type Season } from './scene/season';
 import { coatState, enablePools, enablePuddles, excludeFromRain, installRainShader, markSoftWet, markWetCoat, rainState } from './scene/rainShader';
-import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
+import { VISIBLE_YARD_BOUNDS, getPawSurface, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
 import { createSoundscape } from './audio/soundscape';
 import { insideShed } from './audio/acoustics';
 import { createAttractMode } from './attract';
@@ -1230,7 +1230,7 @@ async function boot(): Promise<void> {
   dog.onFootfall = (pos, hind, speed) => {
     const inSnow = xmas.snowAt(pos.x, pos.y, pos.z);
     const wet = rain.wetAt(pos.x, pos.y + 0.05, pos.z);
-    sound.footfall(pos, getYardSurface(pos.x, pos.z).surface, hind, speed, inSnow, wet);
+    sound.footfall(pos, getPawSurface(pos.x, pos.z, shed.doorSwing), hind, speed, inSnow, wet);
     // (through a puddle: a proper splash, even at a walk)
     if (wet && rain.puddleAt(pos.x, pos.z)) rain.rainfall.kick(pos, 6 + speed * 4, 0.9 + speed * 0.35);
     else if (wet && speed > 1.2) rain.rainfall.kick(pos, 1 + speed * 1.5, 0.6 + speed * 0.25);
@@ -1239,7 +1239,7 @@ async function boot(): Promise<void> {
   dog.onLand = (pos) => {
     const inSnow = xmas.snowAt(pos.x, pos.y, pos.z);
     const wet = rain.wetAt(pos.x, pos.y + 0.05, pos.z);
-    sound.land(pos, getYardSurface(pos.x, pos.z).surface, inSnow, wet);
+    sound.land(pos, getPawSurface(pos.x, pos.z, shed.doorSwing), inSnow, wet);
     if (wet) rain.rainfall.kick(pos, 16, 1.6);
     if (inSnow) xmas.snowfall.puff(pos, 22, 0.9, 1);
   };
