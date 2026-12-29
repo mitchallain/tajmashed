@@ -14,10 +14,6 @@
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
-- [ ] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
-  - [x] Sunlight through the window, transom and door glass, with muntin shadows (`5110c61`)
-  - [x] Visible beams in the dusty air, doorway and windows (`67df525`)
-  - Drifting dust motes that catch the light (plan in `HANDOFF.md`, session 27)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
 - [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
@@ -32,6 +28,8 @@
 
 ## Closed Todos
 
+- [x] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
+  - Sunlight through the window, transom and door glass, with muntin shadows (`5110c61`); visible beams in the dusty air (`67df525`); drifting dust motes that catch the light, and an attract-mode shot from inside (`d9925a2`)
 - [x] need to refine the interior slightly
   - Daylight falls off from the doorway and windows, floor plank seams fixed, camera lowered, cozy props (`c01a5ea`); real tools on a drilled pegboard, toolbox, lidded tote, canvas bins (one full of tennis balls), shelf brackets, proper step ladder, peg rail with broom, dustpan and Tuck's leash (`1fb3692`); the grain along corners and props came from a bug in three's AO denoiser (`c476363`)
 - [x] The flowers in the yard are cute but unrealistic for South Louisiana this time of year

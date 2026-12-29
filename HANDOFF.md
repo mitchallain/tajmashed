@@ -5,7 +5,54 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 7/10 (session 27) — 2026-12-28 — sunbeams in the shed
+### Loop session 8/10 (session 28) — 2026-12-28 — dust motes, sunbeams finished
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits this session:** `67c6e03` baseboard light leak, `d9925a2` dust motes and attract shot, plus this docs
+commit. (Earlier in the loop: see sessions 21–27 below. `8c1c554`, the dog movement, is **still not
+reviewed by the user**.)
+
+**Done:** the light-shafts item is closed.
+- `src/scene/dustMotes.ts` (`d9925a2`): 3,200 points wrap round a box the size of the room; the vertex
+  shader reads the sun's shadow map (set in `onBeforeRender`) and throws unlit ones off screen. Sprites
+  are at least 3 px and dim instead of shrinking, so 4K captures match the live view. Blending leaves
+  scene alpha alone (it carries AO participation). `update()` hides them under the same conditions
+  as the beams: `lightShafts` knob, shadows, `shaftStrength`, `roomInView`. `LEVEL` is the brightness.
+- Attract mode has a `sunbeams` shot, second in the loop. A shot can have `when()`; this one is
+  skipped unless the doors are open and the sun is bright. (Attract mode runs the day cycle, 75 s from
+  afternoon to night, so later in the loop it would nearly always have been skipped.)
+- Baseboards, light-switch plate and pendant never received shadows, so the sun lit them through the
+  walls (`67c6e03`). Any new mesh in `shed.ts` needs `setShadow` or the two flags.
+- `lightShafts.ts` imports with `.ts` extensions so `tests/sunbeams.test.ts` can load it.
+
+**Checked:** 103/103 tests, `tsc` and build clean. Headless stills with no GL or console errors: High
+(golden hour, afternoon, front, photo DOF, 4K capture with and without DOF, night, rain, Christmas, doors
+shut), the Ultra preset, Low (no beams or motes). The attract shot was run live. GPU at High, motes on vs
+off (4 readings each): inside 1.015–1.026 vs 1.004–1.023 ms, front 1.218–1.232 vs 1.231–1.243 ms: no
+measurable cost. **Not checked:** the motes' motion at playback speed (only stills under a second
+apart), Medium, GPU cost of the baseboard change, other views with the baseboards at other times of day.
+
+**Next, in the recommended order:**
+1. Seasons (fall oak leaves, spring camellias). Nothing is designed yet. Look first at how the modes
+   switch each other off in `main.ts` (`setRain` / `setChristmas`), and at `blowingLeaves.ts`,
+   `foliage.ts` and `camellia.ts`. `TODO.md` asks for South Louisiana accuracy (live oaks are evergreen
+   and drop their old leaves in spring, so check which trees should turn).
+2. Photo-mode framing shortcut ("freeze action" / portrait); smaller, if a short session is wanted.
+3. Small flaw seen: from inside, a dotted line of sunlit pixels low on the open left door leaf
+   (golden hour, view (1.75, 1.45, 0.2) to (-0.9, 1.35, 1.5), fov 62). Cause not looked into.
+4. Optional AO polish: see session 23.
+5. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item and the thunder
+   level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj28/`: `a.json` (views), `m.json` (every mode, DOF and capture), `at.json`
+(attract shot timing) for `/tmp/tjnew/run.mjs` with `OUT=/tmp/tj28`; `gpu.js` (motes on / off) for
+`/tmp/tjprof/evalfile.mjs`. 5180 was serving.
+
+### Loop session 7/10 (session 27) — 2026-12-28 — sunbeams in the shed (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
@@ -1858,6 +1905,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
 - `src/audio/vocalClips.ts`, `tuck-vocals.mp3`, `CREDITS.md`: the pup's recorded voice (CC0 barks,
   yawn, growl in one sprite) and how each play varies.
 - `src/scene/fireflies.ts`: night fireflies.
+- `src/scene/dustMotes.ts`: dust motes in the shed's sunbeams.
 - `src/scene/snowUniforms.ts`, `snowShader.ts`, `snowfall.ts`, `xmasLights.ts`, `xmasDecor.ts`,
   `santaHat.ts`: Christmas snow cover + footprints, falling snow & puffs, C9 & garland lights +
   surface glow, wreaths / garland / snowman / roof snow, pup Santa hat.
