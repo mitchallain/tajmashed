@@ -5,7 +5,7 @@
 ## Feature Ideas
 
 - [ ] Tuck sheltering *inside* the shed during rain or snow when the doors are open
-  - Walkable interior floor and doorway opening in `yard.ts`, keeping clear of the workbench and corner ladder
+  - [x] Walkable floor and open doorway in `yard.ts`, with sill and mat heights and clearance around the workbench, ladder, bed and bowl (`99851e3`; geometry only)
   - Climb the steps, shake off at the threshold (drying faster indoors), and sit or curl up inside watching the weather through the open doorway
   - Fetch and door handoff: dart out for a thrown ball and return inside; doors wait for him to trot back out before closing
   - Update `pupFollowCam.ts` to frame him cleanly through the open doorway when indoors

@@ -3,6 +3,71 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 3, session 5/20 (session 45) — 2026-12-29 — watching a butterfly
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens),
+`main.ts`, `environment.ts`, `trees.ts`, `dog.ts`, `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`,
+`TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
+
+**Commits:** started session 5 at `08de763`; `ac6aad6` watching a butterfly + tests + docs, plus this
+handoff / TODO commit. Earlier this loop: `6241456` breath, `13cb854` hat fix, `adc34fd` snowy coat,
+`f0825d5` whistle, `259e5df` falling petals. No deploy.
+
+**Done: watching a butterfly** (TODO, More dog behaviours). Watching rather than stalking. No gait,
+locomotion, RNG draw or idle scheduling changes. `main.ts` passes the live flight slots to `createDog`.
+When quietly seated at home Tuck can notice one flying within 3 m, perk his ears and follow it
+for up to 4 s. He keeps the same target even as another passes closer. See `watchButterfly` in
+`dogBehavior.ts` and Attention in `docs/ball-fetch-and-gaits.md`. Flight seed changed to 5317: the
+first one now approaches from the left, in view of Tuck on the step; the old first approach was
+outside his head yaw range. If he heads off on another activity first, he won't watch it.
+
+**Checked:** 170/170 tests (5 new), `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`,
+`npm run build` (usual chunk warning), diff check. Headless Chrome High: front winter natural
+arrival, spring front and nearer side view, idle off → on, time, rain / Christmas and season switches.
+GL error 0. `?debug&idle=on&season=spring`, `__tj.fetch.getState().expression === 'butterfly'`.
+Nose within 1–3° of the flyer in settled samples. Tiny from front, clearer from the side.
+Steps and shots in `/tmp/tj45` (side.json advances the flight manually; winter.json just waits).
+`node /tmp/tj45/new-sim.mjs`: seated throughout, first watch ~15–18 s all seasons, 30/60/120 Hz.
+
+**Next unit: walkable shed geometry** (first sub-item of sheltering inside, TODO). Work on the
+spatial model and tests only, without changing Tuck's current movements. No human gate on this.
+- Read `src/scene/yard.ts` and `tests/yard.test.ts`. Keep the ordinary yard / ball and outside
+  routing blocked by `SHED_BOX`; add an opt-in path for Tuck from the top step through the fully
+  open doorway, with the sill and indoor floor at the right heights. The open doors' current
+  circular keep-outs are for outside, not usable as the sides of the passage.
+- Use `dimensions.ts`, `shed.ts`, `interiorProps.ts` and `interiorFurnishings.ts` for real wall,
+  threshold, bench, ladder, bed and bowl measurements. Share constants rather than importing
+  render code into the yard. Test both directions, walls, props, closed / partial doors and
+  unchanged outdoor behaviour. Keep the geometry independent of future AI decisions.
+
+**Still outstanding:**
+1. User review of session 20's dog movement (`8c1c554`), and listening to session 35's audio
+   (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`),
+   the barks timed with the animation, and thunder (session 24). Don't mark these reviewed.
+2. After movement review: using the new geometry for shelter, fetching and door handoff, pup camera,
+   interior floor sound, occasional sunny visits; tug, fence sniffing and optionally stalking.
+   Keep movement changes in separate commits. Fence runs at z −6.4, x 11.5 are beyond `YARD_BOUNDS`.
+3. Also without the user: refined stills from inside the shed and with the CPU / GPU throttled to
+   exercise the time limit; AO teeth on the baseboard and mat edges (session 23).
+
+**Open from session 42 (snow on his back):** the shake and the build-up weren't judged by eye in motion, nor GPU time measured. How often
+ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if too rarely, lower `COAT_FILL` in `snowCoat.ts`.
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart.
+
+**Scratch tooling:** run step files with
+`OUT=/tmp/tj46 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`
+(make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
+`nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't read a picture in the
+same batch of tool calls that makes it.
+
 ### Loop 3, session 4/20 (session 44) — 2026-12-29 — falling camellia petals
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
