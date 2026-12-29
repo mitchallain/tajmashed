@@ -16,12 +16,6 @@
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
-- [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
-- [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
-  - Snow with paw prints is done as Christmas mode (`C`)
-  - [x] Season switch (`S`): spring and fall lawn, background trees that turn, no camellias in fall (`31f370f`)
-  - [x] Pecan leaves: out in spring, golden and thinning in fall (`c8decca`)
-  - [x] On the ground: pecan leaves in fall (and falling), live oak leaves, clover and more camellias in spring (`3f46011`)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
@@ -32,6 +26,13 @@
 
 ## Closed Todos
 
+- [x] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or asleep
+  - `G` or Portrait in the photo toolbar: freezes him and frames him, three angles (`ddb75b2`). Inside the shed will need the walkable interior (first feature idea above)
+- [x] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
+  - Snow with paw prints is done as Christmas mode (`C`)
+  - [x] Season switch (`S`): spring and fall lawn, background trees that turn, no camellias in fall (`31f370f`)
+  - [x] Pecan leaves: out in spring, golden and thinning in fall (`c8decca`)
+  - [x] On the ground: pecan leaves in fall (and falling), live oak leaves, clover and more camellias in spring (`3f46011`)
 - [x] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
   - Sunlight through the window, transom and door glass, with muntin shadows (`5110c61`); visible beams in the dusty air (`67df525`); drifting dust motes that catch the light, and an attract-mode shot from inside (`d9925a2`)
 - [x] need to refine the interior slightly
