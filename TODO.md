@@ -8,7 +8,7 @@
   - [x] Walkable floor and open doorway in `yard.ts`, with sill and mat heights and clearance around the workbench, ladder, bed and bowl (`99851e3`; geometry only)
   - Climb the steps, shake off at the threshold (drying faster indoors), and sit or curl up inside watching the weather through the open doorway
   - Fetch and door handoff: dart out for a thrown ball and return inside; doors wait for him to trot back out before closing
-  - Update `pupFollowCam.ts` to frame him cleanly through the open doorway when indoors
+  - [x] Pup follow camera frames him through the fully open doorway from outside (`8d8ec58`; tested with staged positions)
 - [ ] Cozy / lived-in interior refinements
   - [x] Woven mat inside the doorway, dog bed in the afternoon sun patch, water bowl (`src/scene/interiorProps.ts`)
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
