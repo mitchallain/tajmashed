@@ -3,11 +3,13 @@ import type { DogController } from './scene/dog';
 import type { EnvironmentController } from './scene/environment';
 import type { LightingController } from './scene/lighting';
 import type { ShedController } from './scene/shed';
+import { createBreath, type Breath } from './scene/breath';
 import { createSnowfall, MAX_FLAKES, type Snowfall } from './scene/snowfall';
 import { createXmasDecor, type XmasDecor } from './scene/xmasDecor';
 import { createXmasLights, type XmasLights } from './scene/xmasLights';
 import { createSantaHat, type SantaHat } from './scene/santaHat';
 import { excludeFromSnow, setSnowState, setXmasShaders, snowOpenness } from './scene/snowShader';
+import { SHED } from './scene/dimensions';
 import { SNOW_RES } from './scene/trample';
 import { setYardExtraObstacles } from './scene/yard';
 
@@ -53,13 +55,15 @@ export interface ChristmasMode {
   readonly holding: boolean;
   /**
    * Per frame (simulation time; paused with photo mode's pause). `night` 0..1 is how dark it is;
-   * `camera` places the falling snow.
+   * `camera` places the falling snow; `soffit` 0..1 is how bright the soffit downlights are.
    */
-  update(dt: number, elapsed: number, night: number, camera: THREE.Camera): void;
+  update(dt: number, elapsed: number, night: number, camera: THREE.Camera, soffit: number): void;
   readonly snowfall: Snowfall;
   readonly lights: XmasLights;
   readonly decor: XmasDecor;
   readonly hat: SantaHat;
+  /** The pup's breath in the cold. */
+  readonly breath: Breath;
   /** Debug: the eased amounts. */
   readonly state: Readonly<Record<'weather' | 'fall' | 'cover' | 'lights' | 'decor', number>>;
 }
@@ -81,7 +85,9 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
   const lights = createXmasLights();
   const decor = createXmasDecor();
   const hat = createSantaHat();
-  scene.add(snowfall.falling, snowfall.puffs, lights.group, decor.group);
+  const breath = createBreath();
+  const breathing = { cold: 0, nose: new THREE.Vector3(), dir: new THREE.Vector3(), speed: 0, pant: 0 };
+  scene.add(breath.points, snowfall.falling, snowfall.puffs, lights.group, decor.group);
   shed.doorLeaves[0].add(decor.wreaths[0]);
   shed.doorLeaves[1].add(decor.wreaths[1]);
   dog.headAttachment.add(hat.group);
@@ -160,7 +166,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
       snowfall.setMaxFlakes(MAX_FLAKES * flakeFraction);
     },
     prewarm() {
-      const objs: THREE.Object3D[] = [snowfall.falling, snowfall.puffs, lights.group, decor.group, decor.wreaths[0], decor.wreaths[1], hat.group];
+      const objs: THREE.Object3D[] = [breath.points, snowfall.falling, snowfall.puffs, lights.group, decor.group, decor.wreaths[0], decor.wreaths[1], hat.group];
       const was = objs.map((o) => o.visible);
       const shown: THREE.Object3D[] = [];
       for (const o of objs) {
@@ -176,7 +182,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
         objs.forEach((o, i) => (o.visible = was[i]));
       };
     },
-    update(dt: number, elapsed: number, night: number, camera: THREE.Camera) {
+    update(dt: number, elapsed: number, night: number, camera: THREE.Camera, soffit: number) {
       booted = true;
       const fadedOut = amt.weather + amt.fall + amt.cover + amt.lights + amt.decor === 0;
       // Christmas shaders for as long as anything of the mode shows; nothing moves while they compile
@@ -207,11 +213,24 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
       lights.group.visible = amt.lights > 0 || amt.decor > 0;
 
       snowfall.setAmount(smooth(amt.fall));
-      if (active) {
+      if (!active) breath.points.visible = false;
+      else {
         lighting.getAmbientEstimate(ambient);
         snowfall.setLight(ambient, glow);
         snowfall.setHeroFlake(dog.snowFlake?.pos ?? null);
         snowfall.update(dt, elapsed, camera);
+        // (gone with the clouds, before the mode has quite faded out)
+        breathing.cold = weather;
+        breathing.speed = dog.speed;
+        breathing.pant = dog.pantAmount;
+        dog.getNose(breathing.nose, breathing.dir);
+        // (the soffit downlights catch it in front of the doors)
+        const n = breathing.nose;
+        const lit = soffit * (1 - THREE.MathUtils.smoothstep(Math.abs(n.z - SHED.halfD - 0.4), 0.4, 1.6)) * (1 - THREE.MathUtils.smoothstep(Math.abs(n.x), SHED.halfW, SHED.halfW + 1));
+        ambient.r += 0.6 * lit;
+        ambient.g += 0.42 * lit;
+        ambient.b += 0.24 * lit;
+        breath.update(dt, breathing, ambient, glow);
       }
       dog.setSnowing(on && amt.fall > 0.5);
 
@@ -236,6 +255,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
     lights,
     decor,
     hat,
+    breath,
     get state() {
       return amt;
     },

@@ -117,6 +117,8 @@ export interface DogController {
   forEachGroundContact(fn: GroundContactFn, snow?: boolean): void;
   /** World position of the head (between the eyes). */
   getHeadPosition(out: THREE.Vector3): THREE.Vector3;
+  /** The tip of the nose and the way it points (unit), world space. */
+  getNose(out: THREE.Vector3, dir: THREE.Vector3): void;
   /** Describe the pup's body to the shed's night light, which it shades (see roomShadows.ts). */
   castRoomShadow(): void;
   /** Panting amount 0..1 this frame (0 while carrying the ball). */
@@ -3383,6 +3385,10 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     },
     getHeadPosition(out: THREE.Vector3) {
       return out.set(0, EYE_CENTER[1], EYE_CENTER[2]).applyMatrix4(headModel.matrixWorld);
+    },
+    getNose(out: THREE.Vector3, dir: THREE.Vector3) {
+      out.set(NOSE_CENTER[0], NOSE_CENTER[1], NOSE_CENTER[2]).applyMatrix4(headModel.matrixWorld);
+      dir.set(0, 0, 1).transformDirection(headModel.matrixWorld);
     },
     castRoomShadow() {
       // Radii are the coat's, not the bones'

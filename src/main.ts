@@ -1238,8 +1238,14 @@ async function boot(): Promise<void> {
   dog.onSniff = (nose) => sound.sniff(nose);
   dog.onLieDown = (head) => sound.sigh(head);
   dog.onSnap = (mouth, caught) => sound.snap(mouth, caught);
-  dog.onBark = (mouth, intensity, pitch, muffled) => sound.bark(mouth, intensity, pitch, muffled);
-  dog.onYawn = (mouth) => sound.yawn(mouth);
+  dog.onBark = (mouth, intensity, pitch, muffled) => {
+    sound.bark(mouth, intensity, pitch, muffled);
+    if (!muffled) xmas.breath.puffs.blow(0.14, 0.6 + 0.4 * intensity);
+  };
+  dog.onYawn = (mouth) => {
+    sound.yawn(mouth);
+    xmas.breath.puffs.blow(0.8, 0.3);
+  };
   dog.onGrowl = (mouth, dur) => sound.growl(mouth, dur);
   dog.onScratch = (head, dur) => sound.scratch(head, dur);
   dog.onShake = (body) => {
@@ -1578,7 +1584,7 @@ async function boot(): Promise<void> {
     environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
     // Christmas mode: weather, snow cover, lights and decorations
-    xmas.update(dt, elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.82), camera);
+    xmas.update(dt, elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.82), camera, soffitLevel);
     // What stands in the light from the shed at night
     dog.castRoomShadow();
     setBallBlocker(ball.position, BALL_RADIUS);
