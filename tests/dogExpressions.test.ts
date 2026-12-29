@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type BehaviorCallbacks, type DogBehaviorOptions } from '../src/scene/dogBehavior.ts';
 import { createDogGaitEngine, type GaitCommand, type JumpSpec } from '../src/scene/dogGait.ts';
 import { createDogSkeleton } from '../src/scene/dogSkeleton.ts';
+import { createButterflies } from '../src/scene/butterflies.ts';
+import { createButterflyFlight } from '../src/scene/butterflyFlight.ts';
 
 function makeRng(seed = 777): () => number {
   let s = seed;
@@ -44,6 +46,113 @@ function rig(opts: DogBehaviorOptions = {}, seed = 11) {
   };
   return { beh, gait, skel, ball, log, step, get t() { return t; }, get cmd() { return last!; }, get diag() { return diag!; } };
 }
+
+describe('Watching a butterfly', () => {
+  function seated() {
+    const { flyers } = createButterflyFlight(makeRng());
+    const r = rig({ idleAfter: [100, 100], butterflies: flyers });
+    r.step(180);
+    const [near, far] = flyers;
+    near.state = far.state = 'fly';
+    near.scale = far.scale = 1;
+    Object.assign(near.at, { x: -1.4, y: 1, z: 3.5 });
+    Object.assign(far.at, { x: -2.2, y: 0.6, z: 4 });
+    return { r, near, far };
+  }
+
+  it('tracks the same flyer even as another comes closer, then looks away without getting up', () => {
+    const { r, near, far } = seated();
+    r.step();
+    assert.ok(r.cmd.headLookWorld!.equals(near.at));
+    assert.ok(r.cmd.earPerk! > 0.5 && !r.cmd.earRelax);
+    near.at.x = -3.5;
+    far.at.z = 3.2;
+    r.step(100, cmd => {
+      assert.ok(cmd.headLookWorld!.equals(near.at));
+      assert.equal(cmd.sitWeight, 1);
+      assert.equal(cmd.speed, 0);
+    });
+    r.step(160);
+    assert.notEqual(r.beh.expression, 'butterfly');
+    assert.ok(!r.cmd.headLookWorld!.equals(far.at));
+    assert.equal(r.beh.state, 'IDLE_STOOP');
+  });
+
+  it('ignores distant, hidden, perched or departing butterflies and respects idle off', () => {
+    const { r, near, far } = seated();
+    far.at.z = 7;
+    near.at.z = 0;
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+    near.at.z = 3.5;
+    near.scale = 0;
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+    near.scale = 1;
+    near.state = 'perch';
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+    near.state = 'fly';
+    r.beh.setIdleActivities(false);
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+    r.beh.setIdleActivities(true);
+    r.step();
+    assert.equal(r.beh.expression, 'butterfly');
+    near.state = 'leave';
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+  });
+
+  function interrupt(action: (r: ReturnType<typeof rig>) => void) {
+    const { r, near } = seated();
+    r.step();
+    assert.equal(r.beh.expression, 'butterfly');
+    action(r);
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+    assert.ok(!r.cmd.headLookWorld?.equals(near.at));
+    return r;
+  }
+
+  it('yields to a hover, a stroke, a grab or the whistle', () => {
+    const pointer = new THREE.Vector3(-0.4, 0.6, 2.5);
+    const hover = interrupt(r => r.beh.setAttention(pointer));
+    assert.ok(hover.cmd.headLookWorld!.equals(pointer));
+    const stroke = interrupt(r => r.beh.setPetting({ hand: pointer, onHead: true, rub: 0 }));
+    assert.ok(stroke.cmd.headLookWorld!.equals(CAM));
+    const grab = interrupt(r => {
+      r.ball.state = 'dragging';
+      r.beh.onBallDragStart(r.ball.pos);
+    });
+    assert.equal(grab.beh.state, 'ANTICIPATING');
+    const call = interrupt(r => r.beh.call({ x: 1, z: 5 }));
+    assert.equal(call.beh.state, 'CALLED');
+  });
+
+  it('stops watching in bad weather or for a nap', () => {
+    interrupt(r => r.beh.setRaining(true));
+    interrupt(r => r.beh.setSnowing(true));
+    const nap = interrupt(r => r.beh.startActivity('nap'));
+    nap.step(1000, () => assert.notEqual(nap.beh.expression, 'butterfly'));
+    assert.equal(nap.beh.activity, 'nap:sleep');
+  });
+
+  it('notices a real spring arrival from the step and lets it go at dusk', () => {
+    const { flight } = createButterflies();
+    const r = rig({ idleAfter: [100, 100], butterflies: flight.flyers });
+    const sky = { season: 'spring' as const, sunny: 1, threats: [{ ...r.beh.position, r: 0.75 }, { ...r.ball.pos, r: 0.3 }] };
+    for (let i = 0; i < 60 * 30 && r.beh.expression !== 'butterfly'; i++) {
+      flight.update(DT, sky);
+      r.step();
+    }
+    assert.equal(r.beh.expression, 'butterfly');
+    assert.ok(flight.flyers.some(f => f.state === 'fly' && r.cmd.headLookWorld!.equals(f.at)));
+    flight.update(DT, { ...sky, sunny: 0 });
+    r.step();
+    assert.notEqual(r.beh.expression, 'butterfly');
+  });
+});
 
 describe('Whistling for Tuck', () => {
   const spot = { x: 1, z: 5.8 };

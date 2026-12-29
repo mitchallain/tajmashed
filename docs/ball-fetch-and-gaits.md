@@ -368,6 +368,13 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   of `getHeadPosition()`.
 - **Attention:** `setAttention(point)` (the pointer moving within 0.8 m of the head, hover only)
   makes the idle / begging pup watch that point for 2.2 s.
+- **Watching a butterfly:** with idle activities and expressions on, the pup sitting quietly at
+  home can notice a butterfly flying within 3 m in front of him. He perks his ears and follows
+  the same flyer with his head for up to 4 s, even if another passes closer. He looks away if it
+  settles, flies away or slips out of view. Watches start at least 9 s apart during a sit; they
+  never reset the idle timers or take precedence over interactions or other activities. `main.ts`
+  passes the live `butterflies.flight.flyers` slots to `createDog`; the pup sees the previous
+  frame's positions, then the butterflies steer clear of his new position.
 - **Fetching by itself** (opt-in: `createDogBehavior(rng, { selfFetchAfter, offerSpot })`; `dog.ts`
   passes 40 s and `dog.setOfferSpotProvider`). Time at rest without interaction (petting,
   clicks, grabs and attention reset it) past `selfFetchAfter` sends the pup after a still, free

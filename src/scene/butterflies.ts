@@ -192,7 +192,8 @@ export interface Butterflies {
 }
 
 export function createButterflies(): Butterflies {
-  const flight = createButterflyFlight(mulberry32(5309));
+  // First arrival from the left, across the resting pup's line of sight.
+  const flight = createButterflyFlight(mulberry32(5317));
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 });
   // Sunlight through the wings: without it the side away from the sun is nearly black
   mat.onBeforeCompile = (shader) => {

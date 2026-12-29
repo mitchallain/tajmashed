@@ -38,6 +38,7 @@ import {
 } from './dogBehavior';
 import type { XZ } from './yard';
 import type { BallBlocker } from './ball';
+import type { Flyer } from './butterflyFlight';
 import { getYardSurface, inDoorSweep as pointInDoorSweep } from './yard';
 
 export interface DogFetchCallbacks {
@@ -2756,7 +2757,10 @@ function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
  * Build the dog. `fur` is the marching-cubes bake, normally started early with startDogFurBake()
  * so it runs in a worker while the rest of the scene is built.
  */
-export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogFur() as DogFurBake): Promise<DogController> {
+export async function createDog(
+  fur: Promise<DogFurBake> | DogFurBake = bakeDogFur() as DogFurBake,
+  butterflies?: readonly Flyer[]
+): Promise<DogController> {
   const root = new THREE.Group();
   root.name = 'CorgiTerrierPup';
 
@@ -2768,6 +2772,7 @@ export async function createDog(fur: Promise<DogFurBake> | DogFurBake = bakeDogF
     selfFetchAfter: SELF_FETCH_AFTER,
     offerSpot: (p) => offerProvider?.(p) ?? null,
     idleAfter: IDLE_AFTER,
+    butterflies,
     napSpot: (p) => napProvider?.(p) ?? null,
     expressive: true,
   });

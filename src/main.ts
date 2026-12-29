@@ -213,7 +213,7 @@ async function boot(): Promise<void> {
   // While the fur worker finishes: compile the shed/yard shaders and upload their textures
   await loader.step(0.62, 'Grooming the pup');
   const [fur] = await Promise.all([dogFur, warmUp(renderer, scene, camera)]);
-  const dog = await createDog(fur);
+  const dog = await createDog(fur, butterflies.flight.flyers);
   scene.add(dog.group);
   excludeFromSnow(dog.group);
   // Rain mode: the pup has a coat that gets wet instead (the fur, the tufts and the harness)
