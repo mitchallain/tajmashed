@@ -3,6 +3,64 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 2, session 9/10 (session 39) — 2026-12-29 — shadows in the light from the shed
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
+`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long, and printing §5 costs a lot of context; grep them when needed).
+
+**Commits this session:** `121135a` shadows, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011` seasons,
+`ddb75b2` portraits, `a5c0881` small-screen UI, `db4c8c8` shed acoustics, `e007f00` door leak, `f925863` refined stills,
+`54950d4` room light in the yard. (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done:** the pup, the ball and the Christmas snowman now cast shadows in the bulb's light outside the shed at night
+(`src/scene/roomShadows.ts`):
+- Each is one or more round cones in a shared uniform array, `roomBlockers` (`tjRoomBlockers` in GLSL): seven for the pup
+  (trunk, neck and head, tail, legs), one each for the ball and the snowman. `tjInteriorLightReach` tests the ray to the
+  bulb against them, only where the beam lands and only with the glow on (`tjInteriorLight.z > 0.03`, so not by day).
+- `main.ts` refreshes them every frame, after the pup and Christmas mode update: `dog.castRoomShadow()` (reads the skeleton,
+  changes nothing in the pup's behaviour), `setBallBlocker`, `setSnowmanBlocker`.
+- To add another blocker, raise `COUNT` there. Values must stay finite: three reads the first number of a uniform array to
+  tell its type, so a NaN would break the upload (`setRoomBlocker` guards this).
+
+**Checked:** 139/139 tests (new: `tests/roomShadows.test.ts`), `tsc`, build. Looked at in headless Chrome at night: on High,
+the pup on the step and held mid-trot on the lawn from three sides with his cones on and off, the ball lying and held up,
+and the snowman in the snow; on Low, one of the lawn views. No false shading seen on the coat. No GL errors. GPU time with the
+pup's cones on / off: 5.22, 5.57 / 5.24, 5.46 ms on High, 3.94, 4.41 / 4.10, 4.21 on Low, so no difference above the noise. That
+compares empty cones, not the previous commit.
+**Not checked:** day and rain pictures (by day the new code is skipped); a real laptop or phone (21 more fragment uniform
+vectors per lit material); the user's opinion.
+**Left as is:** the soft glow from the doorway and window (`tjRoomGlow`), and falling snow, ignore the blockers. The
+snowman's arms and hat cast no shadow of their own.
+
+**Next, in the recommended order:**
+1. A butterfly / dragonfly on sunny afternoons, not started. As its own module like `fireflies.ts`: added to the scene next
+   to it (before the warm-up compile), updated next to `fireflies.update` in `main.ts` with the weather factors used there,
+   but by day. Off in rain, snow and at night; keep clear of the shed. Perches: `FALLEN_BLOOMS` in `yard.ts` (gone in fall,
+   see `setBloomsOnLawn`) and the liriope. The pup watching it touches the dog modules, so leave that for item 5.
+2. Refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit.
+3. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
+4. The user needs to listen to session 35's audio: `M`, Interior view, doors open and shut, rain on. Knobs:
+   `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`. Same time: the bark item and thunder (session 24).
+5. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
+   breath vapour, snow on his back). When he can walk inside, give the floor its own paw-step sound (`footfall`).
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart.
+
+**Scratch tooling:** `/tmp/tj39/`: `gen.py` writes `a.json` (step, chase, held ball, Christmas), `gen2.py` `b.json` (the pup held
+in the beam, cones on / off, GPU), `sheet.py <out> <cols> <pngs>` a contact sheet. `/tmp/tj38/`: `gen.py` writes `b.json`
+(day, night, side, inside, rain, doors, dusk). Run with
+`OUT=/tmp/tj39/new PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
+5180 was serving. **5181 is taken by another program**: use another port (5197 worked) for the A/B worktree, and check
+that it serves the page first. Importing a module in the page can give a second copy: change shared uniforms through
+`__tj.renderer.properties.get(material).uniforms`.
+
 ### Loop 2, session 8/10 (session 38) — 2026-12-29 — the lit shed shines into the yard
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to

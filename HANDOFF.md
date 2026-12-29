@@ -5,7 +5,7 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 2, session 9/10 (session 39) — 2026-12-29 — shadows in the light from the shed
+### Loop 2, session 10/10 (session 40) — 2026-12-29 — butterflies (last session of this loop)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
@@ -16,52 +16,52 @@ anywhere in this file means that archive. Also don't print `main.ts`, `environme
 `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, and don't `ls /tmp/tj*`.
 **Reading §1 is enough to start** (§1b–§5 are long, and printing §5 costs a lot of context; grep them when needed).
 
-**Commits this session:** `121135a` shadows, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011` seasons,
+**Commits this session:** `a1f8a86` butterflies, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011` seasons,
 `ddb75b2` portraits, `a5c0881` small-screen UI, `db4c8c8` shed acoustics, `e007f00` door leak, `f925863` refined stills,
-`54950d4` room light in the yard. (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+`54950d4` room light in the yard, `121135a` shadows in it. (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
 
-**Done:** the pup, the ball and the Christmas snowman now cast shadows in the bulb's light outside the shed at night
-(`src/scene/roomShadows.ts`):
-- Each is one or more round cones in a shared uniform array, `roomBlockers` (`tjRoomBlockers` in GLSL): seven for the pup
-  (trunk, neck and head, tail, legs), one each for the ball and the snowman. `tjInteriorLightReach` tests the ray to the
-  bulb against them, only where the beam lands and only with the glow on (`tjInteriorLight.z > 0.03`, so not by day).
-- `main.ts` refreshes them every frame, after the pup and Christmas mode update: `dog.castRoomShadow()` (reads the skeleton,
-  changes nothing in the pup's behaviour), `setBallBlocker`, `setSnowmanBlocker`.
-- To add another blocker, raise `COUNT` there. Values must stay finite: three reads the first number of a uniform array to
-  tell its type, so a NaN would break the upload (`setRoomBlocker` guards this).
+**Done:** butterflies over the front lawn on dry, sunny afternoons:
+- `src/scene/butterflyFlight.ts` (pure): the flight and the states `away → fly ⇄ perch → leave`. `CAST` says who is about in
+  each season: winter a lone cloudless sulphur, spring a tiger swallowtail and two sulphurs, fall two gulf fritillaries and a
+  sulphur. The first arrives 3–7 s after loading. They leave when `sunny` drops to 0.5 (about time 0.42), in rain, or with
+  Christmas weather or snow cover. `flightMinZ(x)` keeps them clear of the steps and the doors' swing. They fly up and away
+  from the pup (0.75 m) and the ball (0.3 m), the `threats`.
+- `src/scene/butterflies.ts`: two wings and a body per butterfly, coloured per vertex; about 1.25 x life size. The patterns are
+  the `paint` functions. A little sunlight comes through the wings (`onBeforeCompile`).
+- Always on, no button. `__tj.butterflies.flight.summon()` brings in the ones that are away; `.flight.flyers` has their states.
 
-**Checked:** 139/139 tests (new: `tests/roomShadows.test.ts`), `tsc`, build. Looked at in headless Chrome at night: on High,
-the pup on the step and held mid-trot on the lawn from three sides with his cones on and off, the ball lying and held up,
-and the snowman in the snow; on Low, one of the lawn views. No false shading seen on the coat. No GL errors. GPU time with the
-pup's cones on / off: 5.22, 5.57 / 5.24, 5.46 ms on High, 3.94, 4.41 / 4.10, 4.21 on Low, so no difference above the noise. That
-compares empty cones, not the previous commit.
-**Not checked:** day and rain pictures (by day the new code is skipped); a real laptop or phone (21 more fragment uniform
-vectors per lit material); the user's opinion.
-**Left as is:** the soft glow from the doorway and window (`tjRoomGlow`), and falling snow, ignore the blockers. The
-snowman's arms and hat cast no shadow of their own.
+**Gotchas:** in three r187 `vColor` is a vec4 in the fragment shader (use `diffuseColor.rgb`). `THREE.MathUtils.smoothstep`
+takes `(x, min, max)` and does not work with min > max; the one in `mathUtil.ts` takes `(e0, e1, x)` and does. The liriope perches
+are leaf tops read off the generated plants, so they must be measured again if the clumps in `environment.ts` change (or its `rng`
+draws before them); `/tmp/tj40/lir.json` prints them. Parallel tool calls race: don't read a picture in the same batch that makes it.
+
+**Checked:** 147/147 tests (new: `tests/butterflies.test.ts`), `tsc`, build. In headless Chrome on High: every species flying and
+sitting, close up; they leave in rain and at golden hour and don't come at Christmas; no GL errors. On Low: they hold still while
+photo mode is paused; no GL errors. GPU time with them shown / hidden (winter, one butterfly): 5.50, 5.43 / 5.36, 5.44 ms, no
+difference above the noise; 3 to 6 more draw calls.
+**Not checked:** the motion itself, by eye (only stills and the simulated paths); GPU time with three about; a real laptop or
+phone; the user's opinion.
 
 **Next, in the recommended order:**
-1. A butterfly / dragonfly on sunny afternoons, not started. As its own module like `fireflies.ts`: added to the scene next
-   to it (before the warm-up compile), updated next to `fireflies.update` in `main.ts` with the weather factors used there,
-   but by day. Off in rain, snow and at night; keep clear of the shed. Perches: `FALLEN_BLOOMS` in `yard.ts` (gone in fall,
-   see `setBloomsOnLawn`) and the liriope. The pup watching it touches the dog modules, so leave that for item 5.
-2. Refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit.
-3. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
-4. The user needs to listen to session 35's audio: `M`, Interior view, doors open and shut, rain on. Knobs:
-   `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`. Same time: the bark item and thunder (session 24).
-5. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
-   breath vapour, snow on his back). When he can walk inside, give the floor its own paw-step sound (`footfall`).
+1. **The user's review**, since most of what is left waits on it: session 20's dog movement (`8c1c554`), and listening to session
+   35's audio (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`), the barks
+   timed with the animation, and thunder (session 24).
+2. After the movement review, anything in the dog modules: sheltering inside, whistle, tug, breath vapour, snow on his back,
+   watching a butterfly (feed him `flight.flyers` the way `dog.setLeaf` gets the leaf). When he can walk inside, give the floor
+   its own paw-step sound (`footfall`).
+3. Without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit.
+4. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
+5. A dragonfly in spring and fall: clear wings (needs a transparent material), straight darts and hovering, perching on the liriope.
 
 **Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
-`scenery` string in `main.ts`, or the still won't restart.
+`scenery` string in `main.ts`, or the still won't restart. (The butterflies don't move while paused, so they aren't in it.)
 
-**Scratch tooling:** `/tmp/tj39/`: `gen.py` writes `a.json` (step, chase, held ball, Christmas), `gen2.py` `b.json` (the pup held
-in the beam, cones on / off, GPU), `sheet.py <out> <cols> <pngs>` a contact sheet. `/tmp/tj38/`: `gen.py` writes `b.json`
-(day, night, side, inside, rain, doors, dusk). Run with
-`OUT=/tmp/tj39/new PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
-5180 was serving. **5181 is taken by another program**: use another port (5197 worked) for the A/B worktree, and check
-that it serves the page first. Importing a module in the page can give a second copy: change shared uniforms through
-`__tj.renderer.properties.get(material).uniforms`.
+**Scratch tooling:** `/tmp/tj40/`: `gen.py` writes `a.json` (each season, flying and sitting), `genb.py` `b.json` (GPU on / off, rain,
+golden hour, Christmas; takes over 2 minutes, run it in the background), `d.json` (paused). Run with
+`OUT=/tmp/tj40/new PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
+Contact sheets: `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program**: use
+another port (5197 worked) for an A/B worktree, and check that it serves the page first. Importing a module in the page can give a
+second copy: change shared uniforms through `__tj.renderer.properties.get(material).uniforms`.
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 
@@ -986,6 +986,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
 - `src/audio/vocalClips.ts`, `tuck-vocals.mp3`, `CREDITS.md`: the pup's recorded voice (CC0 barks,
   yawn, growl in one sprite) and how each play varies.
 - `src/scene/fireflies.ts`: night fireflies.
+- `src/scene/butterflies.ts`, `butterflyFlight.ts`: butterflies on sunny afternoons (the look; the flight, pure).
 - `src/scene/dustMotes.ts`: dust motes in the shed's sunbeams.
 - `src/scene/snowUniforms.ts`, `snowShader.ts`, `snowfall.ts`, `xmasLights.ts`, `xmasDecor.ts`,
   `santaHat.ts`: Christmas snow cover + footprints, falling snow & puffs, C9 & garland lights +
