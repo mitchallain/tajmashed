@@ -5,52 +5,54 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 3, session 3/20 (session 43) — 2026-12-29 — whistle for Tuck
+### Loop 3, session 4/20 (session 44) — 2026-12-29 — falling camellia petals
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
 `3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
 
 **Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
-anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens; it used up this session),
+anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens),
 `main.ts`, `environment.ts`, `trees.ts`, `dog.ts`, `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`,
 `TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
 **Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
 
-**Commits:** started session 3 at `d66eec8`; `f0825d5` whistle, plus this docs commit. Earlier in this loop:
-`6241456` breath, `13cb854` hat fix, `adc34fd` snow on his back. No deploy.
+**Commits:** started session 4 at `c34b80e`; `259e5df` petals + tests, plus this docs commit. Earlier in this loop:
+`6241456` breath, `13cb854` hat fix, `adc34fd` snow on his back, `f0825d5` whistle. No deploy.
 (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
 
-**Done: whistle for Tuck** (W or the first round button at the top right, even when muted).
-- `main.ts` snapshots a place in view via `pickOfferSpot`, falling back to outside the doorway from inside, or
-  toward the camera. `dogBehavior.ts` keeps it clear of the open doors. `CALLED`: hear (perk, tilt, answer
-  with the normal bark cooldown), come, here (tap, sit facing you, pettable), then home. Jump, shake and
-  return climb finish first. During a fetch he brings the ball to you instead, via DROP_BALL and BEGGING.
-  A grab wins. See `docs/ball-fetch-and-gaits.md`. Debug: `__tj.fetch.call()`, `__tj.dog.activity`.
-- `soundscape.ts` plays two breathy slides at the listener through the room / yard bus. The button lights
-  briefly. At ≤370px wide the title hides to make room for the five full-size touch targets.
+**Done: falling camellia petals** (TODO, More dog behaviours). In winter and especially spring, a gust
+can dislodge a loose outer petal instead of a dead oak leaf. `environment.ts` saves the positions of four
+yard-facing flowers. A petal (`camellia.ts`) glides from one toward the far edge of `FALLEN_BLOOMS`.
+The shrub is behind the camera; earlier tests aiming for the whole drift lost the chase off the bottom
+of the frame. The petal only becomes a target below 2.1 m. Same snapshot, gusts, pounce / pin and
+automatic spawn switch as oak leaves (`blowingLeaves.ts`), no gait or behaviour changes. As with
+leaves, rain and Christmas stop new releases but don't remove one in flight; fall hides it with the flowers.
 
-**Checked:** 162/162 tests including 8 new behaviour + gait tests in `tests/dogExpressions.test.ts`;
-`npx tsc --noEmit --noUnusedLocals --noUnusedParameters`, build (usual chunk warning), diff check.
-Headless Chrome High front: W → hear → here, button worked muted too, GL error 0. With sound on:
-−25.8 dB RMS / 0.117 peak over 460 ms vs −43.7 dB ambience (not listened to). Low mobile emulation at
-320/375/390: no overlap; clicked the button at 390, he sat just above the dock. Scripts, logs and shots in
-`/tmp/tj43` (check.json, mobile.mjs + mobile.json, here.png, phone.png). Not checked: real phone, subjective
-sound, extreme orbit angles; the interior preset faces *away* from the doorway so turn to see him there.
+**Checked:** 165/165 tests (3 new, including a real petal through `LEAF_CHASE`), strict unused checks
+(`npx tsc --noEmit --noUnusedLocals --noUnusedParameters`), build (usual chunk warning), diff check.
+Headless Chrome High front, `?debug&idle=on&season=spring`, `__tj.fetch.dropPetal()`: notice → chase →
+inspect on screen, tiny red petal (about 5 px) pinned at x −1.96, z 5.64. Also season / rain / Christmas
+switches, GL error 0. Debug drops work even with idle off but he won't chase then; use
+`__tj.fetch.setIdle(true)`. Steps / shots in `/tmp/tj44` (front.json, f6.png, f8.png, f10.png, switch.json).
+Not checked on a phone.
 
-**Next unit: falling camellia petals** (TODO, More dog behaviours). Start with the existing blowing leaves
-(`src/scene/blowingLeaves.ts` and its environment wiring) and bloom positions in `yard.ts`. In flowering
-seasons only, add occasional fluttering pink petals, sharing the leaf snapshot / pounce path for a chase
-without changing the gaits. Check season switches, rain / Christmas suppression, and that existing leaf
-chases and paw movement tests still pass. No human gate on this.
+**Next unit: Tuck watching a butterfly** (TODO, More dog behaviours). Do just the watching, no
+stalking / locomotion changes before the movement review. Use the existing head-look / ears while
+resting, yield to the ball, pointer, petting and the whistle, and don't interrupt naps. See
+`src/scene/butterflies.ts` (`flight.flyers`), `main.ts` (`butterflies.update`, `dog.setLeaf`), and
+grep the attention / gaze priorities in `dogBehavior.ts`. Test a nearby flyer and the priorities;
+check seasons, time of day, weather, idle off. No human gate on reusing the existing expressions.
 
 **After that:**
-1. **The user's review:** session 20's dog movement (`8c1c554`), and listening to session 35's audio (`M`, Interior view, doors open
-   and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`), the barks timed with the animation, and thunder (session 24).
-2. After the movement review, anything that changes how he moves: sheltering inside, tug, watching a butterfly (feed him
-   `flight.flyers` the way `dog.setLeaf` gets the leaf). When he can walk inside, give the floor its own paw-step sound (`footfall`).
-3. Also without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit; the AO
-   teeth on the baseboard and mat edges (session 23); a dragonfly in spring and fall; falling camellia petals he can chase like the leaves.
+1. **The user's review:** session 20's dog movement (`8c1c554`), and listening to session 35's audio
+   (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`),
+   the barks timed with the animation, and thunder (session 24).
+2. After the movement review: sheltering inside, tug, stalking, fence sniffing. Fence runs are at
+   z −6.4, x 11.5 (`environment.ts`), beyond `YARD_BOUNDS` (minZ −4.6, maxX 7.6), so don't just add
+   sniff spots there. When he can walk inside, give the floor its own paw-step sound (`footfall`).
+3. Also without the user: refined stills from inside the shed, and with the CPU / GPU throttled to
+   exercise the time limit; AO teeth on the baseboard and mat edges (session 23); a dragonfly in spring and fall.
 
 **Open from session 42 (snow on his back):** the shake and the build-up weren't judged by eye in motion, nor GPU time measured. How often
 ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if too rarely, lower `COAT_FILL` in `snowCoat.ts`.
@@ -59,7 +61,7 @@ ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if to
 `scenery` string in `main.ts`, or the still won't restart.
 
 **Scratch tooling:** run step files with
-`OUT=/tmp/tj44 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`
+`OUT=/tmp/tj45 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`
 (make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
 `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't read a picture in the
 same batch of tool calls that makes it.

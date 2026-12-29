@@ -19,7 +19,8 @@
   - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
   - [x] Butterflies on sunny afternoons: a yellow sulphur in winter, a tiger swallowtail and sulphurs in spring, gulf fritillaries in fall. They settle on the camellias and the liriope, and fly off when Tuck or the ball comes near (`a1f8a86`)
   - Tuck watching or lazily stalking a butterfly; peeking around the doorframe when the doors crack open
-  - Sniffing along the fence, chasing falling camellia petals
+  - [x] Chasing falling camellia petals in winter and spring (`259e5df`)
+  - Sniffing along the fence
 - [ ] Audio pass & indoor acoustics — tune recorded barks, rain/snow ambience, paw steps, and door creak; muffle/warm the soundscape when `cam=interior` or when Tuck barks/shakes inside the shed
   - [x] Yard muffled and warmer from inside, opening up towards the doorway; a small-room echo; doors and roof clear from inside (`db4c8c8`)
   - [x] Quieter birds and rain, louder door creak, softer claw ticks (`db4c8c8`)
@@ -80,7 +81,7 @@
 - [x] Interactive grass — the dog and ball flatten trails that slowly spring back (top-down "trample" texture sampled by the grass shader next to wind)
   - Paw trails, the nap nest and the ball's track spring back over ~10–20 s (`4f61891`)
 - [x] More dog behaviours — spontaneous zoomies without the ball (gallop laps), sniffing along the fence, a sunny-spot nap, chasing falling camellia petals, wandering when nobody plays
-  - Zoomies without the ball, naps in a sunny patch, strolls sniffing the liriope / shed / fallen blooms, chasing dead leaves blowing across the lawn (`4f61891`); the fence and petals are still open above
+  - Zoomies without the ball, naps in a sunny patch, strolls sniffing the liriope / shed / fallen blooms, chasing dead leaves blowing across the lawn (`4f61891`); petals added in `259e5df`, fence still open above
 - [x] We need to focus on the loading experience. When I first navigate to the website, I see a plain white HTML page with black text while the JS loads for 10 seconds
   - Inline-styled splash in `index.html` paints before any JS (~180 ms); staged async boot with progress; `compileAsync` shader warm-up
 - [x] We need to add some performance knobs which are stored in browser local storage. I can't even run this on an older laptop (2016 Macbook Pro)
