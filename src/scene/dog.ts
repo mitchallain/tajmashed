@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGuardHairs } from './dogHair.ts';
 import { mulberry32 } from './noise';
 import { clamp01, smoothstep } from './mathUtil';
+import { boundPupBlockers, setRoomBlocker } from './roomShadows';
 import {
   BODY_BONE_COUNT,
   BALL_SOCKET,
@@ -11,6 +12,7 @@ import {
   EYE_CENTER,
   HEAD_BONE_COUNT,
   JAW_HINGE,
+  LEG_CHAINS,
   MOUTH_SLIT_Y,
   MOUTH_SLIT_Z0,
   NOSE_CENTER,
@@ -115,6 +117,8 @@ export interface DogController {
   forEachGroundContact(fn: GroundContactFn, snow?: boolean): void;
   /** World position of the head (between the eyes). */
   getHeadPosition(out: THREE.Vector3): THREE.Vector3;
+  /** Describe the pup's body to the shed's night light, which it shades (see roomShadows.ts). */
+  castRoomShadow(): void;
   /** Panting amount 0..1 this frame (0 while carrying the ball). */
   readonly pantAmount: number;
   /** Ground speed (m/s). */
@@ -3100,6 +3104,7 @@ outgoingLight *= 1.0 - 0.94 * cavity;
   const bodyHead = new THREE.Vector3();
   const blockerPrevMid = new THREE.Vector3();
   let blockerHasPrev = false;
+  const shadowPoint = new THREE.Vector3();
   const ballBlocker: BallBlocker = { ax: 0, az: 0, bx: 0, bz: 0, radius: 0.085, minY: 0, maxY: 0, vx: 0, vz: 0 };
   const updateBallBlocker = (dt: number): void => {
     skeleton.getBoneWorldPos(BONE.PELVIS, bodyPelvis).applyMatrix4(bodyRig.matrixWorld);
@@ -3378,6 +3383,25 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     },
     getHeadPosition(out: THREE.Vector3) {
       return out.set(0, EYE_CENTER[1], EYE_CENTER[2]).applyMatrix4(headModel.matrixWorld);
+    },
+    castRoomShadow() {
+      // Radii are the coat's, not the bones'
+      const cone = (i: number, end: 0 | 1, bone: number, radius: number): void => {
+        skeleton.getBoneWorldPos(bone, shadowPoint).applyMatrix4(bodyRig.matrixWorld);
+        setRoomBlocker(i, end, shadowPoint.x, shadowPoint.y, shadowPoint.z, radius);
+      };
+      cone(0, 0, BONE.PELVIS, 0.085);
+      cone(0, 1, BONE.NECK, 0.08);
+      cone(1, 0, BONE.NECK, 0.07);
+      controller.getHeadPosition(shadowPoint);
+      setRoomBlocker(1, 1, shadowPoint.x, shadowPoint.y, shadowPoint.z, 0.07);
+      cone(2, 0, BONE.TAIL0, 0.03);
+      cone(2, 1, BONE.TAIL3, 0.035);
+      LEG_CHAINS.forEach((leg, i) => {
+        cone(3 + i, 0, leg.bones[1], leg.hind ? 0.04 : 0.034);
+        cone(3 + i, 1, leg.bones[3], 0.024);
+      });
+      boundPupBlockers();
     },
     get pantAmount() {
       return lastCmd && !behavior.carryingBall ? lastCmd.pantAmount : 0;

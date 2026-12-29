@@ -14,7 +14,7 @@
 //
 // Outside, the light also carries on past the cutoff that keeps it tidy in the room: through the open
 // doorway and the window panes it lies on the ground as a crisp patch, less the shadows of the open
-// door leaves. On top of that, the lit room itself shines out of the doorway and the window as two
+// door leaves, the pup, the ball and the snowman (roomShadows.ts). On top of that, the lit room itself shines out of the doorway and the window as two
 // soft area lights (tjRoomGlow). Falling snow uses the same light (roomSpillGlsl).
 //
 // Assumes the interior light is the scene's only PointLight (spot lights are untouched).
@@ -29,6 +29,7 @@
 
 import * as THREE from 'three';
 import { SHED } from './dimensions.ts';
+import { roomBlockers, roomBlockersGlsl } from './roomShadows.ts';
 import { DOOR_MAX_ANGLE } from './yard.ts';
 
 /** The hanging bulb: its colour, where it is, and how it falls off (three's `decay`). */
@@ -193,6 +194,7 @@ function maskGlsl(): string {
   return /* glsl */ `
 uniform vec4 tjInteriorLight;
 ${spillGlsl()}
+${roomBlockersGlsl()}
 // Soft-edged rectangle r = ( x0, y0, x1, y1 ) grown by g
 float tjRect( vec2 e, vec4 r, float g ) {
   vec2 a = smoothstep( r.xy - g - 0.012, r.xy - g + 0.012, e );
@@ -261,6 +263,7 @@ float tjInteriorLightReach( vec3 posView, vec3 lightView, float far, float decay
   // falls in panes
   float away = smoothstep( 0.1, 0.4, p.z - ${f(SHED.halfD)} );
   float through = tjBulbThrough( p, d, e, tIn ) + 0.85 * ( glass * ( 1.0 - away ) + lites + transom );
+  if ( through > 0.001 && tjInteriorLight.z > 0.03 ) through *= tjBlockersClear( p, d );
   float open = pow( far, - decay ) * ( 1.0 - smoothstep( 9.0, 14.0, far ) );
   return min( through, 1.0 ) * mix( inRoom, open, away );
 }
@@ -381,6 +384,7 @@ export function installInteriorLightMask(): void {
   // reference (cloneUniforms copies non-three objects as is), so one write reaches every material
   for (const id of ['standard', 'physical', 'lambert', 'phong', 'toon'] as const) {
     THREE.ShaderLib[id].uniforms.tjInteriorLight = { value: maskState };
+    THREE.ShaderLib[id].uniforms.tjRoomBlockers = { value: roomBlockers };
   }
 }
 

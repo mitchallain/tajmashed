@@ -5,7 +5,8 @@ import { SHED } from './scene/dimensions';
 import { createTextures } from './scene/textures';
 import { createShed } from './scene/shed';
 import { FUR_TUNING, createDog, startDogFurBake } from './scene/dog';
-import { TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
+import { BALL_RADIUS, TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
+import { setBallBlocker, setSnowmanBlocker } from './scene/roomShadows';
 import { createEnvironment } from './scene/environment';
 import { createLighting } from './scene/lighting';
 import { shaftStrength } from './lightShafts';
@@ -1568,6 +1569,10 @@ async function boot(): Promise<void> {
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
     // Christmas mode: weather, snow cover, lights and decorations
     xmas.update(dt, elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.82), camera);
+    // What stands in the light from the shed at night
+    dog.castRoomShadow();
+    setBallBlocker(ball.position, BALL_RADIUS);
+    setSnowmanBlocker(xmas.decor.snowman, xmas.state.decor);
     // Rain mode: the sky, the rain, the wet yard and the wet pup
     rain.update(dt, elapsed, camera, soffitLevel);
     // Interactive grass: the pup's paws (and naps) press the lawn down (in snow: footprints)
