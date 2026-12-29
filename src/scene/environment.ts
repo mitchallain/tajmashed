@@ -181,7 +181,9 @@ export async function createEnvironment(
   const camelliaBark = createBarkMaterial(textures.barkColor, 0x9c968a);
 
   // A. Hero bare pecan behind the shed (with resurrection fern + moss)
-  treesGroup.add(createHeroPecan(pecanBark));
+  const pecan = createHeroPecan(pecanBark);
+  const pecanLeaves = pecan.getObjectByName('PecanLeaves')!;
+  treesGroup.add(pecan);
 
   await yieldTo('Leafing out the oaks');
 
@@ -615,6 +617,7 @@ export async function createEnvironment(
       season.update(dt);
       ENV_UNIFORMS.uSeason.value.set(season.spring, season.fall);
       // Camellia japonica flowers from winter into spring: none in fall
+      pecanLeaves.visible = season.spring + season.fall > 0;
       fallenBlooms.visible = shrubBlooms.visible = season.fall < 0.5;
       ball.update(dt, doors, ballBlockers);
       leaves.update(dt, elapsed, doors);

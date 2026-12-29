@@ -114,7 +114,7 @@ function drawTwig(ctx: Ctx, pts: [number, number][], w: number, color: string): 
   ctx.stroke();
 }
 
-export type FoliageKind = 'oak' | 'camellia' | 'broad' | 'pine' | 'fern' | 'deadleaf';
+export type FoliageKind = 'oak' | 'camellia' | 'broad' | 'pine' | 'fern' | 'deadleaf' | 'pecan';
 
 /**
  * Leaf-cluster card: a twig rising from bottom-centre with leaves around it.
@@ -199,6 +199,21 @@ export function createFoliageTexture(kind: FoliageKind, seed = 1): THREE.DataTex
         ctx.stroke();
       }
     }
+  } else if (kind === 'pecan') {
+    // Pecan: long compound leaves, each a drooping stalk with pairs of narrow curved leaflets
+    for (let k = 0; k < 6; k++) {
+      const a = (k - 2.5) * 0.42 + (rng() - 0.5) * 0.2;
+      const len = S * (0.62 + rng() * 0.22);
+      const at = (t: number): [number, number] => [S / 2 + Math.sin(a) * len * t, S - 8 - Math.cos(a) * len * t * (1 - 0.16 * t)];
+      drawTwig(ctx, [at(0), at(0.5), at(1)], 3, 'rgb(98,104,52)');
+      for (let p = 0; p <= 6; p++) {
+        const [x, y] = at(0.28 + (p / 6) * 0.72);
+        for (const sd of p === 6 ? [0] : [-1, 1]) {
+          const l = 62 + rng() * 26;
+          drawLeaf(ctx, x, y, a + sd * (0.85 + rng() * 0.3), l, l * 0.17, [84 + rng() * 26, 116 + rng() * 30, 44 + rng() * 14], 0.25, 0.9);
+        }
+      }
+    }
   } else if (kind === 'fern') {
     // Resurrection fern mat (green fronds lying along a limb)
     for (let f = 0; f < 22; f++) {
@@ -271,6 +286,8 @@ export interface FoliageMaterialOptions {
 const foliageVertexPars = /* glsl */ `
   attribute vec3 aCanopyN;
   attribute vec4 aFall;
+  attribute float aLeaf;
+  uniform vec2 uSeason;
   varying vec4 vFall;
   varying float vFlush;
   uniform float uTime;
@@ -292,6 +309,8 @@ const foliageSway = /* glsl */ `
     cos(uTime * 1.35 + fPhase * 1.3)
   ) * uSway * uWind * fGust;
   transformed += fSway * (0.35 + uv.y);
+  // Deciduous cards (aLeaf > 0) grow out in spring, are part shed in fall and gone in winter
+  if (aLeaf > 0.0) transformed *= smoothstep(aLeaf - 0.15, aLeaf, (uSeason.x + uSeason.y * 0.65) * 1.15);
 `;
 
 export interface FoliageMaterials {
@@ -390,11 +409,14 @@ export function createFoliageMaterial(map: THREE.Texture, opts: FoliageMaterialO
   const injectSway = (shader: THREE.WebGLProgramParametersWithUniforms): void => {
     shader.uniforms.uTime = ENV_UNIFORMS.uTime;
     shader.uniforms.uWind = ENV_UNIFORMS.uWind;
+    shader.uniforms.uSeason = ENV_UNIFORMS.uSeason;
     shader.uniforms.uSway = sway;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        attribute float aLeaf;
+        uniform vec2 uSeason;
         uniform float uTime;
         uniform float uWind;
         uniform float uSway;`
@@ -621,6 +643,8 @@ export interface CardInstance {
   canopyN: THREE.Vector3;
   /** Colour in fall (linear); evergreen without it. */
   fall?: THREE.Color;
+  /** Deciduous: when it comes out (0.15 first .. 1.15 last, falling in reverse); always there without it. */
+  leafOut?: number;
 }
 
 /**
@@ -667,6 +691,7 @@ export function buildCardMesh(
   geo.setAttribute('aCanopyN', new THREE.InstancedBufferAttribute(cn, 3));
   const fall = new Float32Array(cards.length * 4);
   cards.forEach((c, i) => c.fall && fall.set([c.fall.r, c.fall.g, c.fall.b, 1], i * 4));
+  geo.setAttribute('aLeaf', new THREE.InstancedBufferAttribute(Float32Array.from(cards, (c) => c.leafOut ?? 0), 1));
   geo.setAttribute('aFall', new THREE.InstancedBufferAttribute(fall, 4));
   const mesh = new THREE.InstancedMesh(geo, mats.material, cards.length);
   const up = new THREE.Vector3(0, 1, 0);

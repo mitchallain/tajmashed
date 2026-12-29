@@ -383,6 +383,28 @@ export function createHeroPecan(barkMat: THREE.Material): THREE.Group {
   }
   group.add(buildCardMesh(createCardGeometry(1, 0.6, alphaHullUV(fernTex)), fernMats, fernCards, rng));
 
+  // --- Leaves, out in spring and thinning in fall (environment.ts hides them in winter) ---
+  const lr = mulberry32(6021);
+  const leafTex = createFoliageTexture('pecan', 4);
+  const FALL = [0xc9a02e, 0xb58a2c, 0x8f6a2c, 0xa9a03a];
+  const leafCards = Array.from({ length: 4200 }, (): CardInstance => {
+    const t = terminals[Math.floor(lr() * terminals.length)];
+    const out = new THREE.Vector3(t.pos.x * 0.4, (t.pos.y - 11) * 0.3 + 1, (t.pos.z + 5.2) * 0.4).normalize();
+    return {
+      pos: t.pos.clone(),
+      dir: t.dir.clone().add(new THREE.Vector3((lr() - 0.5) * 0.8, -0.35 * lr(), (lr() - 0.5) * 0.8)).normalize(),
+      scale: 0.65 + lr() * 0.4,
+      color: new THREE.Color().setHSL(0.23 + lr() * 0.04, 0.4, 0.3 + lr() * 0.1),
+      canopyN: out,
+      fall: new THREE.Color(FALL[Math.floor(lr() * 4)]).multiplyScalar(0.8 + lr() * 0.4),
+      leafOut: 0.15 + lr(),
+    };
+  });
+  const leafMats = createFoliageMaterial(leafTex, { sway: 0.05, translucency: 0.6 });
+  const leaves = buildCardMesh(createCardGeometry(1, 1, alphaHullUV(leafTex)), leafMats, leafCards, lr);
+  leaves.name = 'PecanLeaves';
+  group.add(leaves);
+
   // --- Ball moss clumps in the twigs (the dark tufts in IMG_3781) ---
   const hangers = terminals.filter((t) => t.depth <= 3 && t.pos.y > 5 && t.pos.y < 12);
   const ballTex = createFoliageTexture('pine', 9);
