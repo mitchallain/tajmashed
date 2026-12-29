@@ -5,63 +5,60 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 2, session 10/10 (session 40) — 2026-12-29 — butterflies (last session of this loop)
+### Loop 3, session 1/20 (session 41) — 2026-12-29 — the pup's breath in the cold
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
-`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
 
 **Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
-anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
-`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, and don't `ls /tmp/tj*`.
-**Reading §1 is enough to start** (§1b–§5 are long, and printing §5 costs a lot of context; grep them when needed).
+anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`, `dog.ts`,
+`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, don't grep "bark" in `src`, and don't
+`ls /tmp/tj*`. **Reading §1 is enough to start** (§1b–§5 are long; grep them when needed). This session used up its context on
+reading, and stopped at half of the item because of it.
 
-**Commits this session:** `a1f8a86` butterflies, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011` seasons,
-`ddb75b2` portraits, `a5c0881` small-screen UI, `db4c8c8` shed acoustics, `e007f00` door leak, `f925863` refined stills,
-`54950d4` room light in the yard, `121135a` shadows in it. (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+**Commits this session:** `6241456` breath, plus this docs commit. (`8c1c554`, the dog movement, is **still not reviewed by the
+user**; this session's work doesn't touch how he moves.)
 
-**Done:** butterflies over the front lawn on dry, sunny afternoons:
-- `src/scene/butterflyFlight.ts` (pure): the flight and the states `away → fly ⇄ perch → leave`. `CAST` says who is about in
-  each season: winter a lone cloudless sulphur, spring a tiger swallowtail and two sulphurs, fall two gulf fritillaries and a
-  sulphur. The first arrives 3–7 s after loading. They leave when `sunny` drops to 0.5 (about time 0.42), in rain, or with
-  Christmas weather or snow cover. `flightMinZ(x)` keeps them clear of the steps and the doors' swing. They fly up and away
-  from the pup (0.75 m) and the ball (0.3 m), the `threats`.
-- `src/scene/butterflies.ts`: two wings and a body per butterfly, coloured per vertex; about 1.25 x life size. The patterns are
-  the `paint` functions. A little sunlight comes through the wings (`onBeforeCompile`).
-- Always on, no button. `__tj.butterflies.flight.summon()` brings in the ones that are away; `.flight.flyers` has their states.
+**Done:** his breath shows while Christmas mode is on (`cold` = the mode's `weather`), day and night:
+- `src/scene/breathPuffs.ts` (pure): an exhale every 3 s at rest to 0.55 s flat out (`REST_PERIOD`, `PANT_PERIOD`), following an
+  `effort` that builds in seconds and takes about half a minute to calm down. `blow(seconds, strength)` is a breath out now: `main.ts` calls it for barks
+  (not the muffled dream ones) and yawns.
+- `src/scene/breath.ts`: one Points draw, hidden with no puffs alive. Lit by the sky, the Christmas lights and the room, plus a
+  soffit downlight term worked out in `christmas.ts` (without it the breath was invisible at night). Opacity: `emit()` in `breathPuffs.ts`.
+- `dog.getNose(pos, dir)` is new. `xmas.update` takes the soffit level as a fifth argument.
 
-**Gotchas:** in three r187 `vColor` is a vec4 in the fragment shader (use `diffuseColor.rgb`). `THREE.MathUtils.smoothstep`
-takes `(x, min, max)` and does not work with min > max; the one in `mathUtil.ts` takes `(e0, e1, x)` and does. The liriope perches
-are leaf tops read off the generated plants, so they must be measured again if the clumps in `environment.ts` change (or its `rng`
-draws before them); `/tmp/tj40/lir.json` prints them. Parallel tool calls race: don't read a picture in the same batch that makes it.
-
-**Checked:** 147/147 tests (new: `tests/butterflies.test.ts`), `tsc`, build. In headless Chrome on High: every species flying and
-sitting, close up; they leave in rain and at golden hour and don't come at Christmas; no GL errors. On Low: they hold still while
-photo mode is paused; no GL errors. GPU time with them shown / hidden (winter, one butterfly): 5.50, 5.43 / 5.36, 5.44 ms, no
-difference above the noise; 3 to 6 more draw calls.
-**Not checked:** the motion itself, by eye (only stills and the simulated paths); GPU time with three about; a real laptop or
-phone; the user's opinion.
+**Checked:** 150/150 tests (new: `tests/breath.test.ts`), `tsc`, build. Headless Chrome on High: visible by day and at night with him
+sitting on the step, no GL error, gone after switching the mode off.
+**Not checked:** the motion by eye; a bark's puff (the bark still was taken without confirming that he barked, and shows no clear
+puff); after a run in the browser; Low quality; GPU time; the user's opinion.
 
 **Next, in the recommended order:**
-1. **The user's review**, since most of what is left waits on it: session 20's dog movement (`8c1c554`), and listening to session
-   35's audio (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`), the barks
-   timed with the animation, and thunder (session 24).
-2. After the movement review, anything in the dog modules: sheltering inside, whistle, tug, breath vapour, snow on his back,
-   watching a butterfly (feed him `flight.flyers` the way `dog.setLeaf` gets the leaf). When he can walk inside, give the floor
-   its own paw-step sound (`footfall`).
-3. Without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit.
-4. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
-5. A dragonfly in spring and fall: clear wings (needs a transparent material), straight darts and hovering, perching on the liriope.
+1. **Snow dusting on his back**, the other half of the same `TODO.md` item. Designed, no code written:
+   - State: `coat` 0..1 in `christmas.ts`, about 45 s out in the open to fill (`amt.fall`, `snowOpenness` at his body), slower while he
+     runs, melting over about 150 s under the roof and 8 s once the mode is off (include it in `fadedOut` / `active`). While he shakes:
+     `coat *= exp(-2.3 * dt * dog.shakeAmount)`. Scale the `snowfall.spray` count in `main.ts` `onShake` by it.
+   - Shader: `tjSnow` is full, so add a `snowCoatState` array to `snowUniforms.ts` and a uniform next to `tjSnow` in `installSnowShader`.
+     Behind `TJ_XMAS` and a new define `TJ_SNOW_COAT` (mark the materials where `main.ts` calls `markWetCoat`), mix `diffuseColor` to
+     `SNOW_ALBEDO` in `SNOW_APPLY`. Use the **rest pose** (attributes `position` and `normal.y`, passed as a varying from the `common`
+     and `project_vertex` chunks), so that it stays put on the coat as he moves. Guard hairs are instanced: their rest position
+     is `hairRoot`, not `position`. Clumps from `tjSnowNoise`, more on the strand tips (`vFurH`, `vCardTip`), about half as much on the head.
+   - Shake when he gets home: `rain.ts` calls `dog.setCoatWet` every frame, so keep wet and snow apart in `dog.ts` and pass
+     `max(wet, 0.5 * snow)` to `behavior.setCoatWet` (it shakes above 0.3). No change in `dogBehavior.ts`.
+2. **The user's review:** session 20's dog movement (`8c1c554`), and listening to session 35's audio (`M`, Interior view, doors open
+   and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`), the barks timed with the animation, and thunder (session 24).
+3. After the movement review, anything that changes how he moves: sheltering inside, whistle, tug, watching a butterfly (feed him
+   `flight.flyers` the way `dog.setLeaf` gets the leaf). When he can walk inside, give the floor its own paw-step sound (`footfall`).
+4. Without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit; the AO
+   teeth on the baseboard and mat edges (session 23); a dragonfly in spring and fall.
 
 **Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
-`scenery` string in `main.ts`, or the still won't restart. (The butterflies don't move while paused, so they aren't in it.)
+`scenery` string in `main.ts`, or the still won't restart. (The breath doesn't move while paused, so it isn't in it.)
 
-**Scratch tooling:** `/tmp/tj40/`: `gen.py` writes `a.json` (each season, flying and sitting), `genb.py` `b.json` (GPU on / off, rain,
-golden hour, Christmas; takes over 2 minutes, run it in the background), `d.json` (paused). Run with
-`OUT=/tmp/tj40/new PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
-Contact sheets: `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program**: use
-another port (5197 worked) for an A/B worktree, and check that it serves the page first. Importing a module in the page can give a
-second copy: change shared uniforms through `__tj.renderer.properties.get(material).uniforms`.
+**Scratch tooling:** `/tmp/tj41/a.json` (breath close-ups by day, barking, at night, then the mode off). Run with
+`OUT=/tmp/tj41/new PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
+Contact sheets: `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't
+read a picture in the same batch of tool calls that makes it.
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 

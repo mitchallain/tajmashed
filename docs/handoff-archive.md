@@ -3,6 +3,64 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 2, session 10/10 (session 40) — 2026-12-29 — butterflies (last session of this loop)
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
+`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long, and printing §5 costs a lot of context; grep them when needed).
+
+**Commits this session:** `a1f8a86` butterflies, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011` seasons,
+`ddb75b2` portraits, `a5c0881` small-screen UI, `db4c8c8` shed acoustics, `e007f00` door leak, `f925863` refined stills,
+`54950d4` room light in the yard, `121135a` shadows in it. (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done:** butterflies over the front lawn on dry, sunny afternoons:
+- `src/scene/butterflyFlight.ts` (pure): the flight and the states `away → fly ⇄ perch → leave`. `CAST` says who is about in
+  each season: winter a lone cloudless sulphur, spring a tiger swallowtail and two sulphurs, fall two gulf fritillaries and a
+  sulphur. The first arrives 3–7 s after loading. They leave when `sunny` drops to 0.5 (about time 0.42), in rain, or with
+  Christmas weather or snow cover. `flightMinZ(x)` keeps them clear of the steps and the doors' swing. They fly up and away
+  from the pup (0.75 m) and the ball (0.3 m), the `threats`.
+- `src/scene/butterflies.ts`: two wings and a body per butterfly, coloured per vertex; about 1.25 x life size. The patterns are
+  the `paint` functions. A little sunlight comes through the wings (`onBeforeCompile`).
+- Always on, no button. `__tj.butterflies.flight.summon()` brings in the ones that are away; `.flight.flyers` has their states.
+
+**Gotchas:** in three r187 `vColor` is a vec4 in the fragment shader (use `diffuseColor.rgb`). `THREE.MathUtils.smoothstep`
+takes `(x, min, max)` and does not work with min > max; the one in `mathUtil.ts` takes `(e0, e1, x)` and does. The liriope perches
+are leaf tops read off the generated plants, so they must be measured again if the clumps in `environment.ts` change (or its `rng`
+draws before them); `/tmp/tj40/lir.json` prints them. Parallel tool calls race: don't read a picture in the same batch that makes it.
+
+**Checked:** 147/147 tests (new: `tests/butterflies.test.ts`), `tsc`, build. In headless Chrome on High: every species flying and
+sitting, close up; they leave in rain and at golden hour and don't come at Christmas; no GL errors. On Low: they hold still while
+photo mode is paused; no GL errors. GPU time with them shown / hidden (winter, one butterfly): 5.50, 5.43 / 5.36, 5.44 ms, no
+difference above the noise; 3 to 6 more draw calls.
+**Not checked:** the motion itself, by eye (only stills and the simulated paths); GPU time with three about; a real laptop or
+phone; the user's opinion.
+
+**Next, in the recommended order:**
+1. **The user's review**, since most of what is left waits on it: session 20's dog movement (`8c1c554`), and listening to session
+   35's audio (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`), the barks
+   timed with the animation, and thunder (session 24).
+2. After the movement review, anything in the dog modules: sheltering inside, whistle, tug, breath vapour, snow on his back,
+   watching a butterfly (feed him `flight.flyers` the way `dog.setLeaf` gets the leaf). When he can walk inside, give the floor
+   its own paw-step sound (`footfall`).
+3. Without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit.
+4. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
+5. A dragonfly in spring and fall: clear wings (needs a transparent material), straight darts and hovering, perching on the liriope.
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart. (The butterflies don't move while paused, so they aren't in it.)
+
+**Scratch tooling:** `/tmp/tj40/`: `gen.py` writes `a.json` (each season, flying and sitting), `genb.py` `b.json` (GPU on / off, rain,
+golden hour, Christmas; takes over 2 minutes, run it in the background), `d.json` (paused). Run with
+`OUT=/tmp/tj40/new PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
+Contact sheets: `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program**: use
+another port (5197 worked) for an A/B worktree, and check that it serves the page first. Importing a module in the page can give a
+second copy: change shared uniforms through `__tj.renderer.properties.get(material).uniforms`.
+
 ### Loop 2, session 9/10 (session 39) — 2026-12-29 — shadows in the light from the shed
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to

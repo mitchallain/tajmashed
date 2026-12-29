@@ -15,6 +15,8 @@
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off
+  - [x] Breath vapor in Christmas mode: slow at rest, quick after a run, a burst with each bark (`6241456`)
+  - [ ] Snow dusting on his back (designed in `HANDOFF.md`)
   - [x] Warm light from the doorway and window on the snow, and on the lawn on any night; the doors shade it as they swing (`54950d4`)
   - [x] Tuck, the ball and the snowman cast shadows in that light (`121135a`)
 - [ ] More dog behaviours & interactions
