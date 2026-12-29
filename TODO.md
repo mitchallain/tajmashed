@@ -18,7 +18,9 @@
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
 - [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
   - Snow with paw prints is done as Christmas mode (`C`)
-  - Not started; what blooms and drops when, and a design in three slices, are in `HANDOFF.md` (session 29). Live oaks drop their leaves in spring, pecans in fall
+  - [x] Season switch (`S`): spring and fall lawn, background trees that turn, no camellias in fall (`31f370f`)
+  - Pecan leaves: out in spring, yellowing and dropping in fall (it's bare all year now)
+  - On the ground: pecan leaves in fall, live oak leaves in spring, more spring camellias, clover; design in `HANDOFF.md` (session 29)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)

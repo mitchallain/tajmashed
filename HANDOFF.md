@@ -5,7 +5,50 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 9/10 (session 29) — 2026-12-28 — seasons researched, no code written
+### Loop session 10/10 (session 30) — 2026-12-28 — seasons, slice 1 (switch and colours)
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it. This was the loop's last
+session; the goal is **not** finished, `TODO.md` still has open items.
+
+**Commits this session:** `31f370f` seasons slice 1, plus this docs commit. (Earlier in the loop: see
+sessions 21–29 below. `8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done (`31f370f`):** winter (the photo, default) → spring → fall with `S` or the corner button.
+- `src/scene/season.ts` holds the state and the 4 s easing; `environment.setSeason`. The eased amounts are
+  `ENV_UNIFORMS.uSeason` (x spring, y fall), so nothing recompiles. `localStorage`
+  `tajmashed.season.v1`; `?season=` for one visit (it beats a remembered Christmas, not `?xmas=on`).
+- Christmas switches to winter, and choosing spring or fall switches Christmas off. Turning Christmas
+  off does not bring the earlier season back. Rain goes with any season.
+- Lawn: `tjSeasonGrass` in `GLSL_NOISE` (`noise.ts`). Any material that includes `GLSL_NOISE` must be given
+  `uSeason`.
+- Trees: every leaf card has an `aFall` attribute (linear colour, alpha 0 = evergreen), from
+  `CardInstance.fall` / `fallColors`. Four background trees turn (`bgFall` in `environment.ts`, by
+  seed). The backdrop ring turns in patches of noise. Spring brightens about half of all cards.
+- Fall hides the camellias on the shrub and the lawn, and `setBloomsOnLawn` (`yard.ts`) drops those sniff spots.
+
+**Checked:** 106/106 tests, `tsc` and build clean. Headless at High: each season, rain in fall, Christmas
+from fall, spring from Christmas; fall at Low in a 560 px window; no GL errors or exceptions. Winter looks
+the same as `fa5393b` by eye (front view, no pixel diff). GPU at High, front view, all seasons: 1.152–1.174 ms
+vs 1.140–1.157 ms before, about 1 % more, in winter too. **Not checked:** Medium and Ultra, night and
+golden hour in spring and fall, GPU cost at Low, the change-over in motion, the sniff spots in a live run.
+
+**Known gaps:** the pecan is bare in every season, which is wrong for spring and fall. The live oak hardly
+shows its spring flush because it stands in shade.
+
+**Next, in the recommended order:**
+1. Seasons slices 2 (pecan leaves) and 3 (ground), designed in session 29 below. For slice 2, put the
+   leaf-out threshold in an attribute of all foliage rather than a define, so no new program is needed.
+2. Photo-mode framing shortcut.
+3. The dotted sunlit line on the open left door leaf, and AO polish: see sessions 28 and 23.
+4. After the user has reviewed session 20's movement: anything in the dog modules. The bark item and
+   the thunder level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj30/`: `s.json` (seasons), `m.json` (keys and mode switches) for
+`/tmp/tjnew/run.mjs`; `g.js` (GPU per season) for `/tmp/tjprof/evalfile.mjs`. 5180 was serving.
+
+### Loop session 9/10 (session 29) — 2026-12-28 — seasons researched, no code written (superseded "Next" list; slice 1 is done)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
