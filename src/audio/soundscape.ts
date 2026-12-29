@@ -1,15 +1,15 @@
 import * as THREE from 'three';
-import { valueNoise2 } from '../scene/noise';
 import { SHED } from '../scene/dimensions';
 import type { SurfaceKind } from '../scene/yard';
 import type { BallImpactSurface } from '../scene/ball';
 import { barkPlay, growlPlay, yawnPlay, type VocalPlay } from './vocalClips';
+import { sampleWind } from './wind';
 
 /** The pup's recorded voice (barks, yawn, growl; see vocalClips.ts), fetched on the first enable. */
 const VOCALS_URL = new URL('./tuck-vocals.mp3', import.meta.url).href;
 
 // Procedural backyard soundscape (Web Audio; the only samples are the pup's voice, vocalClips.ts):
-// - Ambience: wind that follows the same travelling gusts as the grass shader, leaf rustle,
+// - Ambience: a soft, slowly drifting breeze and canopy leaf rustle (wind.ts),
 //   songbirds in the trees by day (cardinal, Carolina wren, chickadee, titmouse phrases) and
 //   field crickets plus a distant chorus at night.
 // - Events, placed in 3D around the camera: ball bounces (lawn / brick / step / wall / dog), paw
@@ -104,9 +104,6 @@ const BARK_LEVEL = 0.4;
 /** Peak levels of the yawn and the play growl at EVENT_REF. */
 const YAWN_LEVEL = 0.12;
 const GROWL_LEVEL = 0.2;
-/** Level of the wind bed (pink noise); 0.75 ≈ −2.5 dB after the first listen (it was too loud). */
-const WIND_LEVEL = 0.75;
-const WIND_DIR = new THREE.Vector2(1, 0.35).normalize();
 /** Rain mode: where water drips off the side eaves (x, the drip's y, z range) and the roof's centre. */
 const DRIP_X = SHED.halfW + SHED.sideOverhang + 0.03;
 const DRIP_Z: [number, number] = [-SHED.halfD - SHED.backOverhang, SHED.halfD + SHED.frontOverhang];
@@ -173,6 +170,7 @@ export function createSoundscape(): Soundscape {
   let windGain: GainNode;
   let windFilter: BiquadFilterNode;
   let leafGain: GainNode;
+  let leafFilter: BiquadFilterNode;
   let cricketBus: GainNode;
   let chorusGain: GainNode;
   let birdBus: GainNode;
@@ -384,9 +382,9 @@ export function createSoundscape(): Soundscape {
     outdoor = c.createGain();
     outdoor.connect(muffle).connect(master);
 
-    // Noise: 3 s of white noise (stereo, decorrelated channels) and a pink copy for the wind
+    // Noise: 3 s of white noise (stereo, decorrelated channels) and a 6 s pink copy for the breeze
     white = c.createBuffer(2, rate * 3, rate);
-    const pink = c.createBuffer(2, rate * 4, rate);
+    const pink = c.createBuffer(2, rate * 6, rate);
     for (let ch = 0; ch < 2; ch++) {
       const w = white.getChannelData(ch);
       for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
@@ -437,28 +435,35 @@ export function createSoundscape(): Soundscape {
       for (let i = 0; i < len; i++) out[i] /= peak;
     }
 
-    // Wind: pink noise, low-passed by gust strength
+    // Wind: warm pink-noise air bed (high-passed to stay clean, gently low-passed)
     const wind = c.createBufferSource();
     wind.buffer = pink;
     wind.loop = true;
+    const windHp = c.createBiquadFilter();
+    windHp.type = 'highpass';
+    windHp.frequency.value = 70;
+    windHp.Q.value = 0.5;
     windFilter = c.createBiquadFilter();
     windFilter.type = 'lowpass';
-    windFilter.frequency.value = 400;
+    windFilter.frequency.value = 250;
+    windFilter.Q.value = 0.5;
     windGain = c.createGain();
     windGain.gain.value = 0;
-    wind.connect(windFilter).connect(windGain).connect(outdoor);
+    wind.connect(windHp).connect(windFilter).connect(windGain).connect(outdoor);
     wind.start();
 
-    // Leaves: bright band of white noise with a flutter
-    const leaves = noiseSource(true);
-    const leafFilter = c.createBiquadFilter();
+    // Leaves: soft canopy rustle from pink noise (rolls off naturally without harsh white-noise hiss)
+    const leaves = c.createBufferSource();
+    leaves.buffer = pink;
+    leaves.loop = true;
+    leafFilter = c.createBiquadFilter();
     leafFilter.type = 'bandpass';
-    leafFilter.frequency.value = 4200;
-    leafFilter.Q.value = 0.55;
+    leafFilter.frequency.value = 3350;
+    leafFilter.Q.value = 1.0;
     leafGain = c.createGain();
     leafGain.gain.value = 0;
     leaves.connect(leafFilter).connect(leafGain).connect(outdoor);
-    leaves.start(0, 0.7);
+    leaves.start(0, 2.7);
 
     birdBus = c.createGain();
     birdBus.gain.value = 0;
@@ -714,14 +719,13 @@ export function createSoundscape(): Soundscape {
       muffle.frequency.setTargetAtTime(20000 * Math.pow(700 / 20000, m), now, 0.15);
       outdoor.gain.setTargetAtTime(1 - 0.45 * m, now, 0.15);
 
-      // Wind: the grass shader's travelling gust field, sampled at the listener
-      const tw = f.elapsed * 0.9;
-      const gust = valueNoise2(camPos.x * 0.22 - WIND_DIR.x * tw, camPos.z * 0.22 - WIND_DIR.y * tw);
-      const wind = 0.12 + gust * gust * 0.75;
-      windGain.gain.setTargetAtTime((0.035 + wind * 0.15) * WIND_LEVEL * (1 - 0.35 * snow), now, 0.3);
-      windFilter.frequency.setTargetAtTime((240 + wind * 650) * (1 - 0.35 * snow), now, 0.3);
-      flutter += (0.55 + Math.random() * 0.45 - flutter) * Math.min(1, dt * 7);
-      leafGain.gain.setTargetAtTime(wind * wind * 0.16 * flutter * (1 - 0.6 * snow), now, 0.08);
+      // Wind & canopy leaves: slow, decorrelated multi-octave drift (see wind.ts)
+      const w = sampleWind(f.elapsed, camPos.x, camPos.z, snow);
+      windGain.gain.setTargetAtTime(w.windGain, now, 1.2);
+      windFilter.frequency.setTargetAtTime(w.windCutoff, now, 1.2);
+      flutter += (0.86 + Math.random() * 0.14 - flutter) * Math.min(1, dt * 4);
+      leafGain.gain.setTargetAtTime(w.leafGain * flutter, now, 0.7);
+      leafFilter.frequency.setTargetAtTime(w.leafCutoff, now, 0.7);
 
       // Rain: inside the shed the metal roof drums right overhead (and the yard is muffled, see above)
       const roofNear = inside ? 3.2 - 1.6 * f.doorSwing : 1;

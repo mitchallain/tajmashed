@@ -3,8 +3,6 @@
 - [ ] need barking sound effects timed with bark animation
 - [ ] The flowers in the yard are cute but unrealistic for South Louisiana this time of year
 - [ ] need to refine the interior slightly
-- [ ] wind sounds too much like waves (volume changes are too extreme) - and in general wind is too loud
-  - Only the level was lowered so far (~25 % quieter, `52758a0`); the gusts' swell is untouched
 
 ## Feature Ideas
 
@@ -17,6 +15,8 @@
 
 ## Closed Todos
 
+- [x] wind sounds too much like waves (volume changes are too extreme) - and in general wind is too loud
+  - Replaced the ~3 s single-octave grass-gust surge and white-noise leaf swells with slow, decorrelated 3-octave `fbm2` drift (`src/audio/wind.ts`), quieter warm air bed (`70–310 Hz`) and pink-noise canopy rustle (`3.1–3.6 kHz`)
 - [x] the pup cam doesn't actually follow him as he moves
   - The pup camera rides along with him (orbit / zoom stay relative to him), keeps out of the shed and fences, and swings round when the shed would hide him
 - [x] the transparency of the fur looks a bit strange up close
