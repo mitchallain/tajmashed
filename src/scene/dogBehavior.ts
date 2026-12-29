@@ -544,10 +544,18 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     shakeWeight: 0,
   };
   // Shed visit (SHED_VISIT): up the steps, over the sill, turn on the mat, sit; and back out
-  let visitPhase: 'go' | 'climb' | 'up' | 'face' | 'in' | 'rest' | 'turn' | 'out' | 'off' = 'go';
+  let visitPhase: 'go' | 'climb' | 'up' | 'face' | 'in' | 'rest' | 'shake' | 'turn' | 'out' | 'leap' | 'off' = 'go';
   let visitLeft = 0;
+  /** Sitting this long at a stretch undisturbed, he lies down (Infinity: not this visit). */
+  let visitLieAfter = Infinity;
+  let visitCalm = 0;
+  /** Seconds since he lay down (-1 = sitting). */
+  let visitLieT = -1;
+  let visitShaken = false;
   /** Wanted outside: come straight back out. */
   let visitLeave = false;
+  /** ...and in a hurry (a ball, a whistle): spring from the mat to the step instead of walking. */
+  let visitRush = false;
   /** The ball was let go of meanwhile: chase it once down. */
   let visitThrow = false;
   /** The doors should close once he's clear (doorsOpen stays true until then). */
@@ -581,7 +589,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   /** Up in the doorway or inside: only the visit itself may move him (the yard's shed is solid). */
   const visiting = (): boolean => state === 'SHED_VISIT' && visitPhase !== 'go';
-  const visitFooting = (): boolean => visiting() && visitPhase !== 'climb' && visitPhase !== 'up' && visitPhase !== 'off';
+  const visitFooting = (): boolean => visiting() && !['climb', 'up', 'leap', 'off'].includes(visitPhase);
 
   /** One frame of the straight walk to `to`, facing along it. True on arrival. */
   const shedStep = (to: XZ, dt: number): boolean => {
@@ -1194,7 +1202,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   /** Only on the ground. Finish a catch or a shake first; don't interrupt a stair climb. */
   const answerCall = (): void => {
     if (visiting()) {
-      visitLeave = true;
+      visitLeave = visitRush = true;
       return;
     }
     if (!calledTo || state === 'CALLED' || state === 'CHASING' || state === 'LEAP_OFF_STOOP' || shakeT >= 0) return;
@@ -1267,8 +1275,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       boredFor = 0;
       if (kind === 'shed') {
         visitPhase = 'go';
-        visitLeave = visitThrow = visitClose = false;
+        visitLeave = visitRush = visitThrow = visitClose = visitShaken = false;
+        visitLieT = -1;
         visitLeft = 14 + rng() * 10;
+        visitCalm = 0;
+        visitLieAfter = Infinity;
+        if (rng() < 0.6) {
+          visitLieAfter = 5 + rng() * 3;
+          visitLeft += 16;
+        }
         enter('SHED_VISIT');
         return true;
       }
@@ -1483,7 +1498,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       ignoredFor = 0;
       boredFor = 0;
       if (visiting()) {
-        visitLeave = true;
+        visitLeave = visitRush = true;
         visitThrow = false;
         return;
       }
@@ -1513,7 +1528,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       ignoredFor = 0;
       boredFor = 0;
       if (visiting()) {
-        visitLeave = visitThrow = true;
+        visitLeave = visitRush = visitThrow = true;
         return;
       }
       if (carrying) return;
@@ -2722,8 +2737,25 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             case 'rest': {
               speed = 0;
               const err = visitLeave ? 1 : turnToward(SHED_REST_YAW, 1.7, dt);
-              if (err < 0.04) sitting = true;
-              cmd.sitWeight = sitting && !visitLeave ? 1 : 0;
+              if (err < 0.04 && !sitting) {
+                if (coatWet > WET_SHAKE && !visitShaken) {
+                  // In out of the wet: shake it off on the mat before sitting down
+                  visitPhase = 'shake';
+                  visitShaken = true;
+                  shakeT = 0;
+                  break;
+                }
+                sitting = true;
+              }
+              if (sitting) visitCalm = petting || attentionLeft > 0 ? Math.min(visitCalm, visitLieAfter - 2) : visitCalm + dt;
+              if (visitLieT >= 0) visitLieT += dt;
+              else if (visitCalm > visitLieAfter) visitLieT = 0;
+              if (!visitLeave) {
+                // The sit gives way as fast as the lie comes in (the gait eases them at 5/s and 2.4/s):
+                // straight down from the sit, without rising between the two
+                cmd.lieWeight = visitLieT >= 0 ? 1 : 0;
+                cmd.sitWeight = visitLieT >= 0 ? 0.52 * Math.exp(-2.4 * visitLieT) : sitting ? 1 : 0;
+              }
               glanceTimer -= dt;
               if (glanceTimer <= 0) {
                 glanceTimer = 2 + rng() * 3.5;
@@ -2736,10 +2768,33 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               if (visitLeave) visitPhase = 'turn';
               break;
             }
+            case 'shake':
+              speed = 0;
+              shakeT += dt;
+              cmd.shakeWeight = shakeEnvelope(shakeT / SHAKE_DUR);
+              cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.35, position.z + fwdZ() * 2);
+              if (visitRush || shakeT > SHAKE_DUR + 0.2) {
+                shakeT = -1;
+                visitPhase = 'rest';
+              }
+              break;
             case 'turn':
-              if (turnToward(outYaw, 2.4, dt) < 0.01 && mobility > 0.95) visitPhase = 'out';
+              if (visitRush) {
+                if (turnToward(outYaw, 4, dt) < 0.25 && mobility > 0.9) {
+                  visitPhase = 'leap';
+                  startJump(cb, spot.set(STEP_POS.x, STEP_POS.y, STEP_POS.z), position.y + 0.13, 0.44, null);
+                }
+              } else if (turnToward(outYaw, 2.4, dt) < 0.01 && mobility > 0.95) visitPhase = 'out';
+              break;
+            case 'leap':
+              visitPhase = 'off';
               break;
             case 'out':
+              // (hurried up before he's properly under way)
+              if (visitRush && position.z < DOOR_MAT.z + 0.1) {
+                visitPhase = 'turn';
+                break;
+              }
               if (shedStep(STEP_POS, dt)) visitPhase = 'off';
               break;
             case 'off':

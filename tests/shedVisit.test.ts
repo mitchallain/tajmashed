@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type BehaviorCallbacks } from '../src/scene/dogBehavior.ts';
-import { createDogGaitEngine } from '../src/scene/dogGait.ts';
+import { createDogGaitEngine, type GaitCommand } from '../src/scene/dogGait.ts';
 import { createDogSkeleton } from '../src/scene/dogSkeleton.ts';
 import { DOOR_MAT } from '../src/scene/interiorLayout.ts';
 import { ASIDE_POS, STEP_POS, canWalkInShed, getShedSurface } from '../src/scene/yard.ts';
@@ -26,6 +26,7 @@ function rig(seed = 11, dt = 1 / 60) {
   const phases: string[] = [];
   const prev = new THREE.Vector3().copy(beh.position);
   let t = 0;
+  let last: GaitCommand | null = null;
   const run = (seconds: number, until: () => boolean = () => false): boolean => {
     for (let i = 0; i < seconds / dt; i++) {
       const cmd = beh.update(dt, t, ball, gait.isJumping, CAM, cb, gait.poseWeight);
@@ -47,13 +48,14 @@ function rig(seed = 11, dt = 1 / 60) {
       }
       const a = beh.activity;
       if (a.startsWith('shed:') && phases.at(-1) !== a.slice(5)) phases.push(a.slice(5));
+      last = cmd;
       if (until()) return true;
     }
     return false;
   };
   beh.setDoorsOpen(true);
   assert.ok(run(20, () => beh.state === 'IDLE_STOOP'));
-  return { beh, ball, phases, run };
+  return { beh, ball, phases, run, cmd: () => last!, pose: () => gait.poseWeight, time: () => t };
 }
 
 describe('A visit to the shed (started by hand only)', () => {
@@ -115,5 +117,74 @@ describe('A visit to the shed (started by hand only)', () => {
       assert.ok(run(12, () => beh.state === want), `${kind}: ${beh.state} ${beh.activity}`);
       assert.ok(beh.position.z > 2.5);
     }
+  });
+
+  it('springs over the sill for a thrown ball, and is after it within 3 s even lying down', () => {
+    for (const lying of [false, true]) {
+      let checked = 0;
+      for (let seed = 1; seed <= 8; seed++) {
+        const { beh, ball, phases, run, cmd, time } = rig(seed);
+        beh.startActivity('shed');
+        assert.ok(run(30, () => beh.activity === 'shed:rest' && cmd().sitWeight > 0));
+        if (!run(9, () => !lying || cmd().lieWeight! > 0) || (!lying && run(2, () => cmd().lieWeight! > 0))) continue;
+        run(lying ? 2 : 0);
+        ball.pos.set(2, 0.068, 6);
+        beh.onBallReleased(ball.pos);
+        const t0 = time();
+        assert.ok(run(5, () => beh.state === 'CHASING'), beh.activity);
+        assert.ok(time() - t0 < 3, `took ${(time() - t0).toFixed(2)} s`);
+        assert.equal(phases.slice(-3).join(), 'turn,leap,off');
+        checked++;
+      }
+      assert.ok(checked > 1, `${checked} visits lying ${lying}`);
+    }
+  });
+
+  it('walks out at his own pace when nobody wants him', () => {
+    const { beh, phases, run } = rig();
+    beh.startActivity('shed');
+    assert.ok(run(90, () => beh.state === 'IDLE_STOOP' && phases.length > 1));
+    assert.ok(phases.includes('out') && !phases.includes('leap'));
+  });
+
+  it('shakes once on the mat when he comes in wet, then sits', () => {
+    const { beh, phases, run, cmd } = rig();
+    beh.startActivity('shed');
+    beh.setCoatWet(0.9);
+    assert.ok(run(30, () => beh.activity === 'shed:shake'));
+    let shook = 0;
+    assert.ok(run(4, () => ((shook = Math.max(shook, cmd().shakeWeight ?? 0)), beh.activity === 'shed:rest')));
+    assert.ok(shook > 0.95);
+    assert.ok(run(1, () => cmd().sitWeight === 1));
+    beh.setCoatWet(0);
+    run(60, () => beh.activity === 'shed:out');
+    assert.equal(phases.filter((p) => p === 'shake').length, 1);
+  });
+
+  it('breaks off the shake for a ball', () => {
+    const { beh, ball, run } = rig();
+    beh.startActivity('shed');
+    beh.setCoatWet(0.9);
+    assert.ok(run(30, () => beh.activity === 'shed:shake'));
+    run(0.4);
+    beh.onBallReleased(ball.pos);
+    assert.ok(run(0.1, () => beh.activity === 'shed:turn'));
+  });
+
+  it('lies down straight from the sit, and gets up to leave', () => {
+    let lay = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      const { beh, run, cmd, pose } = rig(seed);
+      beh.startActivity('shed');
+      assert.ok(run(30, () => beh.activity === 'shed:rest'));
+      if (!run(40, () => (cmd().lieWeight ?? 0) > 0 || beh.activity !== 'shed:rest') || !cmd().lieWeight) continue;
+      lay++;
+      let low = 1;
+      run(2, () => ((low = Math.min(low, pose())), false));
+      assert.ok(low > 0.45, `half standing on the way down: ${low}`);
+      assert.ok(beh.canPet);
+      assert.ok(run(60, () => beh.state === 'IDLE_STOOP'));
+    }
+    assert.ok(lay >= 2 && lay < 8, `${lay}/8 visits lying down`);
   });
 });

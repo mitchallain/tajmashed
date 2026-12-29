@@ -114,6 +114,12 @@ top one) → `face` → `in` (straight to `DOOR_MAT` at 0.3 m/s) → `rest` (sit
 → `turn` → `out` → `off` (hops down between the leaves). `shedFooting` is on from `face` to `out`;
 the hops land on the yard's ground, so it's off for them.
 
+- `shake`: in with a coat wetter than `WET_SHAKE` (rain or snow), he shakes once on the mat before sitting.
+- Lying down: on ~60 % of visits, after 5-8 s undisturbed, and those visits last 16 s longer. The sit is
+  released as fast as the gait eases the lie in, so he goes straight down without half standing.
+- `leap`: a ball or a whistle (`visitRush`) makes him spring from the mat to the top step instead of
+  walking `out`. After a thrown ball in ~1.5 s, sitting or lying. Closing doors and an ordinary end still walk.
+
 From the first hop until he's back down nothing else may move him: the yard's shed is solid and its
 collision would throw him out through the wall. A ball picked up or thrown, a whistle or closing doors
 only bring him out (he turns on the mat, never on the sill), then take effect. `holdsDoors` tells
