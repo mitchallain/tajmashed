@@ -2371,3 +2371,64 @@ rain), all of which would need baking or rewriting. (Counted live; the library i
 **Scratch tooling:** `/tmp/tj36/`: `lib.js` (`__v(pos, target, fov)` view helper), `c.json` (door views) for
 `OUT=/tmp/tj36 PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs <url> <steps>`; `/tmp/tj23/grid.py <dir> <out> names…` makes contact
 sheets. Audio tools: session 35 in the archive. 5180 was serving.
+
+### Loop 3, session 10/20 (session 50) — 2026-12-29 — paw footing over the sill
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens),
+`main.ts`, `environment.ts`, `trees.ts`, `dog.ts`, `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`,
+`TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
+
+**Commits:** started session 10 at `1f94ce0`; `9fc32d7` shed footing, tests and docs, plus this handoff /
+TODO commit. Earlier this loop: `6241456` breath, `13cb854` hat fix, `adc34fd` snowy coat, `f0825d5`
+whistle, `259e5df` falling petals, `ac6aad6` watching a butterfly, `99851e3` indoor walk geometry,
+`8d8ec58` doorway follow camera, `8785438` paw sounds, `4c26506` indoor portraits. No deploy.
+(A quota limit interrupted this session partway; nothing was lost.)
+
+**Done: opt-in paw placement, scripted walks only.** `gait.setShedFooting(true)` (`dogGait.ts`) and
+`placePawInShed` (`yard.ts`): paws land on tread, sill, planks and mat, both ways STEP_POS ↔ DOOR_MAT.
+Nothing in the app calls it. Details in `docs/ball-fetch-and-gaits.md`, Indoor walk geometry.
+- A paw commits to its landing spot at `SHED_COMMIT` (0.35) of the swing. Later: the choice flips
+  across the riser and the paw snaps (up to 8 m/s). Earlier: bad first strides at 0.45+ m/s.
+- **Cross at ~0.3 m/s.** There, planted pads stay within ~1 cm of the surface. At 0.45–0.6 m/s some
+  trailing pads lift 1.5–4 cm while still "planted" (leg reach), and one-frame snaps remain.
+- The body's height is eased over the sill (was an ~11 mm jump in one frame).
+
+**Checked:** 194/194 tests (5 new: in, out, turning on the mat, off by default, landing spots; crossings
+at 120 / 60 / 20 fps × 12 start timings), `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`,
+`npm run build` (usual chunk warning). With the option off, bone matrices hash the same as `1f94ce0`
+over 9,600 mixed frames (`/tmp/tj50/same.ts <root>`). Numeric probe: `/tmp/tj50/probe.ts` (`FLAT=1` =
+lawn control). **Not looked at in a browser**: no pictures of the crossing yet, and toe / fur clipping
+at the riser hasn't been judged by eye.
+
+**Found, not fixed (live, older than this loop's work):** standing on the top step facing the *doors*,
+his hind paws re-step forever: their rest spots hang off the tread's front, `groundStep` clamps the
+landing, and the idle check still sees > 4.5 cm. Reproduce: `/tmp/tj50/off.ts <root>`. The shed
+footing avoids it by comparing with the clamped spot; the same one-line fix in the idle branch
+would change live movement, so it waits for the review below. How often play gets there is unknown.
+
+**Next recommended unit: look at the crossing in Chrome, then script it.**
+- Expose the option on the dog controller for debugging only, drive a 0.3 m/s root STEP_POS → DOOR_MAT
+  and back with the doors fully open, and shoot it from the side (cam=interior and Pup). Check toes at
+  the riser, belly over the sill, camera handover and paw sounds on the real crossing.
+- Then a deliberate enter / leave path for the AI behind its own opt-in: height from `getShedSurface`,
+  every leg through `canWalkInShed`, turn on the mat, doors held until he's clear. Leave it off
+  in the app until the movement review.
+- Independent fallback: close-up AO teeth on mat and baseboard (archive session 23, scratch
+  `/tmp/tj23/`, compare denoiser settings in `quality.ts` with controls and GPU cost).
+
+**Still outstanding:**
+1. User review of session 20's dog movement (`8c1c554`), and listening to session 35's audio
+   (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`),
+   the barks timed with the animation, and thunder (session 24). Don't mark these reviewed.
+2. After movement review: using the new geometry for shelter, fetching and door handoff,
+   occasional sunny visits; tug, fence sniffing and optionally stalking.
+   Keep movement changes in separate commits. Fence runs at z −6.4, x 11.5 are beyond `YARD_BOUNDS`.
+
+**Open from session 42 (snow on his back):** the shake and the build-up weren't judged by eye in motion, nor GPU time measured. How often
+ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if too rarely, lower `COAT_FILL` in `snowCoat.ts`.

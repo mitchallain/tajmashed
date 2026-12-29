@@ -447,6 +447,8 @@ async function boot(): Promise<void> {
   /** Seconds spent waiting for the pup to clear the door swing, or -1 when not waiting. */
   let doorOpenWait = -1;
   const DOOR_WAIT_MAX = 1.2;
+  /** Waiting for the pup to come out of the shed before closing. */
+  let doorCloseWait = false;
   let interiorManualOverride: boolean | null = null;
   let currentTimeVal: number = TIME_PRESETS.afternoon;
 
@@ -738,7 +740,9 @@ async function boot(): Promise<void> {
     // Opening: if the pup is in a leaf's way (e.g. sitting on the top step) the doors wait until
     // it has hopped aside (see renderFrame)
     doorOpenWait = open && !shed.doorsOpen && dog.inDoorSweep() ? 0 : -1;
-    if (doorOpenWait < 0) shed.setDoorsOpen(open);
+    // Closing: never on the pup in the doorway or inside; he's called out first (see renderFrame)
+    doorCloseWait = !open && dog.holdsDoors;
+    if (doorOpenWait < 0 && !doorCloseWait) shed.setDoorsOpen(open);
     btnDoors.textContent = open ? 'Close doors' : 'Open doors';
     btnDoors.classList.toggle('active', open);
   }
@@ -1599,6 +1603,10 @@ async function boot(): Promise<void> {
         doorOpenWait = -1;
         shed.setDoorsOpen(true);
       }
+    }
+    if (doorCloseWait && !dog.holdsDoors) {
+      doorCloseWait = false;
+      shed.setDoorsOpen(false);
     }
     shed.update(dt);
     ballSnapshot.state = ball.state;

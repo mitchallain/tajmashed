@@ -39,6 +39,7 @@ import type { BallState } from './ball.ts';
 import type { Flyer } from './butterflyFlight.ts';
 import type { GaitCommand, JumpSpec } from './dogGait.ts';
 import { SHED } from './dimensions.ts';
+import { DOOR_MAT } from './interiorLayout.ts';
 import { clamp, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 import {
   ASIDE_POS,
@@ -47,6 +48,8 @@ import {
   TOP_STEP,
   VISIBLE_YARD_BOUNDS,
   YARD_BOUNDS,
+  canWalkInShed,
+  getShedSurface,
   getSniffSpots,
   getStepFrontApproach,
   getYardSurface,
@@ -71,7 +74,8 @@ export type DogBehaviorState =
   | 'WANDERING'
   | 'NAPPING'
   | 'LEAF_CHASE'
-  | 'SNOW_PLAY';
+  | 'SNOW_PLAY'
+  | 'SHED_VISIT';
 
 /** The snowflake the pup is watching (SNOW_PLAY), for drawing it. */
 export interface SnowFlakeSnapshot {
@@ -180,6 +184,10 @@ export interface DogBehaviorController {
   setSnowing(on: boolean): void;
   /** The snowflake being watched in SNOW_PLAY, or null. */
   readonly snowFlake: SnowFlakeSnapshot | null;
+  /** On the walk between the top step and the room: the gait needs `setShedFooting`. */
+  readonly shedFooting: boolean;
+  /** Between or behind the door leaves on a shed visit: keep the doors open until he's hopped down. */
+  readonly holdsDoors: boolean;
   /** It's raining (rain mode): the pup keeps under the roof when left to itself. */
   setRaining(on: boolean): void;
   /** The expression showing right now, e.g. 'bark', 'scratch', 'tilt', 'stalk' ('' if none). */
@@ -209,7 +217,8 @@ export interface DogBehaviorController {
   ): GaitCommand;
 }
 
-export type IdleActivityKind = 'wander' | 'nap' | 'zoomies' | 'snow' | 'shake';
+/** 'shed' (a visit inside, doors fully open) is only ever started by hand: he never picks it himself. */
+export type IdleActivityKind = 'wander' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed';
 /**
  * 'bark' (any time but asleep or carrying), 'tilt', 'flick', 'scratch' / 'scent' / 'yawn' (sitting
  * at rest), 'twitch' (asleep), 'listen' (strolling between stops).
@@ -217,6 +226,13 @@ export type IdleActivityKind = 'wander' | 'nap' | 'zoomies' | 'snow' | 'shake';
 export type ExpressionKind = 'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen';
 
 const DOG_RADIUS = 0.22;
+/** Shed visit: walking pace over the sill (faster, the short legs run out of reach) and body clearance. */
+const SHED_PACE = 0.3;
+const SHED_RADIUS = 0.17;
+/** First landing of the climb to the open doorway, on the low step in line with the walk in. */
+const SHED_CLIMB_X = -0.6;
+/** Sitting on the mat: looking out over the yard, a little toward the clear side of the doorway. */
+const SHED_REST_YAW = 0.12;
 /** A full shake, head to tail (s). */
 const SHAKE_DUR = 1.3;
 /** Mouth distance ahead of the root (m). */
@@ -527,6 +543,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     sniffing: false,
     shakeWeight: 0,
   };
+  // Shed visit (SHED_VISIT): up the steps, over the sill, turn on the mat, sit; and back out
+  let visitPhase: 'go' | 'climb' | 'up' | 'face' | 'in' | 'rest' | 'turn' | 'out' | 'off' = 'go';
+  let visitLeft = 0;
+  /** Wanted outside: come straight back out. */
+  let visitLeave = false;
+  /** The ball was let go of meanwhile: chase it once down. */
+  let visitThrow = false;
+  /** The doors should close once he's clear (doorsOpen stays true until then). */
+  let visitClose = false;
   const look = new THREE.Vector3();
   const tmp = new THREE.Vector3();
   /** Scratch landing / perch spot (startJump copies its target). */
@@ -552,6 +577,28 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     preyT = -1;
     twitchT = -1;
     stalkW = 0;
+  };
+
+  /** Up in the doorway or inside: only the visit itself may move him (the yard's shed is solid). */
+  const visiting = (): boolean => state === 'SHED_VISIT' && visitPhase !== 'go';
+  const visitFooting = (): boolean => visiting() && visitPhase !== 'climb' && visitPhase !== 'up' && visitPhase !== 'off';
+
+  /** One frame of the straight walk to `to`, facing along it. True on arrival. */
+  const shedStep = (to: XZ, dt: number): boolean => {
+    const dx = to.x - position.x;
+    const dz = to.z - position.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.004) {
+      speed = 0;
+      return true;
+    }
+    const want = Math.min(SHED_PACE, Math.sqrt(1.2 * d) + 0.02);
+    speed += clamp(want - speed, -1.5 * dt, 1.2 * dt);
+    const s = Math.min(1, (speed * dt) / d);
+    const x = position.x + dx * s;
+    const z = position.z + dz * s;
+    position.set(x, getShedSurface(x, z)?.y ?? position.y, z);
+    return false;
   };
 
   const home = (): { x: number; y: number; z: number } => (doorsOpen ? (raining ? ASIDE_DRY_POS : ASIDE_POS) : STEP_POS);
@@ -748,7 +795,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   const lyingDown = (): boolean => state === 'NAPPING' && (napPhase === 'down' || napPhase === 'sleep');
   const greeting = (): boolean => state === 'CALLED' && callPhase === 'here';
-  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING' || greeting() || lyingDown()) && jumpLeft <= 0 && !carrying;
+  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING' || greeting() || lyingDown() || (visiting() && visitPhase === 'rest')) && jumpLeft <= 0 && !carrying;
 
   const settle = (): void => {
     if (coatWet > WET_SHAKE) {
@@ -1146,6 +1193,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   /** Only on the ground. Finish a catch or a shake first; don't interrupt a stair climb. */
   const answerCall = (): void => {
+    if (visiting()) {
+      visitLeave = true;
+      return;
+    }
     if (!calledTo || state === 'CALLED' || state === 'CHASING' || state === 'LEAP_OFF_STOOP' || shakeT >= 0) return;
     if (state === 'RETURNING' && onStep(position)) return;
     if (state === 'DROP_BALL' && dropPhase !== 0) return;
@@ -1191,6 +1242,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           return 'snow:' + snowPhase;
         case 'ZOOMIES':
           return freeZoomies ? 'zoomies' : '';
+        case 'SHED_VISIT':
+          return 'shed:' + visitPhase;
         default:
           return '';
       }
@@ -1201,6 +1254,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       idleOn = want;
       boredFor = 0;
       nextIdleAt = want ? rollIdle() : Infinity;
+      if (!want && visiting()) visitLeave = true;
+      else if (!want && state === 'SHED_VISIT') beginReturn(true);
       if (!want && onItsOwn() && jumpLeft <= 0) {
         freeZoomies = false;
         finishOuting();
@@ -1208,7 +1263,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     startActivity(kind: IdleActivityKind) {
       if (state !== 'IDLE_STOOP' || jumpLeft > 0 || carrying) return false;
+      if (kind === 'shed' && (!doorsOpen || !canWalkInShed(STEP_POS, DOOR_MAT, SHED_RADIUS, doorSwing))) return false;
       boredFor = 0;
+      if (kind === 'shed') {
+        visitPhase = 'go';
+        visitLeave = visitThrow = visitClose = false;
+        visitLeft = 14 + rng() * 10;
+        enter('SHED_VISIT');
+        return true;
+      }
       if (kind === 'wander') startWander();
       else if (kind === 'nap') startNap();
       else if (kind === 'snow') startSnowPlay();
@@ -1276,14 +1339,26 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       flakeSnap.active = flake.active;
       return state === 'SNOW_PLAY' && flake.active ? flakeSnap : null;
     },
+    get shedFooting() {
+      return visitFooting();
+    },
+    get holdsDoors() {
+      return visiting();
+    },
     setLeaf(l: LeafSnapshot | null) {
       leaf = l && Number.isFinite(l.pos.x) && Number.isFinite(l.pos.y) && Number.isFinite(l.pos.z) ? l : null;
     },
     setDoorsOpen(open: boolean) {
+      if (visiting()) {
+        // (the caller holds the leaves for him, see holdsDoors)
+        visitClose = !open;
+        if (!open) visitLeave = true;
+        return;
+      }
       if (open === doorsOpen) return;
       doorsOpen = open;
       doorSwing = open ? 1 : 0;
-      if (state === 'IDLE_STOOP') beginReturn(true);
+      if (state === 'IDLE_STOOP' || state === 'SHED_VISIT') beginReturn(true);
       else if (open && state === 'CALLED' && onStep(position) && jumpLeft <= 0) {
         // Clear the door sweep first; resume the call once down on the bricks.
         const to = calledTo;
@@ -1367,6 +1442,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         }
         return;
       }
+      if (visiting()) {
+        excitement = 1;
+        if (expressive && xr() < 0.4) requestBark(1, 0.75);
+        return;
+      }
       if (state === 'WANDERING' || state === 'SNOW_PLAY') {
         // Look round at you, wiggle, and carry on
         happyTimer = 1.8;
@@ -1402,6 +1482,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       calledTo = null;
       ignoredFor = 0;
       boredFor = 0;
+      if (visiting()) {
+        visitLeave = true;
+        visitThrow = false;
+        return;
+      }
       if (carrying) return;
       selfFetch = false;
       offering = false;
@@ -1427,6 +1512,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       calledTo = null;
       ignoredFor = 0;
       boredFor = 0;
+      if (visiting()) {
+        visitLeave = visitThrow = true;
+        return;
+      }
       if (carrying) return;
       selfFetch = false;
       offering = false;
@@ -1446,7 +1535,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       else enter('CHASING');
     },
     onBallDragCancelled() {
-      if (carrying) return;
+      if (carrying || visiting()) return;
       pendingRelease = false;
       if (onStep(position) && Math.hypot(position.x - home().x, position.z - home().z) < 0.1) settle();
       else beginReturn(true);
@@ -1569,7 +1658,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       if (calledTo && state !== 'CALLED') answerCall();
 
       // Ground keeping when walking about (never sink into or float above the surface)
-      if (!onStep(position)) position.y = getYardSurface(position.x, position.z).y;
+      if (!visitFooting() && !onStep(position)) position.y = getYardSurface(position.x, position.z).y;
 
       if (idleRange) {
         // Running about tires the pup out (a nap gets likelier); it slowly wears off
@@ -2588,6 +2677,89 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           break;
         }
 
+        case 'SHED_VISIT': {
+          excitement = lerp(excitement, visitLeave ? 0.8 : 0.4, 1 - Math.exp(-2 * dt));
+          const inYaw = Math.atan2(DOOR_MAT.x - STEP_POS.x, DOOR_MAT.z - STEP_POS.z);
+          const outYaw = wrapAngle(inYaw + Math.PI);
+          switch (visitPhase) {
+            case 'go': {
+              // Round to the gap straight out from the doorway, between the open leaves
+              const from = stepApproach();
+              const mid = spot.set(SHED_CLIMB_X, SHED.steps.midY, LOW_LANDING_Z);
+              if (doorSwing < 1 || stateTime > 15) beginReturn(true);
+              else if (Math.hypot(from.x - position.x, from.z - position.z) > 0.12) steerTo(from, 1.1, dt);
+              else {
+                brake(dt);
+                cmd.headLookWorld = look.set(DOOR_MAT.x, 0.5, DOOR_MAT.z);
+                const err = turnToward(Math.atan2(mid.x - position.x, mid.z - position.z), 3.5, dt);
+                if (err < 0.15 && speed < 0.05 && mobility > 0.9) {
+                  visitPhase = 'climb';
+                  startJump(cb, mid, mid.y + 0.06, 0.36 + 0.22 * Math.hypot(mid.x - position.x, mid.z - position.z), null);
+                }
+              }
+              break;
+            }
+            case 'climb':
+              speed = 0;
+              visitPhase = 'up';
+              startJump(cb, spot.set(STEP_POS.x, STEP_POS.y, STEP_POS.z), STEP_POS.y + 0.04, 0.4, null, inYaw);
+              break;
+            case 'up':
+              visitPhase = 'face';
+              break;
+            case 'face':
+              speed = 0;
+              if (visitLeave) visitPhase = 'off';
+              else if (turnToward(inYaw, 2, dt) < 0.01) visitPhase = 'in';
+              break;
+            case 'in':
+              cmd.headLookWorld = look.set(DOOR_MAT.x - 0.1, 0.55, 0);
+              if (shedStep(DOOR_MAT, dt)) {
+                visitPhase = 'rest';
+                sitting = false;
+              }
+              break;
+            case 'rest': {
+              speed = 0;
+              const err = visitLeave ? 1 : turnToward(SHED_REST_YAW, 1.7, dt);
+              if (err < 0.04) sitting = true;
+              cmd.sitWeight = sitting && !visitLeave ? 1 : 0;
+              glanceTimer -= dt;
+              if (glanceTimer <= 0) {
+                glanceTimer = 2 + rng() * 3.5;
+                glanceAtCamera = rng() < 0.4;
+                glanceTarget.set(position.x + (rng() - 0.5) * 3, 0.3, SHED.halfD + 2 + rng() * 3);
+              }
+              if (sitting) cmd.headLookWorld = look.copy(petting || (glanceAtCamera && cameraPos.z > position.z) ? cameraPos : attentionLeft > 0 ? attention : glanceTarget);
+              if (sitting && !petting) visitLeft -= dt;
+              if (visitLeft <= 0) visitLeave = true;
+              if (visitLeave) visitPhase = 'turn';
+              break;
+            }
+            case 'turn':
+              if (turnToward(outYaw, 2.4, dt) < 0.01 && mobility > 0.95) visitPhase = 'out';
+              break;
+            case 'out':
+              if (shedStep(STEP_POS, dt)) visitPhase = 'off';
+              break;
+            case 'off':
+              // Down between the leaves, well clear of their swing; then whatever he was wanted for
+              if (hopOff(dt, cb, ball.state === 'free' && visitThrow ? ball.pos : { x: SHED.door.centerX, z: SHED.halfD + 3 })) break;
+              if (visitClose) {
+                doorsOpen = false;
+                doorSwing = 1;
+              }
+              if (visitThrow && ball.state === 'free') {
+                excitement = 1;
+                chaseTime = 0;
+                eagerness = 0.85 + rng() * 0.3;
+                enter('CHASING');
+              } else beginReturn(true);
+              break;
+          }
+          break;
+        }
+
         case 'LEAF_CHASE': {
           leafT += dt;
           leafPhaseT += dt;
@@ -2700,7 +2872,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       if (burstTimer > 0) excitement = 1;
       cmd.speed = speed;
       cmd.yawRate = yawRate;
-      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' || state === 'CALLED' || state === 'WANDERING' ? cmd.sitWeight : 0;
+      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' || state === 'CALLED' || state === 'WANDERING' || state === 'SHED_VISIT' ? cmd.sitWeight : 0;
       cmd.excitement = excitement;
       return cmd;
     },

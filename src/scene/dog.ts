@@ -60,6 +60,8 @@ export interface DogController {
   setSteppedAside: (aside: boolean) => void;
   /** Eased door swing 0..1 while the doors move: the pup's door keep-outs grow with it. */
   setDoorSwing: (amount: number) => void;
+  /** On a shed visit, in the doorway or inside: don't close the doors yet. */
+  readonly holdsDoors: boolean;
   /** Is any part of the pup's body inside the area the door leaves sweep? */
   inDoorSweep(): boolean;
   /** The pup's body as an obstacle for the free ball (refreshed by update). */
@@ -3272,6 +3274,9 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     setDoorSwing(amount: number) {
       behavior.setDoorSwing(amount);
     },
+    get holdsDoors() {
+      return behavior.holdsDoors;
+    },
     inDoorSweep() {
       const m = 0.16;
       return pointInDoorSweep(bodyPelvis.x, bodyPelvis.z, m) || pointInDoorSweep(bodyNeck.x, bodyNeck.z, m) || pointInDoorSweep(bodyHead.x, bodyHead.z, m);
@@ -3477,6 +3482,7 @@ outgoingLight *= 1.0 - 0.94 * cavity;
       } else {
         cmd = behavior.update(dt, elapsed, ball ?? idleBall, gait.isJumping, cameraPos ?? defaultCam, behaviorCb, gait.poseWeight);
       }
+      gait.setShedFooting(!debugPose && behavior.shedFooting);
       syncRig(cmd, dt, elapsed);
     },
   };

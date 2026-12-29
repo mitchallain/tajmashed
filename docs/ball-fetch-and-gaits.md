@@ -63,7 +63,7 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   requested open/closed state.
 - `inDoorSweep(x, z, margin)`: the sector each leaf sweeps between closed and fully open.
 
-### Indoor walk geometry (not yet used by the AI)
+### Indoor walk geometry (used only by the shed visit)
 
 Keep the ball and normal outdoor steering on `getYardSurface` / `resolveYardCollision`: the shed
 stays solid there. From the top tread, check each leg with `canWalkInShed(from, to, radius,
@@ -81,10 +81,10 @@ Paw sounds use `getPawSurface(x, z, shed.doorSwing)` for both pad contacts and h
 The projecting sill wins over the tread only at full swing. The sill has a short bright tap,
 the click-vinyl a lower hollow knock and claw ticks, the woven mat a soft scuff. All use the
 usual position-based room acoustics; the roof keeps the contacts dry even in rain or snow.
-Tested with staged contacts only: the AI doesn't use the indoor route yet.
+Checked with staged contacts; not yet listened to on a live shed visit.
 
-`gait.setShedFooting(true)` lets the paws land on that footing (off by default; nothing in the app
-calls it, and off the gait is unchanged). `placePawInShed` keeps each landing spot out of the
+`gait.setShedFooting(true)` lets the paws land on that footing (off by default,
+when the gait is unchanged; `dog.ts` turns it on during a shed visit). `placePawInShed` keeps each landing spot out of the
 walls, on the tread and clear of the sill's riser. A paw commits to its spot at 35 % of the swing,
 rises early to step up and drops late to step down, so it neither clips the lip nor changes level
 at the last moment; the body's height eases over the 44 mm. **Cross at about 0.3 m/s.** Faster, the
@@ -105,6 +105,19 @@ Inside, the sightlines use `canWalkInShed` up to the sill. Past it they can pass
 flared leaves even where there's no tread. Closed or moving doors keep the shot inside. The
 planner prefers the usual 28° lens but can go wider to fit a profile between walls on a tall
 screen. These shots have been checked with staged positions, not a live crossing.
+
+### Shed visit (`SHED_VISIT`, started by hand only)
+
+`startActivity('shed')`, from rest with the doors fully open; the idle scheduler never picks it.
+Phases: `go` (round to the gap between the leaves) → `climb` / `up` (hop to the low step, then the
+top one) → `face` → `in` (straight to `DOOR_MAT` at 0.3 m/s) → `rest` (sits looking out, can be petted)
+→ `turn` → `out` → `off` (hops down between the leaves). `shedFooting` is on from `face` to `out`;
+the hops land on the yard's ground, so it's off for them.
+
+From the first hop until he's back down nothing else may move him: the yard's shed is solid and its
+collision would throw him out through the wall. A ball picked up or thrown, a whistle or closing doors
+only bring him out (he turns on the mat, never on the sill), then take effect. `holdsDoors` tells
+`main.ts` to keep the leaves open meanwhile.
 
 ## Ball
 
