@@ -19,7 +19,7 @@
 - [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
   - Snow with paw prints is done as Christmas mode (`C`)
   - [x] Season switch (`S`): spring and fall lawn, background trees that turn, no camellias in fall (`31f370f`)
-  - Pecan leaves: out in spring, yellowing and dropping in fall (it's bare all year now)
+  - [x] Pecan leaves: out in spring, golden and thinning in fall (`c8decca`)
   - On the ground: pecan leaves in fall, live oak leaves in spring, more spring camellias, clover; design in `HANDOFF.md` (session 29)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions

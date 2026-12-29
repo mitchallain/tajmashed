@@ -5,7 +5,44 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 10/10 (session 30) — 2026-12-28 — seasons, slice 1 (switch and colours)
+### Loop 2, session 1/10 (session 31) — 2026-12-29 — seasons, slice 2 (the pecan)
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Don't print this file or the big modules (`main.ts`, `environment.ts`, `trees.ts`, `foliage.ts`) whole.**
+
+**Commits this session:** `c8decca` pecan leaves, plus this docs commit. (`8c1c554`, the dog movement,
+is **still not reviewed by the user**.)
+
+**Done (`c8decca`):** 4,200 leaf cards on the pecan's twigs (26,945 terminals, picked at random; own
+random stream, so the fern and ball moss are where they were).
+- New `'pecan'` leaf texture in `foliage.ts` (compound leaves).
+- `CardInstance.leafOut` → attribute `aLeaf` on every foliage card (0 = always there). `foliageSway`
+  scales a card by it from `uSeason` (spring full, fall about 60 % left, winter none), so the colour,
+  shadow and pre-pass positions agree. No new program or define.
+- The mesh `PecanLeaves` is invisible in winter (`environment.ts`), so it isn't drawn then.
+
+**Checked:** 106/106 tests, `tsc` and build clean. Headless stills at High, afternoon, all three seasons:
+no GL errors or exceptions. GPU at High, front view: winter 1.158–1.159, spring 1.220–1.226, fall
+1.216–1.217 ms. **Not checked:** leaves growing and dropping in motion, a view with more of the pecan in
+frame for GPU cost, other presets, other times of day, rain or Christmas with the leaves, loading time.
+
+**Next, in the recommended order:**
+1. Seasons slice 3, the ground: design in session 29 below (more and yellower litter in fall, live oak
+   leaves in spring, more spring camellias, clover; extra falling leaves as their own mesh, since the pup
+   chases the `blowingLeaves.ts` ones). The bloom sniff spots are already gated (`setBloomsOnLawn`).
+2. The unchecked cases above and in session 30.
+3. Photo-mode framing shortcut.
+4. The dotted sunlit line on the open left door leaf, and AO polish: see sessions 28 and 23.
+5. After the user has reviewed session 20's movement: anything in the dog modules. The bark item and
+   the thunder level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj30/p.json` (pecan, three seasons) for `/tmp/tjnew/run.mjs`; `g.js` (GPU
+per season) for `/tmp/tjprof/evalfile.mjs`. 5180 was serving.
+
+### Loop session 10/10 (session 30) — 2026-12-28 — seasons, slice 1 (switch and colours) (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
