@@ -294,8 +294,9 @@ async function boot(): Promise<void> {
     },
     // Glides inside the doorway to showcase sheetrock, click-vinyl floor, workbench & exposed rafters
     interior: {
-      // Centered on the doorway so the camera stays clear of both swinging leaves (radius 0.79 m)
-      pos: new THREE.Vector3(-1.03, 1.54, 2.12),
+      // Just inside the doorway: clear of the leaves (they swing outward) and of the jambs, which
+      // showed at the edge of wide windows from outside the wall
+      pos: new THREE.Vector3(-1.03, 1.54, 1.6),
       target: new THREE.Vector3(0.42, 1.24, -1.25),
     },
     // Close-up portrait of the scruffy corgi/terrier mix sitting along the top step
