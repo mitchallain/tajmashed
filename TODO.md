@@ -14,7 +14,8 @@
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
-- [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
+- [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off
+  - [x] Warm light from the doorway and window on the snow, and on the lawn on any night; the doors shade it as they swing (`54950d4`)
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
   - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
