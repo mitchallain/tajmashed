@@ -5,7 +5,7 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 2, session 4/10 (session 34) — 2026-12-29 — small-screen dock, tidier desktop HUD, upright-phone framing
+### Loop 2, session 5/10 (session 35) — 2026-12-29 — shed acoustics and sound balance
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
@@ -15,46 +15,40 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
 `foliage.ts` or this file whole, and don't `ls /tmp/tj*`.
 
-**Commits this session:** `a5c0881` the UI, plus this docs commit. Earlier in this loop:
-`c8decca`, `3f46011` seasons, `ddb75b2` portraits. (`8c1c554`, the dog movement, is **still not reviewed by the
-user**.)
+**Commits this session:** `db4c8c8` the audio, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011`
+seasons, `ddb75b2` portraits, `a5c0881` small-screen UI. (`8c1c554`, the dog movement, is **still not reviewed by
+the user**.)
 
-**Done (the user's "mobile optimized UI, along with general desktop UI optimizations"):**
-- **Compact layout** (≤ 1080 px wide or ≤ 520 px high). The breakpoint lives only in `src/ui/hud.ts`, which sets
-  `compact` on `#app`; the CSS keys on that class. The bottom bar becomes a dock with View / Time / Scene / Shed
-  tabs and one open group (the open tab again folds it). Tabs sit beside the group, or under it at ≤ 640 px.
-  Buttons are 40 px high. Quality is a bottom sheet on upright phones and a side panel in short windows.
-- **`#grp-scene` (season, rain, Christmas, fireflies) moves in the DOM**: top corner in roomy windows, the dock in
-  compact ones. Sound / photo / quality / hide are icon buttons (`.tool-btn`, inline SVG; no more ☂ ❄ glyphs).
-- **Desktop:** the time slider is in line with its buttons, so the bar is lower and no longer covers the ball.
-- **Shared CSS:** all sliders are `.range`; edges use `--edge-*` (include the notch, `viewport-fit=cover`);
-  `--dock-h` is measured by `hud.ts` and keeps toasts and the Quality panel off the dock; `:hover` styles only
-  under `(hover: hover)`.
-- **Framing (`src/cameraFraming.ts`, pure):** below aspect 0.75 the lens widens from 42° up to 56° (`walkFov`), and
-  presets with a `fit` step back (`stepBack`), so an upright phone shows the whole shed. Landscape is unchanged.
-  Turning the phone re-frames front / 3/4 unless the user has moved the view.
-- Small windows get the hints once as a toast (`tajmashed.hint.v1`); touch screens read "Tap", not "Click".
+**Done ("Audio pass & indoor acoustics"):**
+- **`src/audio/acoustics.ts`** (pure, `tests/acoustics.test.ts`): `insideShed`, `openness` (how much passes through the
+  doorway, by distance to it and door swing), `shellFilter` (low-pass, gain, a lift at 170 Hz), `roomWet`, and
+  `roomImpulse` (first echoes from the room's real dimensions plus a short tail; seeded, unit energy).
+- **Three buses in `soundscape.ts`:** `outdoor`, `room` and `shell` (doors, latch, roof drumming). `at(pos)` picks yard or
+  room from the position, so a bark or shake made inside the shed already sounds right from both sides (tested by
+  calling `sound.bark` there; the pup can't go in yet). The shell bus fixes the doors being muffled from inside.
+  One `ConvolverNode`; the yard and shell sends are disconnected from it while the listener is outside.
+- **Balance:** birds −5.5 dB (they peaked above the bark from the front camera), rain outdoors −5 dB (it was as loud as
+  the bark), thunder scaled down with it, door creak +3 dB, ball on brick −2 to −3 dB, claw ticks band-passed
+  (single samples jumped by up to the full scale close up). Bark level itself unchanged.
 
-**Checked:** 121/121 tests, `tsc` and build clean. Headless with touch emulation: 320×568, 390×844, 667×375, 844×390,
-700×900, 768×1024 (every tab, folded, photo toolbar) and mouse sizes 1100, 1280, 1920: no control in the HUD or dock
-outside the screen or its panel. By emulated taps at 390: all four cameras, doors, season, time slider, sound,
-Quality open / close, hide / show, portrait, turning the screen. No GL errors. **Not checked:** a real phone (notch
-insets, Safari's collapsing toolbar, dragging the ball by touch), Firefox's slider styles, frame rate on a phone.
+**Checked:** 125/125 tests, `tsc` and build clean. Recorded headless from the front, inside with doors shut and inside
+with doors open, before and after; A-weighted loudness of each event compared. Flying in and out adds no clicks.
+**Not checked:** nobody has listened to any of it; the reverb's CPU cost was not measured; Firefox and Safari.
 
-**Known limits:** the interior view on an upright phone shows only the end of the workbench. Leaving a portrait after
-turning the phone goes back to the camera position for the old orientation.
+**For the user to listen to:** `M`, then the Interior view with doors open and shut, rain on; is the reverb
+(`roomWet`, `YARD_WET`) right, are birds and rain (`BIRD_LEVEL`, `RAIN_*`) too quiet now. Same time: the bark item and
+thunder (session 24).
 
 **Next, in the recommended order:**
 1. The dotted sunlit line on the open left door leaf, and AO polish: sessions 28 and 23 in the archive.
-2. "Audio pass & indoor acoustics" or "Path-traced stills" in `TODO.md` can be started without the user; the bark
-   item and the thunder level (session 24) need the user to listen.
+2. "Path-traced stills" in `TODO.md` can be started without the user.
 3. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
-   breath vapour, snow on his back).
+   breath vapour, snow on his back). When he can walk inside, give the floor its own paw-step sound (`footfall`).
 
-**Scratch tooling:** `/tmp/tj34/`: `run.mjs` is `/tmp/tjnew/run.mjs` plus `DEV=w,h,dpr` (phone emulation) and the steps
-`{tap: selector | [x, y]}` and `{size: [w, h, dpr, mobile]}`; `go.sh <outdir> <steps>`; steps `tabs` (all layouts, with an
-overflow check; made by `mk.py`) and `act` (interactions). `/tmp/tj33/sheet.py out.png cols width files…` makes contact
-sheets. `/tmp/tj33/det.js` as `PRE=` renders the same 90 frames every time. 5180 was serving.
+**Scratch tooling:** `/tmp/tj35/`: `rec.js` as `PRE=` records the mix to WAV (`rec_nb.js`: without birds, which otherwise
+mask the events); `go.sh <outdir>` runs the scenes from `mk.py` (env `SRV` port, `P0` debug port, `REC`, `VS`; ~3.5 min, run
+it in the background); `an.py <dir> <dir>` compares; `clk.py file.wav from to` lists clicks. `base/`, `v2/` hold before /
+after WAVs (`v2` predates the claw tick change). 5180 was serving.
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 
@@ -480,7 +474,8 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
   `EVENT_REF` 3 m). As of `75933e5`, `sampleWind` in `src/audio/wind.ts` uses slower,
   decorrelated drift for the air bed and canopy rustle. Hooks: `ball.onImpact`, `dog.onFootfall`,
   `dog.onLand`; panting / rub / doors / day / night come in through `update(dt, SoundFrame)`.
-  Inside the shed shell the yard is low-passed (less with the doors open).
+  The shed's effect on sound is in `src/audio/acoustics.ts` (session 35): buses `outdoor`, `room`, `shell`; route new
+  one-shots through `at(pos)`, and pass `shell` for sounds of the building itself.
 - **Day cycle (`main.ts`):** `setCycling(on)`; afternoon → night → afternoon in
   `CYCLE_SECONDS` 150 s (ping-pong, so "dawn" retraces the sunset). The sky IBL re-bakes every
   0.35 s while cycling (`lighting.update(elapsed, minBakeInterval)`), 0.12 s otherwise. The slider
@@ -973,6 +968,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
 - `src/scene/shaderDefines.ts`: switching a define on every lit material (Christmas and rain).
 - `scripts/deploy-pages.sh`: build and publish to GitHub Pages.
 - `src/audio/soundscape.ts`, `src/audio/wind.ts`: Web Audio graph and backyard wind modulation.
+- `src/audio/acoustics.ts`: what the shed's walls, doorway and room do to sound (pure).
 - `src/audio/vocalClips.ts`, `tuck-vocals.mp3`, `CREDITS.md`: the pup's recorded voice (CC0 barks,
   yawn, growl in one sprite) and how each play varies.
 - `src/scene/fireflies.ts`: night fireflies.

@@ -22,6 +22,10 @@
   - Ambient wildlife & curiosity: wandering butterfly or dragonfly on sunny afternoons to watch or lazily stalk; peeking around the doorframe when the doors crack open
   - Sniffing along the fence, chasing falling camellia petals
 - [ ] Audio pass & indoor acoustics — tune recorded barks, rain/snow ambience, paw steps, and door creak; muffle/warm the soundscape when `cam=interior` or when Tuck barks/shakes inside the shed
+  - [x] Yard muffled and warmer from inside, opening up towards the doorway; a small-room echo; doors and roof clear from inside (`db4c8c8`)
+  - [x] Quieter birds and rain, louder door creak, softer claw ticks (`db4c8c8`)
+  - [ ] Listen to it all (levels were only measured), including the barks
+  - [ ] Paw steps on the interior floor, once he can walk inside
 
 ## Closed Todos
 
