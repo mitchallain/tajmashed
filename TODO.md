@@ -1,20 +1,37 @@
 ## Open Todos
 
 - [ ] need barking sound effects timed with bark animation
-- [ ] The flowers in the yard are cute but unrealistic for South Louisiana this time of year
 - [ ] need to refine the interior slightly
 
 ## Feature Ideas
 
+- [ ] Tuck sheltering *inside* the shed during rain or snow when the doors are open
+  - Walkable interior floor and doorway opening in `yard.ts`, keeping clear of the workbench and corner ladder
+  - Climb the steps, shake off at the threshold (drying faster indoors), and sit or curl up inside watching the weather through the open doorway
+  - Fetch and door handoff: dart out for a thrown ball and return inside; doors wait for him to trot back out before closing
+  - Update `pupFollowCam.ts` to frame him cleanly through the open doorway when indoors
+- [ ] Cozy / lived-in interior refinements
+  - Woven mat or dog bed just inside the doorway (plus optional water bowl or toy basket)
+  - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
+  - Small lived-in workbench details (e.g. coiled cord, garden gloves) and cleaner inner window/door shading
 - [ ] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
-- [ ] Seasons — fall leaves on the lawn, spring camellia bloom
+- [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
+- [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
   - Snow with paw prints is done as Christmas mode (`C`)
-- [ ] Rain, the rest — the pup sheltering *inside* the shed when the doors are open (it shelters under the eaves for now); rain on the window glass, drips from the trees
-- [ ] More dog behaviours, the rest — sniffing along the fence, chasing falling camellia petals
+- [ ] Rain, the rest — raindrops/streaks on the window glass, drips from the tree canopy, wet-grass droop, occasional soft distant thunder
+- [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
+- [ ] More dog behaviours & interactions
+  - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
+  - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
+  - Ambient wildlife & curiosity: wandering butterfly or dragonfly on sunny afternoons to watch or lazily stalk; peeking around the doorframe when the doors crack open
+  - Sniffing along the fence, chasing falling camellia petals
+- [ ] Audio pass & indoor acoustics — tune recorded barks, rain/snow ambience, paw steps, and door creak; muffle/warm the soundscape when `cam=interior` or when Tuck barks/shakes inside the shed
 
 ## Closed Todos
 
+- [x] The flowers in the yard are cute but unrealistic for South Louisiana this time of year
+  - Rebuilt from the December photo as fallen Camellia japonica: crimson, crumpled, bedded in the grass, with loose petals and a drift under the shrub (`src/scene/camellia.ts`)
 - [x] wind sounds too much like waves (volume changes are too extreme) - and in general wind is too loud
   - Replaced the ~3 s single-octave grass-gust surge and white-noise leaf swells with slow, decorrelated 3-octave `fbm2` drift (`src/audio/wind.ts`), quieter warm air bed (`70–310 Hz`) and pink-noise canopy rustle (`3.1–3.6 kHz`)
 - [x] the pup cam doesn't actually follow him as he moves

@@ -5,10 +5,163 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-**State (2026-12-24, after session 19):** session 19 (recorded barks) is committed as `5669f36`
-on top of `2c401ae`, plus a docs commit for this file; **pushed** to `origin` and **deployed** to
-https://mitchallain.github.io/tajmashed/. `TODO.md` unchanged (the barking item stays open until
-the user has heard the recordings in the yard).
+### Loop session 1/10 (session 21) — 2026-12-28 — camellia blooms
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`.
+
+**Session 20's dog work is still uncommitted and awaiting the user's review.** The loop left it
+alone and didn't commit it. Files: `docs/ball-fetch-and-gaits.md`, `src/quality.ts`,
+`src/scene/{dog,dogBehavior,dogGait,yard}.ts`, `tests/{dogBehavior,dogGait}.test.ts`, untracked
+`src/scene/dogHair.ts` and `tests/dogHair.test.ts`. Until the user approves it:
+- Pick TODO items that don't touch those files, and stage files by name (never `git add -A` or
+  `commit -a`). `LOOP.md` is untracked too; leave it.
+- This file and `TODO.md` are committed whole, so the session 20 notes below describe code that
+  is not on `origin/master` yet.
+- Check the committed state on its own in a temporary worktree (§5 "A/B against a commit").
+
+**Done:** the yard's flowers (`src/scene/camellia.ts`, pure and tested in `tests/camellia.test.ts`).
+- The full-size IMG_3781 shows crimson, crumpled *Camellia japonica* blooms low in the turf with
+  loose petals. The species was right for December (LSU AgCenter: japonica drops whole flowers);
+  the old model was a magenta water-lily shape sitting on the grass.
+- `buildFallenCamellias(spots, seed)`: every fallen flower is unique (wilt, bruising, tilt, missing
+  petals) and merged with the loose petals into one mesh, `FallenCamellias`: the 13
+  `FALLEN_BLOOMS` plus 16 under the shrub, ~30k triangles, 1 draw call. The positions the pup
+  sniffs are unchanged. Snow sinks them by lowering the mesh, not by rewriting matrices.
+- `buildCamelliaBloom()`: a lighter flower instanced on the shrub's outer shoots. Few show, because
+  the shrub's leaf cards are much larger than a 10 cm flower.
+- Checked: 89/89 tests in the working tree, `tsc` clean, headless captures at High (ten close-ups, the shrub,
+  rain, snow, front view), clean console. Low / Medium and GPU cost were not compared.
+
+**Next, in the recommended order (none needs the held files):**
+1. "Refine the interior slightly" with the cozy interior details: mat or dog bed, coiled cord,
+   gloves, inner window / door shading (`shed.ts`; keep the pup's indoor visits for later).
+2. Rain, the rest: drops on the window glass, canopy drips, soft distant thunder.
+3. Golden-hour light shafts (High / Ultra). This may need `quality.ts`, which is held.
+4. Blocked on the session 20 review: sheltering inside, whistle, tug, breath vapour, snow on his
+   back, and anything else in the dog modules. The bark item needs the user to listen.
+
+### Session 20 — 2026-12-28 — Tuck's coat and movement (local, awaiting review)
+
+**Start here.** The user liked the new appearance but thought the first movement pass was
+worse: the climb always started from the same awkward spot, there was a random implausible
+hop while running, and top speed looked about 20% too fast. They approved a **movement-only**
+revision. That revision is implemented and tested, **not yet reviewed by the user**. Keep the
+appearance work. The next decision is how the *revised* movement looks at normal playback
+speed, not whether to implement those three fixes. Paw contact measurements alone missed the
+awkward staging last time.
+
+**Repository state at handoff**
+- `/home/mallain/dev/tajmashed`, one worktree. `master` and local `origin/master` both point
+  to `75933e5` (calmer backyard wind and canopy rustle, already there at session start), after
+  `ab38adf` (session 19 handoff) and `5669f36` (recorded voice). Started clean. No commits,
+  staging, pushes or deployments this session. `TODO.md` untouched. The last deployment
+  documented here was session 19; don't use GitHub Pages to judge the local changes.
+- Modified: `HANDOFF.md`, `docs/ball-fetch-and-gaits.md`, `src/quality.ts`,
+  `src/scene/{dog,dogBehavior,dogGait,yard}.ts`, `tests/{dogBehavior,dogGait}.test.ts`.
+  **Untracked, required:** `src/scene/dogHair.ts` (imported by `dog.ts`) and
+  `tests/dogHair.test.ts`. `git diff` and `git commit -a` alone miss both. No skeleton edits.
+  Both iterations are in the same working tree, not separate revisions. Don't reset or
+  restore the tree to undo just one adjustment. Check `git status -sb` before proceeding.
+- `doglab.html` is a local helper excluded by `.git/info/exclude`, not a deliverable. Its
+  query knobs were updated from `fins` to `guardWidth`. Personal photos stay in `images/`;
+  don't stage them or temporary captures. **Ask before committing, pushing or deploying.**
+
+**Next steps, in priority order**
+1. Ask how Tuck looks now in the [local front view](http://localhost:5180/?cam=front&quality=high).
+   Throw the ball several times and watch the full runs, the last stride into the stairs,
+   both bounds and the turn into the sit. Click while running to check the speed burst. Compare
+   side and straight approaches; try doors open too (he returns beside the steps instead).
+   [Pup view](http://localhost:5180/?cam=pup&quality=high) is good for the face, not for judging
+   speed against the yard. `?debug&cam=front&quality=high` → `__tj.fetch.startActivity('zoomies')`
+   starts a run without the ball from rest. See §5 for the three-way replay and scripts.
+2. If something still looks off, narrow it to the activity, approach direction and camera.
+   Reproduce before editing. A jump at the start of an outing, a pounce at a bouncing ball or
+   leaf, and the two return bounds are intentional; a spontaneous jump on a flat run is not.
+   Check `__tj.fetch.getState()` and `onStartJump` vs ordinary gallop suspension before tuning.
+   Re-run the tests and inspect real-time motion, not just contact sheets. Keep scope to the
+   user's feedback; if satisfied, ask whether to commit/push/deploy the local work.
+3. Secondary, only if relevant: recorded bark review in the yard (`M`, session 19; the barking
+   TODO remains open), the older idle/interaction and MacBook checks below. Wind was already
+   addressed in `75933e5`. Don't treat old session plans below as new assignments.
+
+**Appearance and rendering — retained through the movement revision**
+- Revisited `images/IMG_2428.jpeg` (portrait) and `images/IMG_3534.jpeg` (sit/harness). Refined
+  the blaze, grizzled crown, brow/cheek locks, ear curtains, eyes/sockets/reflections, nose and
+  nostrils, beard, card lighting/mip edges and harness clearance. The user explicitly said the
+  appearance is better. No need to roll back the groom to change locomotion.
+- Reproduced a *second* cause of translucency beyond session 17's alpha-to-coverage issue:
+  with GTAO on, door trim crossed the forehead and the underlying bare ear was outlined through
+  the hair. Disabling AO removed both. The coat writes depth in the scene but is absent from
+  the normal pre-pass. More shells alone wouldn't fix this. `markFurCoverage()` and both GTAO
+  blend paths now use resolved scene alpha as a per-sample mask (§3). AO remains on elsewhere.
+  This is **not** proof the older intermittent *missing entire shell draw* in doglab is fixed.
+- Replaced silhouette fins (dotted rows / flat strips in close-ups) with continuous tapered,
+  gently waved, camera-facing guard hairs over shells shortened to 0.74× extrusion. Retained
+  cards and the steep coverage ramp. `buildGuardHairs()` samples indexed rest triangles by
+  area, skipping bare/negative mouth regions and degenerates. Interpolate coat fields but take
+  the complete skin ID/weight tuple from the dominant corner; never interpolate bone IDs.
+  `createGuardHairMaterial()` grows four-segment ribbons on the GPU from those roots. The
+  template's `position` is not a world-space bound; guards disable frustum culling and raycasts.
+- Maximum 26k body + 22k head + 9k per ear. `syncGuards()` draws a stable prefix of the seeded
+  roots, `smoothstep(220, 1000, pxPerMeter)` × `min(1, maxShells / 24)`. Below 16 configured
+  shells (Low) guards are hidden; Medium gets a reduced count. `__tj.furTuning.guardWidth.value`
+  is nominal half-width in metres (0.00018), not a density multiplier. Old fin controls and
+  pre-session-20 mesh hashes are historical, not a regression baseline for this new geometry.
+
+**Motion — final version, superseding the first session 20 pass**
+- The first pass fixed the generic four-paw hops but made a rigid approach: in 80 seeded
+  outings all launches were in a ~4 × 4 cm patch. **Removed** `CLIMB_FROM`, `CLIMB_MID`, fixed
+  landing yaw and the stop/line-up timer. `dogBehavior.ts` steers at a moving lower-tread
+  target halfway laterally to `STEP_POS`, clamped 16 cm inside the ends. Z is the centre of the
+  *exposed* tread between `TOP_STEP.maxZ` and `LOW_STEP.maxZ` (both exported from `yard.ts`).
+  Start within reach or near the collision margin at a corner, facing the tread. Both landing
+  headings and durations follow the approach. `upperYaw` is cleared on state changes so an
+  interrupted outing can't reuse the second bound. The final seat and resting yaw −0.82 stay put.
+- `JumpSpec.stairYaw` selects a stair-only trajectory in `dogGait.ts`; ordinary jumps still use
+  their ballistic path. Keep some forward motion through compression, finish gathering the
+  hinds, lift forepaws first, catch with the front pair, carry the landing crouch directly into
+  the next push. A forepaw already swinging reaches straight through. Use the last *achieved*
+  IK pad positions, not just nominal plant targets. Blend out the lawn/brick height difference,
+  keep toes clear of the apron, don't carry airborne yaw rate into a spurious step, and keep
+  predicted turn placements on the upper tread. At 20 Hz the shortest bound is only ~8 frames;
+  leave time for a fore-only catch and for all four feet to plant before the jump timer expires.
+  Final timings and return logic are in `docs/ball-fetch-and-gaits.md`.
+- Removed random and click-triggered `joyHop` (previously 24 cm high over 0.36 s), including
+  the separate stationary happy hop. A happy click now gives a wiggle/bow at rest or a burst
+  when running. Zoomies still mix arcs, jukes, proud trots and bow teases. `steerTo` scales
+  requested speed **after** eagerness and bursts: unchanged through 2.15 m/s, easing to 20% off
+  at 4.2 m/s, capped at 4.1 m/s. Lunge surge target 4.0 → 3.2 m/s. Actual ground speed drives
+  cadence; don't slow the whole simulation or re-scale walk/trot. Kept reduced wrist fold on
+  short steps (reproduced slow-walk toe scraping), steadier trot and a less nose-down run:
+  neck reach now `0.32 * smoothstep(1.55, 3.8, speedS) * runW` before other pose terms.
+
+**Verification and limits**
+- Node v24.22.3: `npm test` **87/87**, `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`,
+  `npm run build` and `git diff --check` passed. Usual Vite >500 kB chunk warning. Tests cover
+  deterministic guard roots, bare faces and skin tuples; slow-walk toe clearance; zoomies and
+  clicks; approach direction/no pause; IK pads, toes, staggered contacts and turn at 20/60/120 Hz.
+- Same 80 seeded free zoomies, 60 Hz: outings with a flat-ground hop **45 → 0**, measured peak
+  **5.09 → 4.08 m/s**, median of outing peaks **4.22 → 3.37**. All came home and sat: 20 left,
+  27 front, 33 right. Separate repeated-click run: 80/80 home, no hops, peak 4.10 m/s. The
+  80-start grid at each of 20/60/120 Hz produced 160 bounds per rate, no pad/toe penetration
+  to the nearest mm, worst grounded height error 1 mm at 20 Hz, <0.5 mm at 60/120 Hz. These
+  are sampled cases, not proof of natural motion in all situations.
+- Browser: reviewed close-ups across presets, rain and Christmas/night, live climbs and sit.
+  Earlier production previews passed 16/16 fetches plus a four-throw recheck **before** the
+  movement revision. After revision, four more catches/returns (step and lawn, doors closed/open)
+  passed in `move5`; `move6` further refined IK lift detection and touchdown timing, then ran
+  the grids, node fetch sim, tests/build and fresh three-direction browser captures. Do not
+  report the full 16-throw suite as run on the final build. Re-run it before release if desired.
+- Local GPU A/B during the coat pass (`/tmp/tj20/gpu.log`, High): median pup 1.337 → 1.326 ms,
+  front 1.142 → 1.124 ms. No measured regression in those views on this machine, not a weak-GPU
+  guarantee. Some close-up shader compiles took longer. No user sign-off on the revised motion.
+
+### Earlier sessions (historical context; session 20 above takes precedence)
+
+**State after session 19 (2026-12-24):** recorded barks `5669f36` and handoff `ab38adf` were
+pushed; the app was deployed to https://mitchallain.github.io/tajmashed/.
 
 **Session 19 (the user, after hearing session 18's bark: "bark is awful, very unrealistic"; then
 "just find some online", picked the recommendations, "commit push deploy and update HANDOFF.md"):**
@@ -219,7 +372,7 @@ then to commit, push, deploy and update this file and `TODO.md`.
   profile follow-cam, home portraits, Christmas hat, rain, night) against `0fbb65e`. GPU not
   re-measured (10 more hair cards, a cheaper eye coat). Renders in `/tmp/tjap/` (§5).
 
-**First thing next session:** ask the user how the recorded barks (session 19) sound in the yard; if
+**Older review still pending:** ask the user how the recorded barks (session 19) sound in the yard; if
 #361544 doesn't suit, the runner-up is #270586 (rebuild the sprite with `/tmp/tjbark/tools/
 sprite.py`, update `VOCAL_CLIPS`). Then the rest of session 18 (Phase 3, live): sound on (`M`), shake the ball over the pup and hold it still
 (stalk, tilt, demanding bark), click it, hover the pointer by it, throw a ball on the lawn (lunge,
@@ -373,7 +526,7 @@ committed (`52758a0`) and live.
   11: rain mode". Built from `TODO.md`'s rain idea, except the pup sheltering *inside* the shed
   (it shelters under the eaves instead; going indoors needs a walkable interior, §2 item 11).
 
-**Resume with:** **Dog Realism Plan (§1b below, agreed with user)** — one focused session per
+**Historical roadmap (Phase 3 and wind since implemented):** **Dog Realism Plan (§1b below, agreed with user)** — one focused session per
 phase: Phase 1 (Appearance, Coat & Likeness) is **done and committed**; Phase 2 (Gait, Tail
 Physics & Pose Realism) is **done, committed, pushed and deployed** (both await the user's
 browser review); session 14 added the ball lunge and listed appearance follow-ups (§1 "Session
@@ -462,7 +615,7 @@ pup behind the shed (camera beside it, not inside).
   camera they're hardly visible (§2 item 9).
 - New sounds (sniffs, a sigh when it lies down) were never listened to either.
 
-**Next steps, in order:**
+**Older review checklist (not the current priority order):**
 0. **User review of session 7's features (`e0adb77`, pending).** Suggested check:
    - Sound: the `Sound off/on` button (top right) or `M`. Off by default; the choice is stored in
      `localStorage` (`tajmashed.sound.v1`). **Nobody has listened to it yet**: it was only checked
@@ -478,7 +631,7 @@ pup behind the shed (camera beside it, not inside).
 1. **User review in the browser (pending)** of both the 2026-12-21 fixes and session 6's
    `b4bd6ea`. Every open item in `TODO.md` except the MacBook test is fixed and committed
    (`2ae47c3`, `0ef46a2`, `2cdb6c3`; "doors wait for the dog" in `51b6f80`). Suggested check:
-   - `?cam=pup`: click the pup a few times (hop / wiggle / bow), drag the ball around while it
+   - `?cam=pup`: click the pup a few times (wiggle / bow), drag the ball around while it
      sits, then throw it and watch it climb back onto the step in two hops.
    - `?time=night&cam=quarter`: no interior-light glints on the roof, trims, corner boards or
      the recessed transom pediment.
@@ -866,7 +1019,14 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
   - GPU-skinned meshes (dog body skin, head skin, harness) instead carry
     `userData.aoMaterial`: a skinned `MeshNormalMaterial` with `allowOverride = false`.
     `quality.ts` swaps it in around GTAO's `_overrideVisibility` / `_restoreVisibility`.
-  - Leaving a mesh out of the pre-pass makes the AO of whatever is behind it show through it.
+  - `noAO` alone does **not** suppress the final AO blend. Session 20: shells, cards and guard
+    hairs keep opaque RGB/depth on covered samples but write **zero alpha** there via custom
+    blending. MSAA resolves scene alpha to the fraction *not* covered by fur. Both the ordinary
+    and bilateral GTAO blend shaders scale intensity by `tScene.a` from `readBuffer.texture`;
+    GTAO copies into `writeBuffer` first. Don't sample the active draw target. `OutputPass`
+    restores opaque alpha even with AO off. Direct-canvas doglab skips alpha writes around fur
+    draws and restores the colour mask afterwards. Preserve the shader replacements on Three
+    upgrades; check with AO on/off and a contrasting door edge behind the head.
 - Half-res GTAO (High) uses a joint-bilateral upsample against a full-res `DepthTexture`. **Don't
   raise GTAO samples above 16:** 24 and 32 darken the far lawn by ~12 %.
 - **Shadow scheduling:**
@@ -914,12 +1074,12 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
   source.
 
 **Session 7 features**
-- **Sound (`src/audio/soundscape.ts`):** Web Audio only, no sample files. The `AudioContext` is
+- **Sound (`src/audio/soundscape.ts`):** Web Audio, including the recorded voice since session 19. The `AudioContext` is
   created by `setEnabled(true)`, which must first run inside a user gesture; a stored "on" waits
   for the first `pointerdown` / `keydown`. Off = `ctx.suspend()` (no CPU). The listener follows
   the camera; one-shots get their own `PannerNode` (`equalpower`, inverse distance,
-  `EVENT_REF` 3 m). The wind level samples the grass shader's gust field in JS
-  (`valueNoise2`, exported from `noise.ts`). Hooks: `ball.onImpact`, `dog.onFootfall`,
+  `EVENT_REF` 3 m). As of `75933e5`, `sampleWind` in `src/audio/wind.ts` uses slower,
+  decorrelated drift for the air bed and canopy rustle. Hooks: `ball.onImpact`, `dog.onFootfall`,
   `dog.onLand`; panting / rub / doors / day / night come in through `update(dt, SoundFrame)`.
   Inside the shed shell the yard is low-passed (less with the doors open).
 - **Day cycle (`main.ts`):** `setCycling(on)`; afternoon → night → afternoon in
@@ -1096,8 +1256,8 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
   - Turning on the spot steps, driven by
     `stepSpeed = max(speed, |yawRate| × 0.3)`.
   - Turns are acceleration-limited (`YAW_ACCEL` 30 rad/s²).
-- **Return climb** (doors closed): `CLIMB_FROM` → hop to `CLIMB_MID` (low step) → hop to
-  `STEP_POS` → turn to the resting heading −0.82 → sit.
+- **Return climb** (doors closed): approach-dependent lower landing → `STEP_POS` → turn
+  to the resting heading −0.82 → sit. No fixed takeoff point. See §1 for `stairYaw` and speed caps.
 - **Behaviour RNG:** bound to `Math.random` when the behaviour is created, so patching
   `Math.random` in the page does not force a `happyKind`. Force rng values in the node sim
   instead.
@@ -1152,6 +1312,38 @@ max clock (`window.__load = 4`):
   - `Emulation.setCPUThrottlingRate` has no effect under `--headless=new`.
 
 ## 5. Verification & tooling
+
+**Session 20 — local only, `/tmp` can disappear.** From the repo root, use the Nix dev shell
+if tools are missing. The checked-in tests plus the new local test files are the durable checks.
+- **Use `/tmp/tj20/approaches.gif`** for the final left/front/right simultaneous replay.
+  `/tmp/tj20/{left,center,right}/` has the individual `st*.jpg` and timing/position `st.log`.
+  Their JSON scripts send him toward different yard points, then cancel the chase to trigger a
+  return. They are not full fetch tests. `/tmp/tj20/review/climb.gif`, `final/steps.jpg` and
+  the old `stairs.json` predate the second movement pass; the old trigger expects a right launch.
+- `/tmp/tj20/portrait-compare.jpg` is the before/after coat comparison, originals in
+  `{base,final}/portrait.png`; `2428.jpg`, `3534.jpg` are reference thumbnails. `base/` is a
+  temporary baseline copy, **not** an active git worktree. `move6/{last.log,build.log,grid*}`
+  is the final pass. Preview on 5190 and baseline on 5189 were stopped; 5180 was responding.
+- Reproduction examples (use a fresh `OUT` dir, and distinct CDP ports for concurrent runs):
+
+```sh
+npm test
+npx tsc --noEmit --noUnusedLocals --noUnusedParameters
+npm run build
+git diff --check
+# If the local harnesses remain: runs.mjs imports ./src, so feed it on stdin from repo root.
+node --input-type=module < /tmp/tj20/runs.mjs
+CLICK=1 HZ=60 N=80 node --input-type=module < /tmp/tj20/runs.mjs
+out=$(mktemp -d)
+for hz in 20 60 120; do HZ=$hz node /tmp/tjstairs/grid.ts > "$out/grid$hz"; done
+python3 -I /tmp/tjstairs/stats.py "$out/grid20" "$out/grid60" "$out/grid120"
+node /tmp/tjstairs/fetch.ts
+OUT="$out" PORT=9481 WIN=1120,850 LOGS=1 node /tmp/tjnew/run.mjs \
+  'http://localhost:5180/?debug&cam=front&hud=hidden&quality=high' /tmp/tj20/left.json
+# Full fetch smoke (4–5 min); /tmp/tj20/check.js is the four-throw subset.
+PORT=9496 LOGS=1 node /tmp/tjprof/evalfile.mjs \
+  'http://localhost:5180/?debug&cam=pup&quality=high' /tmp/tjprof/multifetch.js
+```
 
 **Dev servers**
 - The user's own Vite server runs on **5173**; don't touch it.
@@ -1252,7 +1444,7 @@ breaks the run (it happened to a multifetch).
 
 **Deploy:** `scripts/deploy-pages.sh` (`npm run deploy`, in the Nix shell) builds with
 `--base=/<repo>/`, adds `.nojekyll`, and force-pushes a one-commit `gh-pages` branch to `origin`
-(message `deploy: <source rev>`; it warns when the tree is dirty, which `TODO.md` always makes it).
+(message `deploy: <source rev>`; it warns when the tree is dirty). Get explicit approval first.
 Overrides: `BASE`, `REMOTE`, `BRANCH`. Live at https://mitchallain.github.io/tajmashed/.
 
 **Session 10 tooling: `/tmp/tjp/`** (local only): `survey*.json`, `hat.json` (head close-ups
@@ -1380,7 +1572,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
   hollows, the pup's wet coat; streaks, drips, splashes and spray.
 - `src/scene/shaderDefines.ts`: switching a define on every lit material (Christmas and rain).
 - `scripts/deploy-pages.sh`: build and publish to GitHub Pages.
-- `src/audio/soundscape.ts`: procedural Web Audio soundscape.
+- `src/audio/soundscape.ts`, `src/audio/wind.ts`: Web Audio graph and backyard wind modulation.
 - `src/audio/vocalClips.ts`, `tuck-vocals.mp3`, `CREDITS.md`: the pup's recorded voice (CC0 barks,
   yawn, growl in one sprite) and how each play varies.
 - `src/scene/fireflies.ts`: night fireflies.
@@ -1410,7 +1602,8 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
   modules.
 - `src/scene/dog.ts`: mesh, fur, skinning, wiring.
 - `src/scene/dogFur.worker.ts`: the fur bake worker.
-- `tests/*.test.ts`: ball, dogBehavior, dogGait, dogSkeleton, settings and yard. Pure modules import
+- `src/scene/dogHair.ts`: deterministic instanced guard-hair geometry; the shader lives in `dog.ts`.
+- `tests/*.test.ts`: ball, dog behaviour/gait/hair/skeleton, audio, settings and yard. Pure modules import
   with explicit `.ts` extensions so `node --test` runs them directly.
 - `docs/ball-fetch-and-gaits.md`: design reference for fetch, rig, gaits and behaviour (kept up to
   date).
@@ -1438,6 +1631,14 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 - No fence run on the left side.
 
 ## 8. History (newest first)
+
+- **2026-12-28, session 21 (loop 1/10):** camellia blooms rebuilt from the December photo
+  (`src/scene/camellia.ts`). See §1.
+- **2026-12-28, session 20 (uncommitted):** Tuck's likeness, guard hairs and GTAO mask; revised
+  movement after user feedback (variable stair approaches, no random hops, slower sprint). See §1
+  for state and pending review; §5 for captures and simulations.
+- **2026-12-28, before session 20 (`75933e5`, on `origin/master`):** calmer wind and canopy
+  rustle, `wind.ts` and tests; wind TODO checked off.
 
 - **2026-12-24, session 19 (`5669f36`, pushed and deployed, pending review):** the synthesised
   bark (judged "awful, very unrealistic") replaced by recorded CC0 clips from Freesound: 4 barks
@@ -1570,3 +1771,7 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
   - `7317d40`: dog rebuilt from the reference photos.
   - `7df7fbb`: visual polish.
   - `d8cbd10`: initial commit.
+
+## Next Session Prompt
+
+In the loop: read §1 "Loop session 1/10", check `git status -sb`, and take the next item in its list without touching the held session 20 files. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, and whether to commit that work.

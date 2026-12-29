@@ -5,6 +5,7 @@ import { createBall, type BallBlocker, type BallController } from './ball';
 import { FALLEN_BLOOMS, type DoorState } from './yard';
 import { ENV_UNIFORMS, mulberry32 } from './noise';
 import { createLawn, type GroundRect } from './grass';
+import { buildCamelliaBloom, buildFallenCamellias } from './camellia';
 import { createFence } from './fence';
 import { createFoliageMaterial, createFoliageTexture, sortInstancesToward } from './foliage';
 import { createBarkMaterial, createHeroPecan, createLeafyTree, createPine, type Terminal } from './trees';
@@ -47,70 +48,14 @@ const EXCLUSIONS: GroundRect[] = [
   { minX: -SHED.halfW - 0.38, minZ: -SHED.halfD - 0.05, maxX: -SHED.halfW, maxZ: SHED.halfD },
 ];
 
-/** Camellia japonica bloom: three cupped rings of petals + a stamen boss (vertex coloured). */
-function createCamelliaBloomGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const col: number[] = [];
-  const idx: number[] = [];
-  const pink = new THREE.Color(0xe0577f);
-  const pale = new THREE.Color(0xf6b7c8);
-  const deep = new THREE.Color(0xb32f5a);
-  const rings = [
-    { n: 7, len: 0.05, wid: 0.034, tilt: 0.25, off: 0.0 },
-    { n: 6, len: 0.04, wid: 0.028, tilt: 0.7, off: 0.4 },
-    { n: 5, len: 0.028, wid: 0.022, tilt: 1.1, off: 0.9 },
-  ];
-  const tmp = new THREE.Vector3();
-  for (const [ri, r] of rings.entries()) {
-    for (let p = 0; p < r.n; p++) {
-      const a = (p / r.n) * Math.PI * 2 + r.off;
-      const base = pos.length / 3;
-      // 3x3 grid petal, cupped
-      for (let j = 0; j <= 2; j++) {
-        for (let i = 0; i <= 2; i++) {
-          const u = i / 2 - 0.5;
-          const v = j / 2;
-          const w = r.wid * (1 - Math.pow(v - 0.55, 2) * 1.6) * 1.1;
-          // local: x across, y along petal (outward), z up
-          let x = u * w;
-          let y = v * r.len;
-          let z = Math.abs(u) * w * 0.35 + v * v * r.len * 0.15;
-          // tilt up around x
-          const ty = y * Math.cos(r.tilt) - z * Math.sin(r.tilt);
-          const tz = y * Math.sin(r.tilt) + z * Math.cos(r.tilt);
-          y = ty;
-          z = tz;
-          tmp.set(x * Math.cos(a) - y * Math.sin(a), z + ri * 0.004, x * Math.sin(a) + y * Math.cos(a));
-          pos.push(tmp.x, tmp.y, tmp.z);
-          const c = deep.clone().lerp(pink, Math.min(1, v * 1.6)).lerp(pale, Math.max(0, v - 0.6) * 1.2 * (1 - ri * 0.25));
-          col.push(c.r, c.g, c.b);
-        }
-      }
-      for (let j = 0; j < 2; j++) {
-        for (let i = 0; i < 2; i++) {
-          const k = base + j * 3 + i;
-          idx.push(k, k + 1, k + 4, k, k + 4, k + 3);
-        }
-      }
-    }
-  }
-  // stamen boss
-  const boss = new THREE.CylinderGeometry(0.008, 0.011, 0.018, 10, 1);
-  boss.translate(0, 0.018, 0);
-  const bp = boss.attributes.position;
-  const base = pos.length / 3;
-  for (let i = 0; i < bp.count; i++) {
-    pos.push(bp.getX(i), bp.getY(i), bp.getZ(i));
-    col.push(0.95, 0.78, 0.25);
-  }
-  const bi = boss.index!;
-  for (let i = 0; i < bi.count; i++) idx.push(bi.getX(i) + base);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
+/** `n` spots scattered in a disc, denser toward the middle (what a shrub drops around itself). */
+function scatterUnder(cx: number, cz: number, radius: number, n: number): { x: number; z: number }[] {
+  const rng = mulberry32(77);
+  return Array.from({ length: n }, () => {
+    const a = rng() * Math.PI * 2;
+    const r = radius * Math.pow(rng(), 0.7);
+    return { x: cx + Math.cos(a) * r, z: cz + Math.sin(a) * r };
+  });
 }
 
 /** Slightly curled leaf quad lying flat (XZ), for leaf litter. */
@@ -295,52 +240,49 @@ export async function createEnvironment(
   });
   treesGroup.add(camellia.group);
 
-  // Camellia blooms on the shrub + fallen on the lawn (the fallen ones sink under the snow)
-  let bloomMesh: THREE.InstancedMesh | null = null;
-  let fallenBloomsFrom = 0;
-  const fallenBloomY: number[] = [];
-  let bloomSink = 0;
-  const bloomGeo = createCamelliaBloomGeometry();
-  const bloomMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.5,
-    side: THREE.DoubleSide,
-  });
+  // Camellia blooms: on the outside of the shrub, and dropped whole on the lawn (IMG_3781) and
+  // under the shrub (those sink under the snow, see setSnowCover)
+  const bloomMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, side: THREE.DoubleSide });
+  const fallenBlooms = new THREE.Mesh(
+    buildFallenCamellias([...FALLEN_BLOOMS, ...scatterUnder(-6.9, 12.0, 1.9, 16)], 3781),
+    bloomMat
+  );
+  fallenBlooms.castShadow = true;
+  fallenBlooms.receiveShadow = true;
+  fallenBlooms.name = 'FallenCamellias';
+  treesGroup.add(fallenBlooms);
   {
-    const spots: { pos: THREE.Vector3; dir: THREE.Vector3; s: number }[] = [];
-    const camTerms = camellia.terminals.filter((t: Terminal) => t.depth >= 2);
-    for (let i = 0; i < 70 && camTerms.length; i++) {
-      const t = camTerms[Math.floor(rng() * camTerms.length)];
-      spots.push({ pos: t.pos.clone(), dir: t.dir.clone().add(new THREE.Vector3(0, 0.4, 0.4)).normalize(), s: 1.1 + rng() * 0.5 });
-    }
-    // fallen blooms scattered on the lawn in front of the shed (IMG_3781)
-    fallenBloomsFrom = spots.length;
-    for (const { x, z } of FALLEN_BLOOMS) {
-      spots.push({
-        pos: new THREE.Vector3(x, 0.03, z),
-        dir: new THREE.Vector3((rng() - 0.5) * 0.6, 1, (rng() - 0.5) * 0.6).normalize(),
-        s: 0.95 + rng() * 0.3,
-      });
-    }
-    const blooms = new THREE.InstancedMesh(bloomGeo, bloomMat, spots.length);
+    const rngB = mulberry32(1217);
+    const center = new THREE.Vector3(-6.8, 3.4, 12.0);
+    const out = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    // The outermost shoots: flowers open at the tips, out in the light
+    const shoots = camellia.terminals
+      .filter((t: Terminal) => t.depth >= 2)
+      .map((t) => ({ t, r: t.pos.distanceTo(center) }))
+      .sort((a, b) => b.r - a.r);
+    const pool = shoots.slice(0, Math.ceil(shoots.length * 0.4));
+    const N = Math.min(46, pool.length);
+    const blooms = new THREE.InstancedMesh(buildCamelliaBloom({ seed: 5, wilt: 0.05, nu: 3, nv: 4, stamens: 16 }), bloomMat, N);
     const q = new THREE.Quaternion();
     const q2 = new THREE.Quaternion();
     const m = new THREE.Matrix4();
-    spots.forEach((s, i) => {
-      q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), s.dir);
-      q2.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng() * 6.28);
-      q.multiply(q2);
-      m.compose(s.pos, q, new THREE.Vector3(s.s, s.s, s.s));
+    for (let i = 0; i < N; i++) {
+      const { t } = pool[Math.floor(((i + rngB() * 0.9) / N) * pool.length)];
+      out.copy(t.pos).sub(center).normalize().addScaledVector(t.dir, 0.5);
+      out.y += 0.15;
+      out.normalize();
+      q.setFromUnitVectors(up, out).multiply(q2.setFromAxisAngle(up, rngB() * 6.28));
+      const s = 0.85 + rngB() * 0.3;
+      m.compose(out.multiplyScalar(0.56).add(t.pos), q, new THREE.Vector3(s, s, s));
       blooms.setMatrixAt(i, m);
-    });
+    }
     blooms.instanceMatrix.needsUpdate = true;
     blooms.computeBoundingSphere();
     blooms.castShadow = true;
     blooms.receiveShadow = true;
     blooms.name = 'CamelliaBlooms';
     treesGroup.add(blooms);
-    bloomMesh = blooms;
-    for (let i = fallenBloomsFrom; i < spots.length; i++) fallenBloomY.push(blooms.instanceMatrix.array[i * 16 + 13]);
   }
 
   // D. Sunlit broadleaf evergreen mass on the right (IMG_3781 right edge)
@@ -621,15 +563,7 @@ export async function createEnvironment(
       ENV_UNIFORMS.uSnow.value = a;
       backdropSnow.value = a;
       // The fallen blooms are buried as the blanket builds (and come back as it melts)
-      const sink = THREE.MathUtils.smoothstep(a, 0.3, 0.85) * 0.12;
-      if (bloomMesh && (Math.abs(sink - bloomSink) > 2e-4 || (sink === 0 && bloomSink !== 0))) {
-        bloomSink = sink;
-        const arr = bloomMesh.instanceMatrix.array;
-        fallenBloomY.forEach((y, k) => {
-          arr[(fallenBloomsFrom + k) * 16 + 13] = y - sink;
-        });
-        bloomMesh.instanceMatrix.needsUpdate = true;
-      }
+      fallenBlooms.position.y = -THREE.MathUtils.smoothstep(a, 0.3, 0.85) * 0.12;
     },
     update(dt: number, elapsed: number, doors: DoorState = false, ballBlockers?: readonly BallBlocker[]) {
       ENV_UNIFORMS.uTime.value = elapsed;
