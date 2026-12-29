@@ -1,9 +1,6 @@
 ## Open Todos
 
 - [ ] need barking sound effects timed with bark animation
-- [ ] need to refine the interior slightly
-  - Done: daylight falls off from the doorway and windows, floor plank seams fixed, camera lowered to show the floor, brown pegboard, cozy props (below)
-  - Left: the older furnishings are still plain boxes (toolbox, tote, shelf bins, hand tools, ladder); grainy AO along the room's corners and window casings
 
 ## Feature Ideas
 
@@ -16,7 +13,7 @@
   - [x] Woven mat inside the doorway, dog bed in the afternoon sun patch, water bowl (`src/scene/interiorProps.ts`)
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
   - [x] Coiled cord and work gloves
-  - Cleaner inner window/door shading (grainy half-res AO)
+  - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
@@ -33,6 +30,8 @@
 
 ## Closed Todos
 
+- [x] need to refine the interior slightly
+  - Daylight falls off from the doorway and windows, floor plank seams fixed, camera lowered, cozy props (`c01a5ea`); real tools on a drilled pegboard, toolbox, lidded tote, canvas bins (one full of tennis balls), shelf brackets, proper step ladder, peg rail with broom, dustpan and Tuck's leash (`1fb3692`); the grain along corners and props came from a bug in three's AO denoiser (`c476363`)
 - [x] The flowers in the yard are cute but unrealistic for South Louisiana this time of year
   - Rebuilt from the December photo as fallen Camellia japonica: crimson, crumpled, bedded in the grass, with loose petals and a drift under the shrub (`src/scene/camellia.ts`)
 - [x] wind sounds too much like waves (volume changes are too extreme) - and in general wind is too loud

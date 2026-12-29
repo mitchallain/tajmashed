@@ -5,7 +5,55 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 2/10 (session 22) — 2026-12-28 — shed interior, first half
+### Loop session 3/10 (session 23) — 2026-12-28 — shed interior finished, AO grain fixed
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits since that SHA:** `7c112f0` camellias, `8c1c554` session 20's dog work (movement **still
+not reviewed by the user**; revertible on its own), `4db1860` docs, `c01a5ea` interior first half,
+`5363fec` docs, then this session: `c476363` AO grain, `1fb3692` furnishings, plus this docs commit.
+
+**Done:**
+- `src/scene/interiorFurnishings.ts` (`1fb3692`): hammer, wrenches, screwdrivers, framing square and
+  saw on the pegboard; toolbox, tote, canvas bins, shelf brackets, step ladder; on the left wall a
+  peg rail with a broom, dustpan and leash. `shed.ts` keeps only the wood-textured bench, pegboard
+  and shelf boards, and takes their positions from `BENCH` / `PEGBOARD` / `WALL_SHELVES`.
+- `src/scene/propGeometry.ts`: shared builders (`finishGeometry`, `gridSurface`, `outline`, new
+  `loft`, `plate`, `bar`) and the finishes, now `matte` / `satin` / `metal` (one draw each).
+  `loft` rings run bottom to top outside, then in and down for an inside. Tests check that solid
+  parts are wound outward and that things rest on their surfaces.
+- Pegboard holes are a 32 px texture tile per hole (`pegboardHole` in `textures.ts`).
+- AO grain (`c476363`): it was **not** the bilateral upsample, as guessed last session; it was already
+  in the denoised AO, at full resolution too. three r187's `PoissonDenoiseShader` rotates its sample
+  disc by `mat2(x, -y, x, y)`, which is not a rotation. `createGtao()` in `quality.ts` patches that
+  string: **recheck it when upgrading three** (if the string changes, the patch silently does nothing).
+
+**Checked:** 94/94 tests, `tsc` and build clean; headless pictures of the interior at Low, Medium
+(rain), High (day, night) and Ultra (Christmas), and the front view at High; no console errors. GPU
+at High against `5363fec`, final code (one run) vs base: interior 0.805 vs 0.800–0.812 ms (229 vs 256
+draws); front 1.160 vs 1.115–1.120 ms (333 vs 351 draws), about 4% more. Front was 1.128 before the
+AO fix, but that is one run each, so the split is not established.
+
+**Next, in the recommended order:**
+1. Small: at wide windows (1440×757) the door jamb covers the right edge of `cam=interior`. It did
+   before this session too. The camera is at z 2.12, outside the wall (`CAMERA_PRESETS` in `main.ts`);
+   keep clear of the door leaves if moving it.
+2. Rain, the rest: drops on the window glass, canopy drips, soft distant thunder.
+3. Golden-hour light shafts (High / Ultra).
+4. Optional AO polish: denoise `radius` 5 with `depthPhi` 0.05 looked slightly smoother still (tried
+   live, one view only). The soft dark halo on the wall behind the ladder is GTAO itself.
+5. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item needs the user
+   to listen.
+
+**Scratch tooling:** `/tmp/tj23/` (`v.json` eight interior views for `/tmp/tjnew/run.mjs`, `grid.py`
+contact sheets, `crop.py` enlarged side-by-sides, `ao2.json` live denoiser experiments). For an A/B,
+`vite build` + `vite preview --port 5189` in a worktree avoids the shared dep cache, and `?debug`
+works there. Don't edit sources while a capture runs against 5180: the page reloads mid-script.
+
+### Loop session 2/10 (session 22) — 2026-12-28 — shed interior, first half (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
@@ -15,7 +63,8 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 reviewed by the user**; revertible on its own), `4db1860` docs, `c01a5ea` interior (this session).
 
 **Done (`c01a5ea`):**
-- `src/scene/interiorProps.ts` (pure, `tests/interiorProps.test.ts`): dog bed, doormat, water bowl,
+- `src/scene/interiorProps.ts` (pure, `tests/interiorProps.test.ts`; helpers since moved to
+  `propGeometry.ts`): dog bed, doormat, water bowl,
   coiled extension cord, leather gloves. World-space parts with vertex colours and two finishes
   (`matte`, `satin`), merged by `mergeStaticMeshes` into one draw each. Add new props there: every
   part needs exactly position / normal / uv / color plus an index. `DOG_BED` (with `padY`) and
