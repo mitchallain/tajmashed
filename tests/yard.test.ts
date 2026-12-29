@@ -8,6 +8,7 @@ import {
   getYardSurface,
   getShedSurface,
   getPawSurface,
+  placePawInShed,
   canWalkInShed,
   getStepFrontApproach,
   clampToYard,
@@ -133,6 +134,23 @@ describe('indoor walk (opt-in, from the top tread)', () => {
       assert.equal(getPawSurface(STEP_POS.x, SHED.halfD + 0.45, swing), 'stepLow');
       assert.equal(getPawSurface(ASIDE_POS.x, ASIDE_POS.z, swing), 'brick');
       assert.equal(getPawSurface(0, -SHED.halfD - 1, swing), 'lawn');
+    }
+  });
+
+  it('brings every paw down on real footing, off the walls, the step edge and the sill riser', () => {
+    for (let x = -2.4; x <= 2.4; x += 0.03) {
+      for (let z = -2; z <= 2.6; z += 0.03) {
+        const p = placePawInShed(x, z);
+        const s = getShedSurface(p.x, p.z);
+        assert.ok(s, `${x},${z} -> ${p.x},${p.z}`);
+        assert.equal(p.y, s.y);
+        if (s.surface === 'stepHigh') assert.ok(getShedSurface(p.x, p.z - 0.024)?.surface === 'stepHigh');
+      }
+    }
+    // A spot already clear of the edges is left alone
+    for (const p of [STEP_POS, DOOR_MAT, floor, sill]) {
+      const q = placePawInShed(p.x, p.z);
+      assert.deepEqual([q.x, q.z], [p.x, p.z]);
     }
   });
 

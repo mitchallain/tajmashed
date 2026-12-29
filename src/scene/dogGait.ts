@@ -31,7 +31,7 @@ import {
   type LegSolveSpec,
 } from './dogSkeleton.ts';
 import { SHED } from './dimensions.ts';
-import { getYardSurface, STEP_POS, TOP_STEP } from './yard.ts';
+import { getYardSurface, placePawInShed, STEP_POS, TOP_STEP } from './yard.ts';
 import { clamp, clamp01, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 
 export { solveTwoBoneIK } from './dogSkeleton.ts';
@@ -144,6 +144,13 @@ export interface DogGaitEngine {
   /** Current (smoothed) sit / play-bow / lying weight, 0..1: the body is folded into a pose. */
   readonly poseWeight: number;
   resetFeetToWorld(rootPos: THREE.Vector3, rootYaw: number): void;
+  /**
+   * Footing for the walk between the top step and the room (off by default; nothing uses it yet):
+   * paws land on the tread, sill, planks and mat instead of the yard's solid shed. Only while on
+   * that walk with the doors fully open, with every leg of it cleared by `canWalkInShed`. Cross at
+   * ~0.3 m/s: any faster, the short legs run out of reach over the 44 mm sill.
+   */
+  setShedFooting(on: boolean): void;
   forceDebugPose(pose: DebugPoseName, speed?: number, phase?: number): void;
   clearDebugPose(): void;
   update(dt: number, elapsed: number, rootPos: THREE.Vector3, rootYaw: number, cmd: GaitCommand, skel: DogSkeletonRuntime): GaitDiagnostics;
@@ -279,6 +286,8 @@ function stepSpring(s: Spring, target: number, freqHz: number, damping: number, 
 // Engine
 // ---------------------------------------------------------------------------
 const PAW_Y = 0.012;
+/** On the shed walk: how far into a swing a paw commits to its landing spot (tread, sill or floor). */
+const SHED_COMMIT = 0.35;
 /** Longest stance sweep (m) the short legs can hold without over-reaching. */
 const MAX_STANCE_SWEEP_FORE = 0.19;
 const MAX_STANCE_SWEEP_HIND = 0.178;
@@ -583,12 +592,21 @@ export function createDogGaitEngine(): DogGaitEngine {
     const dz = w.z - rootZ;
     return out.set(dx * cosY - dz * sinY, w.y - rootY, dx * sinY + dz * cosY);
   };
-  const groundAt = (x: number, z: number): number => getYardSurface(x, z).y;
+  let shedFooting = false;
+  /** Eased ground heights under the fore / hind paws on the shed walk (NaN = start afresh). */
+  let shedFore = NaN;
+  let shedHind = NaN;
+  const groundAt = (x: number, z: number): number => (shedFooting ? placePawInShed(x, z) : getYardSurface(x, z)).y;
   /**
    * Keep the turn into the sit on the upper tread. Leading the turn too far can put a
    * hind target behind the tread, dropping it all the way to the bricks for a frame.
    */
   const groundStep = (out: THREE.Vector3): void => {
+    if (shedFooting) {
+      const p = placePawInShed(out.x, out.z);
+      out.set(p.x, p.y + PAW_Y, p.z);
+      return;
+    }
     if (rootY === STEP_POS.y && getYardSurface(rootX, rootZ).surface === 'stepHigh') {
       out.z = clamp(out.z, TOP_STEP.minZ + 0.025, TOP_STEP.maxZ - 0.032);
     } else if (out.x > SHED.brickMinX && out.x < SHED.brickMaxX) {
@@ -605,7 +623,8 @@ export function createDogGaitEngine(): DogGaitEngine {
   const plantAllAtNeutral = (): void => {
     for (let c = 0; c < 4; c++) {
       toWorld(neutral[c], legs[c].plant);
-      legs[c].plant.y = groundAt(legs[c].plant.x, legs[c].plant.z) + PAW_Y;
+      if (shedFooting) groundStep(legs[c].plant);
+      else legs[c].plant.y = groundAt(legs[c].plant.x, legs[c].plant.z) + PAW_Y;
       legs[c].foot.copy(legs[c].plant);
       legs[c].lift.copy(legs[c].plant);
       legs[c].planted = true;
@@ -624,6 +643,7 @@ export function createDogGaitEngine(): DogGaitEngine {
     yawRateS = 0;
     accelS = 0;
     prevFwdV = 0;
+    shedFore = shedHind = NaN;
     initialized = true;
   };
 
@@ -634,7 +654,10 @@ export function createDogGaitEngine(): DogGaitEngine {
     const hz = lerp(u - Math.sin(2 * Math.PI * u) / (2 * Math.PI), 1 - (1 - u) * (1 - u), quick);
     out.lerpVectors(from, to, hz);
     const clearance = lift + Math.max(0, to.y - from.y) * 0.8;
-    out.y = lerp(from.y, to.y, smoothstep(0.1, 0.9, u)) + clearance * Math.sin(Math.PI * Math.pow(u, 0.8));
+    // Over the sill: up before the riser, and down only once past its lip
+    const drop = to.y - from.y;
+    const rise = !shedFooting || Math.abs(drop) < 0.005 ? smoothstep(0.1, 0.9, u) : drop > 0 ? smoothstep(0, 0.45, u) : smoothstep(0.6, 1, u);
+    out.y = lerp(from.y, to.y, rise) + clearance * Math.sin(Math.PI * Math.pow(u, 0.8));
     return out;
   };
 
@@ -660,9 +683,12 @@ export function createDogGaitEngine(): DogGaitEngine {
   /** Advance a time-based swing; returns its progress, or -1 on the frame it lands. */
   const stepIdleSwing = (leg: LegState, dt: number): number => {
     leg.idleSwingT += dt * leg.idleRate;
-    toWorld(leg.idleTargetM, leg.idleTarget);
-    groundStep(leg.idleTarget);
     const s = Math.min(1, leg.idleSwingT);
+    // (on the shed walk the paw commits to its landing spot early, see the stride below)
+    if (!shedFooting || s <= SHED_COMMIT) {
+      toWorld(leg.idleTargetM, leg.idleTarget);
+      groundStep(leg.idleTarget);
+    }
     swingPos(leg.lift, leg.idleTarget, s, leg.idleLift, leg.foot, leg.idleQuick);
     leg.planted = false;
     if (leg.idleSwingT >= 1) {
@@ -745,6 +771,10 @@ export function createDogGaitEngine(): DogGaitEngine {
       return Math.max(sitW, bowW, lieW);
     },
     resetFeetToWorld,
+    setShedFooting(on: boolean) {
+      if (on !== shedFooting) shedFore = shedHind = NaN;
+      shedFooting = on;
+    },
     forceDebugPose(pose: DebugPoseName, speed?: number, ph?: number) {
       debug = { pose, speed: fin(speed ?? DEFAULT_DEBUG_SPEED[pose] ?? 0), phase: ph === undefined ? undefined : frac(fin(ph)) };
       if (pose === 'jump') jump = null;
@@ -986,6 +1016,12 @@ export function createDogGaitEngine(): DogGaitEngine {
         // (the treadmill runs on flat ground wherever the pup happens to stand)
         gFore = rootY;
         gHind = rootY;
+      }
+      if (shedFooting) {
+        // The ground under a swinging paw steps 44 mm at the sill: carry the body over it smoothly
+        const a = Number.isFinite(shedFore) ? 1 - Math.exp(-12 * dt) : 1;
+        gFore = shedFore = a === 1 ? gFore : lerp(shedFore, gFore, a);
+        gHind = shedHind = a === 1 ? gHind : lerp(shedHind, gHind, a);
       }
       const terrainPitch = clamp(Math.atan2(gFore - gHind, 0.24), -0.45, 0.45);
       bodyY += clamp((gFore + gHind) * 0.5 - rootY, -0.2, 0.2);
@@ -1393,7 +1429,8 @@ export function createDogGaitEngine(): DogGaitEngine {
               const from = Math.min(leg.swingFrom, 0.98);
               const s = clamp01((p - from) / Math.max(1 - from, 1e-3));
               const swingTime = (1 - from) / Math.max(freqS, 0.5);
-              predictLanding(c, (1 - s) * swingTime, stanceTime, tmp);
+              if (shedFooting && s > SHED_COMMIT) tmp.copy(leg.idleTarget);
+              else predictLanding(c, (1 - s) * swingTime, stanceTime, tmp);
               toModel(tmp, leg.idleTargetM);
               leg.idleSwingT = s;
               leg.idleLift = liftS;
@@ -1439,8 +1476,9 @@ export function createDogGaitEngine(): DogGaitEngine {
             if (stance) {
               if (!leg.planted) {
                 leg.planted = true;
-                leg.plant.copy(leg.foot);
-                leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
+                // (a few mm short of the sill is still the tread: finish on the chosen spot)
+                leg.plant.copy(shedFooting ? leg.idleTarget : leg.foot);
+                if (!shedFooting) leg.plant.y = groundAt(leg.plant.x, leg.plant.z) + PAW_Y;
                 if (!hind) scapY[c === 1 ? 0 : 1].v -= 0.25 + 0.35 * gallopness;
               }
               leg.idleSwingT = -1;
@@ -1454,7 +1492,12 @@ export function createDogGaitEngine(): DogGaitEngine {
               const s = clamp01((p - from) / Math.max(1 - from, 1e-3));
               swingS = s;
               const tRem = (1 - s) * (1 - from) / Math.max(freqS, 0.5);
-              predictLanding(c, tRem, stanceTime, tmp);
+              if (shedFooting) {
+                // Settle on tread, sill or floor early in the swing: a late change of mind across the riser
+                // would snap the paw 44 mm up or down
+                if (s <= SHED_COMMIT || leg.lift.equals(leg.foot)) predictLanding(c, tRem, stanceTime, leg.idleTarget);
+                tmp.copy(leg.idleTarget);
+              } else predictLanding(c, tRem, stanceTime, tmp);
               swingPos(leg.lift, tmp, s, liftS, leg.foot, hind ? 0.6 * gallopness + 0.3 : 0);
               if (!hind) {
                 const r = foreReach(s, stepSpeed);
@@ -1471,6 +1514,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             swingS = stepIdleSwing(leg, dt);
           } else if (poseW < 0.05) {
             toWorld(neutral[c], tmp);
+            if (shedFooting) groundStep(tmp); // (don't keep stepping toward a spot off the tread)
             const stretched = Math.hypot(tmp.x - leg.plant.x, tmp.z - leg.plant.z) > 0.045;
             // One leg at a time, or a diagonal pair ([LH, LF, RH, RF]: 0+3, 1+2)
             let blocked = false;

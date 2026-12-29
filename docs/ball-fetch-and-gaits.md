@@ -81,7 +81,16 @@ Paw sounds use `getPawSurface(x, z, shed.doorSwing)` for both pad contacts and h
 The projecting sill wins over the tread only at full swing. The sill has a short bright tap,
 the click-vinyl a lower hollow knock and claw ticks, the woven mat a soft scuff. All use the
 usual position-based room acoustics; the roof keeps the contacts dry even in rain or snow.
-Tested with staged contacts only: neither the gait nor the AI uses the indoor route yet.
+Tested with staged contacts only: the AI doesn't use the indoor route yet.
+
+`gait.setShedFooting(true)` lets the paws land on that footing (off by default; nothing in the app
+calls it, and off the gait is unchanged). `placePawInShed` keeps each landing spot out of the
+walls, on the tread and clear of the sill's riser. A paw commits to its spot at 35 % of the swing,
+rises early to step up and drops late to step down, so it neither clips the lip nor changes level
+at the last moment; the body's height eases over the 44 mm. **Cross at about 0.3 m/s.** Faster, the
+short legs run out of reach at the riser: at 0.45-0.6 m/s a trailing pad can lift 1.5-4 cm while
+it still counts as planted. Turn it on only for a crossing `canWalkInShed` has cleared, with the
+doors fully open. The root height still has to come from `getShedSurface`.
 
 The **Pup** follow camera (`pupFollowCam.ts`) uses the actual leaf swing. At full swing, selecting
 Pup while he's between the leaves or inside leaves the doors open. From the top step inward the

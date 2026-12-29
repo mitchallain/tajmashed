@@ -8,6 +8,8 @@ import {
   createDogGaitEngine,
   type GaitCommand,
 } from '../src/scene/dogGait.ts';
+import { DOOR_MAT, SILL } from '../src/scene/interiorLayout.ts';
+import { getShedSurface, STEP_POS } from '../src/scene/yard.ts';
 
 function baseCmd(overrides: Partial<GaitCommand> = {}): GaitCommand {
   return {
@@ -338,5 +340,112 @@ describe('canine gait biomechanics and analytical IK', () => {
       const paw = skel.getBoneWorldPos(BONE.FL_PAW, new THREE.Vector3());
       assert.ok(Number.isFinite(paw.x) && Number.isFinite(paw.y) && Number.isFinite(paw.z));
     }
+  });
+});
+
+describe('shed footing (opt-in)', () => {
+  const PAD = 0.012;
+
+  for (const [name, from, to] of [['in', STEP_POS, DOOR_MAT], ['out', DOOR_MAT, STEP_POS]] as const) {
+    it(`walks ${name} over the sill: paws on each surface, none through it, no jolt`, () => {
+      const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+      const len = Math.hypot(to.x - from.x, to.z - from.z);
+      for (const fps of [120, 60, 20]) {
+        // Different waits put the paws at different spots on the way to the riser
+        for (let k = 0; k < 12; k++) {
+          const label = `${fps} fps, start ${k}`;
+          const dt = 1 / fps;
+          const skel = createDogSkeleton();
+          const gait = createDogGaitEngine();
+          gait.setShedFooting(true);
+          const root = new THREE.Vector3(from.x, getShedSurface(from.x, from.z)!.y, from.z);
+          gait.resetFeetToWorld(root, yaw);
+          const pelvis = new THREE.Vector3();
+          const touch: (THREE.Vector3 | null)[] = [null, null, null, null];
+          const seen = new Set<string>();
+          let bodyY = NaN;
+          let d = 0;
+          let v = 0;
+          for (let i = 0; i < 6 * fps; i++) {
+            const speed = i * dt > k * 0.02 && d < len - 0.02 ? 0.3 : 0;
+            v += (speed - v) * (1 - Math.exp(-8 * dt));
+            d = Math.min(len, d + v * dt);
+            root.x = from.x + ((to.x - from.x) * d) / len;
+            root.z = from.z + ((to.z - from.z) * d) / len;
+            root.y = getShedSurface(root.x, root.z)!.y;
+            const diag = gait.update(dt, i * dt, root, yaw, baseCmd({ speed }), skel);
+            for (const m of skel.boneMatrices) assert.ok(m.elements.every(Number.isFinite));
+            const y = skel.getBoneWorldPos(BONE.PELVIS, pelvis).y + root.y;
+            if (i > 0) assert.ok(Math.abs(y - bodyY) < 0.25 * dt + 0.002, `${label}: body jolted ${y - bodyY}`);
+            bodyY = y;
+            diag.footWorldPos.forEach((p, c) => {
+              const s = getShedSurface(p.x, p.z);
+              assert.ok(s, `${label}: paw ${c} off the footing at ${p.x}, ${p.z}`);
+              const above = p.y - PAD - s.y;
+              assert.ok(above > -0.002, `${label}: paw ${c} ${above} into the ${s.surface}`);
+              if (!diag.groundedFeet[c]) {
+                touch[c] = null;
+                return;
+              }
+              // At full stretch over the riser a trailing pad peels up about a centimetre
+              assert.ok(above < 0.013, `${label}: planted paw ${c} floats ${above}`);
+              touch[c] ??= p.clone();
+              assert.ok(p.distanceTo(touch[c]!) < 0.03, `${label}: planted paw ${c} dragged ${p.distanceTo(touch[c]!)}`);
+              seen.add(s.surface);
+            });
+          }
+          assert.ok(d > len - 0.03, `${label}: got there`);
+          for (const s of ['stepHigh', 'sill', 'mat']) assert.ok(seen.has(s), `${label}: never stood on the ${s}`);
+        }
+      }
+    });
+  }
+
+  it('turns round on the mat and then stands still', () => {
+    for (const dt of [1 / 60, 0.05]) {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      gait.setShedFooting(true);
+      const root = new THREE.Vector3(DOOR_MAT.x, getShedSurface(DOOR_MAT.x, DOOR_MAT.z)!.y, DOOR_MAT.z);
+      gait.resetFeetToWorld(root, 0);
+      let yaw = 0;
+      let late = 0;
+      for (let t = 0; t < 5; t += dt) {
+        const yawRate = t < 1.5 ? 2.1 : 0;
+        yaw += yawRate * dt;
+        const diag = gait.update(dt, t, root, yaw, baseCmd({ yawRate }), skel);
+        diag.footWorldPos.forEach((p, c) => {
+          const above = p.y - PAD - getShedSurface(p.x, p.z)!.y;
+          assert.ok(above > -0.003, `paw ${c} sank ${above}`);
+          if (diag.groundedFeet[c]) assert.ok(above < 0.013, `paw ${c} floats ${above}`);
+          if (t > 3 && !diag.groundedFeet[c]) late++;
+        });
+      }
+      assert.equal(late, 0, 'kept shuffling');
+    }
+  });
+
+  it('is off unless asked for: the shed stays solid underfoot', () => {
+    const run = (toggle: boolean): number[] => {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      if (toggle) {
+        gait.setShedFooting(true);
+        gait.setShedFooting(false);
+      }
+      const root = new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z);
+      gait.resetFeetToWorld(root, 0);
+      const out: number[] = [];
+      for (let i = 0; i < 180; i++) {
+        const yawRate = i < 80 ? 2.3 : 0;
+        const diag = gait.update(1 / 60, i / 60, root, Math.min(i, 80) * (2.3 / 60), baseCmd({ yawRate }), skel);
+        for (const p of diag.footWorldPos) out.push(p.x, p.y, p.z);
+      }
+      return out;
+    };
+    const plain = run(false);
+    assert.deepEqual(run(true), plain);
+    // Standing facing the doors, every paw keeps to the tread, short of the sill
+    for (const z of [2, 5, 8, 11].map((i) => plain[plain.length - 12 + i])) assert.ok(z > SILL.frontZ, `paw at ${z}`);
   });
 });

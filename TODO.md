@@ -6,6 +6,7 @@
 
 - [ ] Tuck sheltering *inside* the shed during rain or snow when the doors are open
   - [x] Walkable floor and open doorway in `yard.ts`, with sill and mat heights and clearance around the workbench, ladder, bed and bowl (`99851e3`; geometry only)
+  - [x] Paw placement over the sill, planks and mat (`setShedFooting`; opt-in, scripted walks only, not used by the AI yet)
   - Climb the steps, shake off at the threshold (drying faster indoors), and sit or curl up inside watching the weather through the open doorway
   - Fetch and door handoff: dart out for a thrown ball and return inside; doors wait for him to trot back out before closing
   - [x] Pup follow camera frames him through the fully open doorway from outside (`8d8ec58`; tested with staged positions)

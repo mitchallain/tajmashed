@@ -384,6 +384,31 @@ export function getShedSurface(x: number, z: number): { y: number; surface: 'ste
   return { y: FLOOR_Y, surface: 'floor' };
 }
 
+/**
+ * Where a paw aimed at (x, z) should come down on the indoor walk: on the tread, the sill or the
+ * room's floor, never in a wall or off the edge of the step. Toes point up to 24 mm ahead of the
+ * pad, so a paw on the tread also keeps that far off the front of the sill. Furniture is left to
+ * `canWalkInShed`, which must have cleared the walk first.
+ */
+export function placePawInShed(x: number, z: number): { x: number; y: number; z: number } {
+  const jambL = SHED.door.leftX + 0.04;
+  const jambR = SHED.door.rightX - 0.04;
+  if (z > SILL.frontZ) {
+    x = Math.min(TOP_STEP.maxX - 0.02, Math.max(TOP_STEP.minX + 0.02, x));
+    z = Math.min(TOP_STEP.maxZ - 0.032, Math.max(SILL.frontZ + 0.028, z));
+  } else {
+    // In the wall: whichever is nearer, the opening or the room
+    const aside = Math.max(jambL - x, x - jambR, 0);
+    if (z > ROOM.maxZ && aside <= z - ROOM.maxZ) x = Math.min(jambR, Math.max(jambL, x));
+    else if (z > ROOM.maxZ - 0.02 && aside > 0) z = ROOM.maxZ - 0.02;
+    if (z <= ROOM.maxZ) {
+      x = Math.min(ROOM.maxX - 0.02, Math.max(ROOM.minX + 0.02, x));
+      z = Math.max(ROOM.minZ + 0.02, z);
+    }
+  }
+  return { x, y: getShedSurface(x, z)?.y ?? FLOOR_Y, z };
+}
+
 /** Material for a paw sound, not a change to the yard's collision or ground heights. */
 export function getPawSurface(x: number, z: number, doors: DoorState): PawSurface {
   // A paw can overhang the back of the step during a turn. Only count the
