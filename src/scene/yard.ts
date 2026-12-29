@@ -56,7 +56,7 @@ export const ASIDE_POS: Readonly<{ x: number; y: number; z: number }> = Object.f
 // Step boxes (tread footprints including the nosing), matching addStepBox in shed.ts
 const STEP_NOSING = 0.022;
 const STEP_Z_BACK = SHED.halfD + 0.03;
-const TOP_STEP: Box = {
+export const TOP_STEP: Readonly<Box> = {
   minX: SHED.steps.centerX - SHED.steps.width / 2 - STEP_NOSING,
   maxX: SHED.steps.centerX + SHED.steps.width / 2 + STEP_NOSING,
   minZ: STEP_Z_BACK,
@@ -64,7 +64,7 @@ const TOP_STEP: Box = {
 };
 const LOW_STEP_W = SHED.steps.width + 0.07;
 const LOW_STEP_CX = SHED.steps.centerX + 0.035;
-const LOW_STEP: Box = {
+export const LOW_STEP: Readonly<Box> = {
   minX: LOW_STEP_CX - LOW_STEP_W / 2 - STEP_NOSING,
   maxX: LOW_STEP_CX + LOW_STEP_W / 2 + STEP_NOSING,
   minZ: STEP_Z_BACK + SHED.steps.treadDepth,

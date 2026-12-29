@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createDogSkeleton, BONE, NOSE_CENTER } from '../src/scene/dogSkeleton.ts';
+import { createDogSkeleton, BONE, BODY_BONES, NOSE_CENTER } from '../src/scene/dogSkeleton.ts';
 import {
   computeGaitParameters,
   solveTwoBoneIK,
@@ -84,6 +84,25 @@ describe('canine gait biomechanics and analytical IK', () => {
     }
     assert.equal(gait.isJumping, false);
     assert.ok(pos.distanceTo(jumpTo) < 0.03);
+  });
+
+  it('keeps the fore toes clear during low walking swings', () => {
+    const skel = createDogSkeleton();
+    const gait = createDogGaitEngine();
+    const root = new THREE.Vector3(-2, 0, 3);
+    gait.resetFeetToWorld(root, 0);
+    const cmd = baseCmd({ speed: 0.45 });
+    const toe = new THREE.Vector3();
+    const dt = 1 / 120;
+    for (let i = 0; i < 360; i++) {
+      root.z += cmd.speed * dt;
+      gait.update(dt, i * dt, root, 0, cmd, skel);
+      for (const paw of [BONE.FL_PAW, BONE.FR_PAW]) {
+        toe.fromArray(BODY_BONES[paw].capsuleEnd).applyMatrix4(skel.boneMatrices[paw]);
+        // Toe centre rests 10 mm above the lawn; allow 1 mm for the IK solve.
+        assert.ok(toe.y >= 0.009, `toe scraped the lawn at frame ${i}: ${toe.y}`);
+      }
+    }
   });
 
   it('finishes mid-swing steps when stopping instead of snapping paws to the ground', () => {

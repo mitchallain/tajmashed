@@ -177,7 +177,13 @@ export class QualityManager {
       (baseRenderPass as (...a: unknown[]) => void)(renderer, writeBuffer, readBuffer, ...rest);
     };
     this.composer.addPass(renderPass);
-    this.composer.addPass(new OutputPass());
+    // Scene alpha carries GTAO participation, never page transparency (also when AO is off).
+    const output = new OutputPass();
+    output.material.fragmentShader = output.material.fragmentShader.replace(
+      'gl_FragColor = texture2D( tDiffuse, vUv );',
+      'gl_FragColor = vec4(texture2D(tDiffuse, vUv).rgb, 1.0);'
+    );
+    this.composer.addPass(output);
   }
 
   /** Apply all knobs live. Safe to call repeatedly; only changed parts are rebuilt. */
@@ -509,6 +515,17 @@ export class QualityManager {
     // RenderPass leaves in readBuffer.depthTexture (see setSceneDepthTexture).
     const plainBlend = pass.blendMaterial;
     const bilateralBlend = createBilateralBlendMaterial(plainBlend);
+    // Fur writes depth in the scene but is absent from the normal pre-pass. Even a perfect
+    // upsample would stamp the bare skin, door panels, etc. onto the coat. The resolved scene
+    // alpha is the fraction of samples NOT covered by fur. Apply AO only to that fraction.
+    // GTAO copies readBuffer to writeBuffer before blending, so readBuffer is safe to sample.
+    for (const blend of [plainBlend, bilateralBlend]) {
+      blend.uniforms.tScene = { value: null };
+      blend.fragmentShader = 'uniform sampler2D tScene;\n' + blend.fragmentShader.replace(
+        'texel.rgb, intensity)',
+        'texel.rgb, intensity * clamp(texture2D(tScene, vUv).a, 0.0, 1.0))'
+      );
+    }
     const baseRender = pass.render.bind(pass);
     pass.render = (
       renderer: THREE.WebGLRenderer,
@@ -528,6 +545,7 @@ export class QualityManager {
       } else {
         pass.blendMaterial = plainBlend;
       }
+      pass.blendMaterial.uniforms.tScene.value = readBuffer.texture;
       (baseRender as (...a: unknown[]) => void)(renderer, writeBuffer, readBuffer, ...rest);
     };
 

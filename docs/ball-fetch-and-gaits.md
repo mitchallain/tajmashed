@@ -117,7 +117,9 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   skinned `MeshNormalMaterial` as `userData.aoMaterial` (`allowOverride = false`); `quality.ts`
   swaps it in around GTAO's `_overrideVisibility` / `_restoreVisibility`. Leaving them out of the
   pre-pass (`noAO`, as before) let the AO of whatever is behind the dog show through it. Fur
-  shells and tufts stay `noAO`.
+  shells, guard hairs and tufts stay `noAO`: they write opaque RGB but zero alpha per covered
+  sample. The resolved scene alpha masks the GTAO blend so door trim and bare ears don't show
+  through the coat. The output pass restores opaque alpha.
 - Coat markings are baked by carrying each standing vertex through the sit-pose skinning into the
   original seated bake, so the page-load sit matches the photo-tuned coat exactly.
 - Coat shading (fur shells): strands sit in **locks**, cells stretched ~3× along each part's
@@ -129,6 +131,9 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   hair cards alike, gets a Kajiya-Kay strand highlight: `RE_Direct` is wrapped
   (`FUR_SHEEN_GLSL`), so it is shadowed and masked like the rest of the direct light; it is
   skipped on white fur, where it barely shows (≈ +0.1 ms at `cam=pup` High).
+- In close views on Medium and up, tapered guard hairs grow over a shorter shell undercoat.
+  `dogHair.ts` samples the rest mesh by area, skipping bare patches. Each ribbon follows its
+  root's skinning and comb; distance LOD thins the same seeded set rather than resampling.
 - Hair cards use a feathery multi-lock texture with an alpha boost per mip level (distant cards
   keep their wisps under the alpha test). Scruff cards lie close to the coat (`lift`), thin out on
   the legs and belly (`lowDamp`), and no card may pass within `STRAP_CLEARANCE` of a harness
@@ -169,18 +174,18 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   At walk and trot the body shifts ≤ 9 mm toward the supporting paws (`WEIGHT_SHIFT_X`, the sum of
   each paw's pull toward its side around mid-stance: walk only in practice, the trot's diagonal
   pairs cancel) and the trot rolls the hips / withers ±0.028 rad with the hind / fore stance.
-- **Head carriage:** at walk and trot the base of the neck dips twice a stride with the fore
-  stance while the head counter-pitches (head pitch varies ≤ 1° over a stride, was 3–5°); at the
-  canter / gallop the neck reaches out with the extended suspension (`neckNod`) and the head
-  counters it and the body pitch.
+- **Head carriage:** the neck reaches progressively forward from walk to gallop. It dips
+  twice a stride with fore stance at a walk, but in suspension at a trot to absorb the larger
+  bounce. At canter / gallop the neck reaches out with the extended suspension (`neckNod`).
+  The head counter-pitches to steady the gaze.
 - **Momentum lean:** forward acceleration along the heading (from the measured root velocity,
   smoothed, ignored in jumps and 0.35 s after one) pitches the body 0.014 rad per m/s²: up to
   0.09 nose-down launching (haunches crouch 8 mm, neck reaches), up to 0.1 nose-up braking,
   pivoting about the withers (the haunches drop, the chest stays over the bracing fore legs; a
   pivot about the pelvis lifted the shoulders out of the fore legs' reach). Off while posed.
 - **Fore swing:** the carpus folds quickly after lift-off, holds, and opens out by 82 % of the
-  swing (`smoothstep(0, 0.26) × (1 − smoothstep(0.4, 0.82))`, 0.72 toward a folded pastern); at a
-  trot and faster the paw reaches up to 2.2 cm past its landing spot in late swing and is drawn
+  swing. Short steps use less fold (56 % at 0.45 m/s to full at 1.5 m/s) so the toes clear the
+  ground. At a trot and faster the paw reaches up to 2.2 cm past its landing spot in late swing and is drawn
   back onto it as it comes down (swing-leg retraction, `foreReach`).
 - **Debug treadmill** (`setDebugPose` gaits) runs on flat ground: the terrain pitch used to sample
   the yard under the swinging paws wherever the pup stood (the stoop's step edge pitched the
@@ -201,11 +206,19 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   `POSE_GLIDE_SPEED` (0.3 m/s) with a small lift arc, and a paw finishing a step lands on its
   posed spot. Tippy-tap lifts are applied after the pose blend and never written back to the
   planted paws (writing them back ratcheted the body upward, ~20 cm).
-- **Jumps:** hind push-off ends at u = 0.25; airborne paws ease out from where each left the
+- **Ordinary jumps:** hind push-off ends at u = 0.25; airborne paws ease out from where each left the
   ground (`jumpLiftU`); paws that were mid-step when the jump began stay up (`jumpFromAir`);
   reach and tuck settle by touchdown (u = 0.84) and paws stay where they touch down (no skid back
   along the model frame).
-- Ballistic jumps from exact `from → to` targets (stoop leaps, step hops, pounces). Springs are
+- **Return climb** (`JumpSpec.stairYaw`): two short bounds with separate world-space paw arcs.
+  A forepaw already in swing reaches straight for the tread; planted forepaws lift at u = 0.13.
+  The last stride flows into the crouch, with the hind paws gathering under the hips and pushing
+  off at 0.28. The chest rises first, then dips to catch the next tread (fore contacts 0.72 / 0.735,
+  hind 0.86 / 0.875). The hind paws land 4 cm forward of neutral so both pads fit on the tread.
+  The landing crouch carries into the next push. During the turn into the sit, predicted and
+  idle steps stay inside the upper tread's depth rather than reaching off the edge.
+  `tests/dogBehavior.test.ts` checks the actual IK pads and toe tips, footfall sequence and turn.
+- Other jumps use ballistic arcs between exact `from → to` targets (stoop leaps, pounces). Springs are
   sub-stepped (≤ 16 ms) and NaN-guarded; everything stays finite at `dt = 0.05` with 180° turns.
 - **Tail:** a travelling wave down `TAIL0`–`TAIL3` (springs 5 + 0.8 i Hz, damping 0.5). The wag
   rate is `lerp(WAG_HZ_CALM 1.25, WAG_HZ_EXCITED 3.8, excitement)` Hz (×0.65 galloping), eased,
@@ -306,7 +319,7 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
 - **CHASING:** lead-predicts a rolling ball. Mini-pounces at a still-bouncing ball.
   - *Lunge* (a ball on the ground: < 9 cm up, rolling < 2.2 m/s, not on the steps): once it is
     within ~26° of the heading and about a quarter second out (`0.52 + 0.22 × speed` m, 0.55–1.3 m),
-    the pup commits: it turns hard at the ball, surges (9 m/s², up to 4 m/s) and brakes hard
+    the pup commits: it turns hard at the ball, surges (9 m/s², target up to 3.2 m/s) and brakes hard
     (8 m/s²) so the mouth arrives still moving at ~0.6 m/s (the measured-acceleration lean makes
     that a nose-down drive and a haunches-down brake), with `lungeWeight` 1 and the jaws opening
     wide (0.2 → 0.58 rad). It catches the ball in a window around the diving mouth (`LUNGE_REACH`
@@ -326,13 +339,18 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     mouth-length from the ball, catches it, and hops down before the zoomies.
   - *Unreachable ball:* after 10 s a near-miss (< 0.6 m) counts as a catch; after 12 s the dog
     gives up and goes home (grab the ball again to restart).
-- **ZOOMIES:** arc sprints, jukes, proud trots, joy hops, play-bow teases; clicking the dog adds a
-  hop / speed burst.
+- **Running speed:** `steerTo` leaves walk and trot speeds alone. From 2.15 to 4.2 m/s it eases
+  into a 20% reduction in requested speed. The 4.1 m/s ceiling includes eagerness and click
+  bursts. The gait oscillator uses the resulting speed, so cadence slows with the run.
+- **ZOOMIES:** arc sprints, jukes, proud trots and play-bow teases. Clicking adds a brief burst
+  of speed, not a jump. At rest a happy click produces a wiggle or bow.
 - **DROP_BALL:** random visible-yard spot ≥ 1.5 m from the steps; slows, dips head, releases.
-- **RETURNING:** gallop or bouncy trot home. With the doors closed it steers to `CLIMB_FROM` on
-  the bricks off the steps' right end, hops diagonally onto the low step (`CLIMB_MID`), pauses
-  0.14 s, hops up to `STEP_POS` (landing heading ≈ −2.2), steps round on the spot to the resting
-  heading −0.82, then sits. In flight the behaviour only turns after take-off (24 % of the hop).
+- **RETURNING:** canter, gallop or trot home. With the doors closed it steers straight at the
+  lower tread from either side or the front. The landing splits the lateral distance to `STEP_POS`
+  between two bounds, keeping 16 cm clear of the tread ends. Takeoff follows the approach
+  without a fixed waypoint or pause. Each bound's duration follows the distance, and the dog
+  turns in flight rather than pivoting on the narrow lower tread. It steps round on top to
+  the resting heading −0.82, then sits.
 - **Doors opening while the pup is in a leaf's way** (e.g. sitting on the top step, under the
   right leaf): `main.ts` holds the doors (`doorOpenWait`) until `dog.inDoorSweep()` is false for
   the pelvis, neck and head bones (0.16 m margin), or 1.2 s at most. The step-aside hop to

@@ -41,7 +41,9 @@ import { SHED } from './dimensions.ts';
 import { clamp, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 import {
   ASIDE_POS,
+  LOW_STEP,
   STEP_POS,
+  TOP_STEP,
   VISIBLE_YARD_BOUNDS,
   YARD_BOUNDS,
   getSniffSpots,
@@ -224,7 +226,7 @@ const CATCH_DIST = 0.28;
 const LUNGE_REACH = 0.3;
 const LUNGE_WINDOW_FAR = 0.05;
 const LUNGE_WINDOW_NEAR = 0.035;
-const LUNGE_SURGE = 4.0;
+const LUNGE_SURGE = 3.2;
 const LUNGE_ACCEL = 9;
 const LUNGE_DECEL = 8;
 /** Still moving this fast as the jaws close (it flows on into the zoomies). */
@@ -242,18 +244,12 @@ const WET_SHAKE = 0.3;
 /** Angular acceleration limit for turning (rad/s²). */
 const YAW_ACCEL = 30;
 export const JAW_CARRY = 0.6;
-/**
- * Climbing back onto the steps (doors closed): from the bricks off the steps' right-hand end, a
- * diagonal hop onto the low step, then onto the top step. The treads are shallower than the pup is
- * long, so hopping up head-on left its front paws in the air over the next riser; on the diagonal
- * all four land on the tread, and it ends up facing along the top step, close to its resting heading.
- */
-const CLIMB_FROM: XZ = { x: SHED.steps.centerX + 0.78, z: SHED.halfD + 0.72 };
-/** Landing spot of the first hop, on the low step, between CLIMB_FROM and STEP_POS. */
-const CLIMB_MID = { x: SHED.steps.centerX + 0.3, y: SHED.steps.midY, z: SHED.halfD + 0.46 } as const;
+// Use the exposed part of the low tread (the upper nosing covers its back edge).
+const LOW_LANDING_Z = (TOP_STEP.maxZ + LOW_STEP.maxZ) / 2;
+const MAX_RUN_SPEED = 4.1;
 
 type Personality = 'tippyTaps' | 'playBow' | 'bouncyShift' | 'stepDownHop';
-type Maneuver = 'arcSprint' | 'juke' | 'proudTrot' | 'joyHop' | 'playBowTease';
+type Maneuver = 'arcSprint' | 'juke' | 'proudTrot' | 'playBowTease';
 
 function onStep(p: THREE.Vector3): boolean {
   const s = getYardSurface(p.x, p.z).surface;
@@ -284,7 +280,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   // Mood
   let excitement = 0.25;
   let happyTimer = 0;
-  let happyKind: 'wiggle' | 'bow' | 'hop' = 'wiggle';
+  let happyKind: 'wiggle' | 'bow' = 'wiggle';
   let pantTimer = 0;
   let burstTimer = 0;
   let personality: Personality = 'tippyTaps';
@@ -320,8 +316,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   /** Time spent perched on the steps reaching for a ball resting there. */
   let perchTime = 0;
   let eagerness = 1;
-  /** Pause on the low step between the two hops back up onto the top step. */
-  let climbPause = 0;
+  /** Heading for the second bound, only while following through on a return climb. */
+  let upperYaw: number | undefined;
   /** Settled into the sit on the step (hysteresis on the heading error). */
   let sitting = true;
   /** Holding a play bow / tippy taps while waiting for the throw (hysteresis). */
@@ -525,6 +521,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   const enter = (s: DogBehaviorState): void => {
     state = s;
     stateTime = 0;
+    upperYaw = undefined;
     lungeT = -1;
     lungeMisses = 0;
     lungeCool = 0;
@@ -543,16 +540,16 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   const fwdX = (): number => Math.sin(yaw);
   const fwdZ = (): number => Math.cos(yaw);
 
-  const startJump = (cb: BehaviorCallbacks, to: THREE.Vector3, apex: number, duration: number, then: (() => void) | null): void => {
+  const startJump = (cb: BehaviorCallbacks, to: THREE.Vector3, apex: number, duration: number, then: (() => void) | null, stairYaw?: number): void => {
     const from = position.clone();
     jumpTo.copy(to);
     jumpLeft = duration;
     jumpDur = duration;
     const dx = to.x - from.x;
     const dz = to.z - from.z;
-    jumpYaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : yaw;
+    jumpYaw = stairYaw ?? (Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : yaw);
     afterLand = then;
-    cb.onStartJump({ from, to: to.clone(), apexHeight: apex, duration });
+    cb.onStartJump({ from, to: to.clone(), apexHeight: apex, duration, stairYaw });
   };
 
   /** Safe landing spot on the ground (never inside obstacles / step boxes). */
@@ -596,7 +593,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     const maxRate = lerp(6.5, 3.4, clamp(speed / 4.5, 0, 1)) * (1 + burstTimer * 0.2);
     const err = Math.abs(wrapAngle(desiredYaw - yaw));
     turnToward(desiredYaw, maxRate, dt);
-    let want = topSpeed * (1 + Math.min(burstTimer, 1) * 0.15) * mobility;
+    // Leave walk and trot alone; ease into a 20% reduction at a sprint. Apply the
+    // ceiling after eagerness and click bursts, not just to the base chase speed.
+    const requested = topSpeed * (1 + Math.min(burstTimer, 1) * 0.15);
+    const runScale = 1 - 0.2 * smoothstep(2.15, 4.2, requested);
+    let want = Math.min(MAX_RUN_SPEED, requested * runScale) * mobility;
     // Slow into sharp turns, and brake for the arrival point
     want = Math.min(want, lerp(want, 0.35, clamp((err - 0.5) / 1.8, 0, 1)));
     if (arrive >= 0) want = Math.min(want, Math.sqrt(2 * 3.2 * Math.max(0, dist - arrive)) + 0.05);
@@ -672,9 +673,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     const r = rng();
     const outside = position.z < VISIBLE_YARD_BOUNDS.minZ - 0.5;
     if (first || outside || r < 0.34) maneuver = 'arcSprint';
-    else if (r < 0.54) maneuver = 'juke';
-    else if (r < 0.7) maneuver = 'proudTrot';
-    else if (r < 0.85) maneuver = 'joyHop';
+    else if (r < 0.6) maneuver = 'juke';
+    else if (r < 0.85) maneuver = 'proudTrot';
     else maneuver = 'playBowTease';
     switch (maneuver) {
       case 'arcSprint': {
@@ -703,10 +703,6 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         maneuverLeft = 0.7 + rng() * 0.5;
         break;
       }
-      case 'joyHop':
-        maneuverLeft = 0.5;
-        maneuverSpeed = Math.max(speed, 1.8);
-        break;
       case 'playBowTease':
         maneuverLeft = 0.6 + rng() * 0.5;
         maneuverSpeed = 0;
@@ -1291,23 +1287,12 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         if (expressive && xr() < 0.5) requestBark(1, 0.8);
         return;
       }
-      if (state === 'ZOOMIES') {
-        if (jumpLeft <= 0 && rng() < 0.6) {
-          maneuver = 'joyHop';
-          maneuverLeft = 0.5;
-          maneuverSpeed = Math.max(speed, 2);
-        } else {
-          burstTimer = 1.2;
-        }
-        return;
-      }
-      if (state === 'CHASING' || state === 'RETURNING') {
+      if (state === 'ZOOMIES' || state === 'CHASING' || state === 'RETURNING') {
         burstTimer = 1.0;
         return;
       }
       happyTimer = 3.2;
-      const r = rng();
-      happyKind = r < 0.45 ? 'wiggle' : r < 0.75 ? 'bow' : 'hop';
+      happyKind = rng() < 0.65 ? 'wiggle' : 'bow';
       excitement = Math.max(excitement, 0.9);
       restAct = null;
       // A happy bark or two
@@ -1538,9 +1523,6 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             } else if (happyKind === 'bow' && happyTimer > 1.4 && restErr < 0.2) {
               cmd.sitWeight = 0;
               cmd.playBowWeight = 1;
-            } else if (happyKind === 'hop' && happyTimer > 3.0 && jumpLeft <= 0) {
-              startJump(cb, position.clone(), position.y + 0.12, 0.36, null);
-              happyKind = 'wiggle';
             }
             cmd.pantAmount = Math.max(cmd.pantAmount, 0.8);
           }
@@ -1902,16 +1884,6 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               if (maneuver === 'proudTrot') cmd.headLookWorld = look.set(position.x + fwdX() * 2, position.y + 0.9, position.z + fwdZ() * 2);
               break;
             }
-            case 'joyHop': {
-              if (jumpLeft <= 0 && maneuverLeft > 0.2) {
-                const to = groundSpot(position.x + fwdX() * Math.max(0.35, speed * 0.36), position.z + fwdZ() * Math.max(0.35, speed * 0.36), new THREE.Vector3());
-                startJump(cb, to, Math.max(position.y, to.y) + 0.24, 0.36, null);
-                maneuverLeft = 0.1;
-              } else if (maneuverLeft <= 0) {
-                nextManeuver();
-              }
-              break;
-            }
             case 'playBowTease': {
               brake(dt);
               const cy = Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z);
@@ -1926,7 +1898,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               break;
             }
           }
-          if (zoomieLeft <= 0 && maneuver !== 'joyHop' && freeZoomies) {
+          if (zoomieLeft <= 0 && freeZoomies) {
             // Zoomies for the fun of it: puffed out, trot home
             freeZoomies = false;
             tired = Math.min(1, tired + 0.35);
@@ -1934,7 +1906,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             beginReturn(false);
             break;
           }
-          if (zoomieLeft <= 0 && maneuver !== 'joyHop') {
+          if (zoomieLeft <= 0) {
             enter('DROP_BALL');
             dropTarget = sampleVisibleYardPoint(rng, 1.5, doorsOpen);
             dropPhase = 0;
@@ -2014,30 +1986,43 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             // here, hop off toward home. Stepping aside for the doors is brisk: they wait for the
             // pup to clear their swing.
             brake(dt);
-            climbPause = Math.max(0, climbPause - dt);
             const target = toStep ? spot.set(STEP_POS.x, STEP_POS.y, STEP_POS.z) : groundSpot(h.x, h.z, spot);
+            if (toStep && upperYaw !== undefined) {
+              // Carry the first landing into the next push without pivoting on the narrow tread.
+              const span = Math.hypot(target.x - position.x, target.z - position.z);
+              startJump(cb, target, target.y + 0.035, 0.35 + 0.2 * span, null, upperYaw);
+              upperYaw = undefined;
+              break;
+            }
             const err = turnToward(Math.atan2(target.x - position.x, target.z - position.z), toStep ? 6 : 9, dt);
-            if (climbPause <= 0 && (err < 0.6 || stateTime > (toStep ? 0.5 : 0.3))) {
+            if (err < 0.6 || stateTime > (toStep ? 0.5 : 0.3)) {
               const lowStep = position.y < SHED.steps.topY - 0.05;
               startJump(cb, target, Math.max(position.y, target.y) + (toStep ? (lowStep ? 0.07 : 0.1) : 0.16), toStep ? (lowStep ? 0.3 : 0.34) : 0.42, null);
             }
             break;
           }
           if (toStep) {
-            // Climb the two steps like a short-legged dog: a diagonal hop onto the low step, a beat,
-            // then up onto the top step already angled toward the resting heading (it then steps
-            // round on the spot and sits)
-            const fd = Math.hypot(CLIMB_FROM.x - position.x, CLIMB_FROM.z - position.z);
-            if (fd >= 0.14) steerTo(CLIMB_FROM, fd > 2.5 ? returnSpeed : Math.min(returnSpeed, 1.6), dt, 0.0);
-            else {
-              brake(dt);
-              const jy = Math.atan2(CLIMB_MID.x - position.x, CLIMB_MID.z - position.z);
-              const err = turnToward(jy, 6, dt);
-              if (err < 0.35 && speed < 0.6) {
-                startJump(cb, new THREE.Vector3(CLIMB_MID.x, CLIMB_MID.y, CLIMB_MID.z), CLIMB_MID.y + 0.1, 0.36, () => {
-                  climbPause = 0.14;
-                });
-              }
+            // Split the lateral distance between the two bounds, keeping a paw-length
+            // clear of either end. Steer at the tread itself; there's no staging waypoint.
+            const x = clamp((position.x + STEP_POS.x) / 2, LOW_STEP.minX + 0.16, LOW_STEP.maxX - 0.16);
+            const mid = spot.set(x, SHED.steps.midY, LOW_LANDING_Z);
+            const dx = x - position.x, dz = mid.z - position.z;
+            const span = Math.hypot(dx, dz);
+            const heading = Math.atan2(dx, dz);
+            if (span < 1.3) cmd.headLookWorld = look.copy(mid);
+            // Near a corner the padded step box stops the chest a little farther out.
+            const gap = Math.max(LOW_STEP.minX - position.x, position.x - LOW_STEP.maxX, position.z - LOW_STEP.maxZ);
+            if ((span < 0.56 || gap < DOG_RADIUS + 0.06) && Math.abs(wrapAngle(heading - yaw)) < 0.38 && mobility > 0.9) {
+              // Turn toward the seat in flight. A slight diagonal keeps toes clear of
+              // the upper nosing even on a straight approach.
+              const side = dx > 0 ? 1 : -1;
+              const towardSeat = Math.atan2(STEP_POS.x - x, STEP_POS.z - mid.z);
+              const landingYaw = side * clamp((Math.abs(heading) + Math.abs(towardSeat)) / 2, 1.65, 2.65);
+              upperYaw = side * clamp(Math.abs(towardSeat) - 0.42, 1.65, 2.25);
+              speed = 0;
+              startJump(cb, mid, mid.y + 0.04, 0.36 + 0.22 * span, null, landingYaw);
+            } else {
+              steerTo(mid, returnSpeed, dt, 0.46);
             }
           } else {
             const hd = Math.hypot(h.x - position.x, h.z - position.z);

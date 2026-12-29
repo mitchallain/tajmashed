@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type LeafSnapshot } from '../src/scene/dogBehavior.ts';
 import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep, underRoof } from '../src/scene/yard.ts';
 import { createDogGaitEngine, type JumpSpec } from '../src/scene/dogGait.ts';
-import { createDogSkeleton, BONE, BALL_SOCKET } from '../src/scene/dogSkeleton.ts';
+import { createDogSkeleton, BONE, BALL_SOCKET, LEG_CHAINS, BODY_BONES } from '../src/scene/dogSkeleton.ts';
 import { SHED } from '../src/scene/dimensions.ts';
 
 function makeRng(seed = 777): () => number {
@@ -381,12 +381,41 @@ describe('stochastic fetch AI state machine', () => {
     }
   });
 
-  it('climbs back onto the steps in two hops and sits down facing out', () => {
+  it('keeps zoomies on the ground and caps sprints even when clicked', () => {
+    const cam = new THREE.Vector3(0, 1.5, 7);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(3, 0.068, 6), vel: new THREE.Vector3() };
+    let fastest = 0;
+    for (let seed = 1; seed <= 16; seed++) {
+      const beh = createDogBehavior(makeRng(seed));
+      assert.ok(beh.startActivity('zoomies'));
+      let frame = 0;
+      let jumps = 0;
+      const result = run(beh, ball, cam, 20, 0, {
+        onJump(spec) {
+          // One jump off the stoop and one onto each tread. No mid-run hops.
+          assert.notEqual(spec.from.y, spec.to.y);
+          jumps++;
+        },
+        onFrame(cmd) {
+          if (seed % 2 === 0 && ++frame % 30 === 0 && beh.state === 'ZOOMIES') beh.triggerHappy();
+          fastest = Math.max(fastest, cmd.speed);
+        },
+        until: () => beh.state === 'IDLE_STOOP',
+      });
+      assert.ok(result.states.includes('RETURNING'));
+      assert.equal(jumps, 3, `seed ${seed}`);
+    }
+    assert.ok(fastest > 3.5 && fastest <= 4.1, `peak speed ${fastest}`);
+  });
+
+  it('climbs from the approach side without stopping to line up, then sits facing out', () => {
     const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
     for (const start of [
       { x: 1.5, z: 4.5 },
       { x: -3, z: 5 },
       { x: -0.6, z: 6 },
+      { x: -3, z: 2.4 },
+      { x: 3, z: 2.4 },
     ]) {
       const beh = createDogBehavior(makeRng(5));
       const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(3, 0.068, 6), vel: new THREE.Vector3() };
@@ -405,15 +434,22 @@ describe('stochastic fetch AI state machine', () => {
       beh.position.set(start.x, 0, start.z);
       beh.onBallDragCancelled();
       assert.equal(beh.state, 'RETURNING');
+      let lastSpeed = 0;
       for (let i = 0; i < 60 * 15 && beh.state !== 'IDLE_STOOP'; i++) {
         if (jumpRemain > 0) {
           jumpRemain = Math.max(0, jumpRemain - 1 / 60);
           if (jumpRemain === 0) beh.position.copy(jumpTarget);
         }
-        beh.update(1 / 60, i / 60, ball, jumpRemain > 0, cam, cb);
+        const cmd = beh.update(1 / 60, i / 60, ball, jumpRemain > 0, cam, cb);
+        if (!jumps.length) lastSpeed = cmd.speed;
       }
       assert.equal(beh.state, 'IDLE_STOOP', `from ${start.x},${start.z}`);
       assert.equal(jumps.length, 2, `from ${start.x},${start.z}: ${jumps.length} hops`);
+      assert.ok(lastSpeed > 0.3, 'stopped before the first bound');
+      const launch = jumps[0].from.x - STEP_POS.x;
+      if (start.x < -1) assert.ok(launch < -0.4, 'should climb from the left');
+      else if (start.x > 0) assert.ok(launch > 0.4, 'should climb from the right');
+      else assert.ok(Math.abs(launch) < 0.2, 'should climb from the front');
       assert.equal(getYardSurface(jumps[0].to.x, jumps[0].to.z).surface, 'stepLow');
       assert.ok(Math.abs(jumps[0].to.y - SHED.steps.midY) < 1e-6);
       assert.ok(jumps[1].to.distanceTo(new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z)) < 1e-6);
@@ -422,6 +458,61 @@ describe('stochastic fetch AI state machine', () => {
       for (let i = 0; i < 180; i++) cmd = beh.update(1 / 60, 20 + i / 60, ball, false, cam, cb, cmd.sitWeight);
       assert.equal(cmd.sitWeight, 1);
       assert.ok(Math.abs(beh.yaw - -0.82) < 0.05, `rest yaw ${beh.yaw}`);
+    }
+  });
+
+  it('pushes off the hinds, catches each tread on the forepaws and keeps the turn on top', () => {
+    for (const [hz, x, z] of [[20, -3, 5], [60, 0.48, 4.08], [120, 1.5, 4.5]]) {
+      const dt = 1 / hz;
+      const beh = createDogBehavior(makeRng(5));
+      const gait = createDogGaitEngine();
+      const skel = createDogSkeleton();
+      const cam = new THREE.Vector3(0, 1.5, 7);
+      const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(3, 0.068, 6), vel: new THREE.Vector3() };
+      const cb = { onCatchBall() {}, onDropBall() {}, onStartJump: gait.startJump };
+      beh.position.set(x, 0, z);
+      beh.onBallDragCancelled();
+      gait.resetFeetToWorld(beh.position, beh.yaw);
+      const up = new THREE.Vector3(0, 1, 0);
+      const toe = new THREE.Vector3();
+      const prev = LEG_CHAINS.map(() => new THREE.Vector3());
+      let push = false, flight = false, caught = false;
+      let landed = 0;
+      let turned = false;
+      for (let i = 0; i < 12 * hz; i++) {
+        const cmd = beh.update(dt, i * dt, ball, gait.isJumping, cam, cb, gait.poseWeight);
+        const climbing = gait.isJumping;
+        const d = gait.update(dt, i * dt, beh.position, beh.yaw, cmd, skel);
+        if (climbing) {
+          const [lh, lf, rh, rf] = d.groundedFeet;
+          if (lh && rh && !lf && !rf) push = true;
+          if (push && !lh && !rh && !lf && !rf) flight = true;
+          if (flight && lf && rf && !lh && !rh) caught = true;
+          for (const [c, chain] of LEG_CHAINS.entries()) {
+            const pad = d.footWorldPos[c]; // achieved by IK, not just the target
+            const clearance = pad.y - getYardSurface(pad.x, pad.z).y - 0.012;
+            assert.ok(clearance > -0.002 && (!d.groundedFeet[c] || clearance < 0.008), `${hz} Hz ${chain.name}: pad gap ${clearance}`);
+            assert.ok(pad.distanceTo(prev[c]) < 5 * dt, `${hz} Hz ${chain.name}: paw snapped`);
+            const paw = chain.bones[3];
+            toe.fromArray(BODY_BONES[paw].capsuleEnd).applyMatrix4(skel.boneMatrices[paw]).applyAxisAngle(up, beh.yaw).add(beh.position);
+            assert.ok(toe.y >= getYardSurface(toe.x, toe.z).y + 0.007, `${hz} Hz ${chain.name}: toe clipped riser`);
+          }
+          if (!gait.isJumping) {
+            assert.ok(caught && lh && rh && lf && rf, `${hz} Hz: missing push / fore catch / landing`);
+            const tread = landed++ === 0 ? 'stepLow' : 'stepHigh';
+            for (const pad of d.footWorldPos) assert.equal(getYardSurface(pad.x, pad.z).surface, tread);
+            push = flight = caught = false;
+          }
+        } else if (landed === 2) {
+          for (const pad of d.footWorldPos) assert.ok(pad.y >= SHED.steps.topY, `${hz} Hz: stepped through top during turn`);
+          if (cmd.sitWeight > 0) {
+            turned = true;
+            break;
+          }
+        }
+        d.footWorldPos.forEach((pad, c) => prev[c].copy(pad));
+      }
+      assert.ok(turned, `${hz} Hz: did not complete both bounds and turn into the sit`);
     }
   });
 
@@ -436,6 +527,7 @@ describe('stochastic fetch AI state machine', () => {
       onCatch?: () => void;
       onDrop?: (p: THREE.Vector3) => void;
       until?: () => boolean;
+      onJump?: (spec: JumpSpec) => void;
       onPounce?: (id: number) => void;
       onSnap?: (caught: boolean) => void;
       onFrame?: (cmd: ReturnType<typeof beh.update>) => void;
@@ -455,6 +547,7 @@ describe('stochastic fetch AI state machine', () => {
         hooks.onDrop?.(p);
       },
       onStartJump(spec: JumpSpec) {
+        hooks.onJump?.(spec);
         jumpRemain = spec.duration;
         jumpTarget.copy(spec.to);
       },
