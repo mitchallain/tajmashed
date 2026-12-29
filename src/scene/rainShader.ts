@@ -9,6 +9,7 @@
 //   reflects the sky, with the rings of raindrops landing in it; on the lawn (enablePools) a few
 //   hollows in front of the shed (POOLS) fill up as the rain goes on, and the grass in them goes
 //   under (grass.ts shares the shape, puddleGlsl).
+// - Window glass (rainGlass.ts): beads and running drops.
 // - The pup's coat (materials opted in with markWetCoat): darker and a little glossy while wet;
 //   the rain controller soaks and dries it (coatState).
 //
@@ -23,6 +24,7 @@
 import * as THREE from 'three';
 import { ROOF_COVER, SHED } from './dimensions';
 import { coatState, rainState } from './rainUniforms';
+import { RAIN_GLASS_APPLY, RAIN_GLASS_PARS } from './rainGlass';
 import { markDefine, setLitDefine } from './shaderDefines';
 
 export { coatState, rainState };
@@ -153,6 +155,7 @@ vec2 tjRippleLayer( vec2 p, float t, float seed ) {
   return d / dist * cos( x * 2.4 ) * exp( - x * x * 0.35 ) * fade;
 }
 ${puddleGlsl()}
+${RAIN_GLASS_PARS}
 // World-space normal of a puddle's surface with the rings on it
 vec3 tjPuddleNormal( vec2 xz ) {
   float t = tjRain.z;
@@ -218,7 +221,7 @@ if ( tjCoat.x > 0.0 ) {
   roughnessFactor = mix( roughnessFactor, 0.44, tjCoat.x * 0.8 );
 }
 #endif
-`;
+${RAIN_GLASS_APPLY}`;
 
 let installed = false;
 

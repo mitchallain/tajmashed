@@ -8,6 +8,7 @@ import { BENCH, PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
 import { buildInteriorProps } from './interiorProps';
 import type { PropFinish } from './propGeometry';
 import { installInteriorLightMask, setInteriorLightDoorOpening } from './interiorLightMask';
+import { layOutGlass, markRainGlass } from './rainGlass';
 import { DOOR_MAX_ANGLE } from './yard';
 
 export interface ShedController {
@@ -111,8 +112,15 @@ export function createShed(textures: TextureBundle): ShedController {
     ior: 1.5,
     specularIntensity: 1.0,
     side: THREE.DoubleSide,
+    // A flat pane only ever shows one face: no need for three's separate back and front passes
+    // (which also hide from the shader which face it is, see rainGlass.ts)
+    forceSinglePass: true,
     depthWrite: false,
   });
+  // Every pane goes through pane(): laid out in metres for the raindrops
+  markRainGlass(glassMat);
+  let paneCount = 0;
+  const pane = (geometry: THREE.BufferGeometry): THREE.Mesh => new THREE.Mesh(layOutGlass(geometry, paneCount++), glassMat);
 
   // Satin-nickel door hardware (lever, keypad deadbolt, hinges)
   const chromeMat = new THREE.MeshStandardMaterial({
@@ -986,7 +994,7 @@ export function createShed(textures: TextureBundle): ShedController {
     }
 
     // Lite: glass, two muntins (3 lites) and a glazing bead frame on both sides
-    const glass = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), glassMat);
+    const glass = pane(new THREE.PlaneGeometry(winW, winH));
     glass.position.set(X(winX0 + winW * 0.5), winBot + winH * 0.5, 0);
     leafBody.add(glass);
     for (const k of [1, 2]) {
@@ -1203,12 +1211,9 @@ export function createShed(textures: TextureBundle): ShedController {
       windowGroup.add(rightS);
 
       // Glass pane
-      const pane = new THREE.Mesh(
-        new THREE.PlaneGeometry(singleWinW - sashFrameT * 1.6, halfH - sashFrameT * 1.6),
-        glassMat
-      );
-      pane.position.set(ucx, sy, sz);
-      windowGroup.add(pane);
+      const sash = pane(new THREE.PlaneGeometry(singleWinW - sashFrameT * 1.6, halfH - sashFrameT * 1.6));
+      sash.position.set(ucx, sy, sz);
+      windowGroup.add(sash);
     }
 
     // Small white sash lock latch at center meeting rail
@@ -1315,10 +1320,7 @@ export function createShed(textures: TextureBundle): ShedController {
   gableWinGroup.add(frameMesh);
 
   // Glass
-  const gableGlass = new THREE.Mesh(
-    new THREE.ShapeGeometry(triPath(gw.innerHalfW, gw.baseY, true) as THREE.Shape),
-    glassMat
-  );
+  const gableGlass = pane(new THREE.ShapeGeometry(triPath(gw.innerHalfW, gw.baseY, true) as THREE.Shape));
   gableGlass.position.z = SHED.halfD - 0.02;
   gableGlass.name = 'TransomGlass';
   gableWinGroup.add(gableGlass);
