@@ -26,7 +26,8 @@
   - [x] Yard muffled and warmer from inside, opening up towards the doorway; a small-room echo; doors and roof clear from inside (`db4c8c8`)
   - [x] Quieter birds and rain, louder door creak, softer claw ticks (`db4c8c8`)
   - [ ] Listen to it all (levels were only measured), including the barks
-  - [ ] Paw steps on the interior floor, once he can walk inside
+  - [x] Paw and landing sounds for vinyl, mat and sill (`8785438`; staged contacts only)
+  - [ ] Check the sounds on the actual crossing once he can walk inside
 
 ## Closed Todos
 

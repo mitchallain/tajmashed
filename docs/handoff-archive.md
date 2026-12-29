@@ -3,6 +3,74 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 3, session 7/20 (session 47) — 2026-12-29 — Pup follow camera through the doorway
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens),
+`main.ts`, `environment.ts`, `trees.ts`, `dog.ts`, `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`,
+`TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
+
+**Commits:** started session 7 at `932d057`; `8d8ec58` doorway camera, tests and docs, plus this
+handoff / TODO commit. Earlier this loop: `6241456` breath, `13cb854` hat fix, `adc34fd` snowy coat,
+`f0825d5` whistle, `259e5df` falling petals, `ac6aad6` watching a butterfly, `99851e3` indoor walk geometry.
+No deploy.
+
+**Done: camera sub-item of sheltering inside.** No new dog movement yet. `src/pupFollowCam.ts`
+uses the actual `shed.doorSwing`, not the request. With both leaves fully open and Tuck between
+them or inside, selecting Pup no longer orders the doors shut. Projects the jambs and leaf tips
+from him to limit the view (including a tween endpoint) and returns to the user's orbit outside.
+See Indoor walk geometry in `docs/ball-fetch-and-gaits.md`. The separate photo portraits are unchanged.
+The mat / adjacent floor are good spots, not every corner can be seen from outside. Extreme reverse
+orbits on the lawn can still catch on the hinge circles as he approaches the steps; check again
+on the real climb. Normal preset eases into the shot. No general change to door handoff yet.
+
+**Checked:** 183/183 tests (7 new), `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`,
+`npm run build` (usual chunk warning), diff check. Headless Chrome 900×600 High, clean console:
+`/tmp/tj47/door.json` freezes his AI, stages him on the mat, selects Pup from Front, verifies full
+swing, then stages him on tread, sill, nearby floor, mat again in rain. PNGs in `/tmp/tj47/`.
+`sim.mjs` in there probes the approach at 1.2 m/s on mock positions.
+
+**Next unit: paw sounds for the interior surfaces** (audio TODO). Can prepare and test with
+staged contacts while waiting on the user's movement review. Don't change locomotion or ball physics.
+- Read `src/main.ts` near `dog.onFootfall` / `dog.onLand` (~1230) and `src/audio/soundscape.ts`
+  around 976. They only know `getYardSurface`, which reads as lawn in the room. Add a paw-only
+  surface selection using `getShedSurface` in `src/scene/yard.ts` for full swing / indoor contacts;
+  leave the outdoor SurfaceKind and ball untouched. Check sill vs. tread overlap and paws overhanging
+  the step with doors shut. Don't emit wet or snowy paw effects inside.
+- Differentiate click-vinyl, soft mat, sill. Route through existing room acoustics. Test surface
+  choices and measure staged `__tj.dog.onFootfall` / land via `/tmp/tjnew/audiotap.js` (session 35).
+  Document that it's staged only, don't mark the listening or actual indoor walks done.
+- For future movement work see **session 46**: only full swing, deliberate climb/descent needed;
+  yard collision circles overlap the opening. Use STEP_POS ↔ DOOR_MAT, not a diagonal through a jamb.
+  Note `dogGait.ts` near 586 still samples the yard for paws; opt in to indoor footing separately.
+
+**Still outstanding:**
+1. User review of session 20's dog movement (`8c1c554`), and listening to session 35's audio
+   (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`),
+   the barks timed with the animation, and thunder (session 24). Don't mark these reviewed.
+2. After movement review: using the new geometry for shelter, fetching and door handoff,
+   occasional sunny visits; tug, fence sniffing and optionally stalking.
+   Keep movement changes in separate commits. Fence runs at z −6.4, x 11.5 are beyond `YARD_BOUNDS`.
+3. Also without the user: refined stills from inside the shed and with the CPU / GPU throttled to
+   exercise the time limit; AO teeth on the baseboard and mat edges (session 23).
+
+**Open from session 42 (snow on his back):** the shake and the build-up weren't judged by eye in motion, nor GPU time measured. How often
+ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if too rarely, lower `COAT_FILL` in `snowCoat.ts`.
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart.
+
+**Scratch tooling:** run step files with
+`OUT=/tmp/tj48 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`
+(make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
+`nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't read a picture in the
+same batch of tool calls that makes it.
+
 ### Loop 3, session 6/20 (session 46) — 2026-12-29 — walkable shed geometry
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
