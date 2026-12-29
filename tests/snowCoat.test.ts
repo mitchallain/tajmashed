@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { COAT_FILL, COAT_MELT, COAT_THAW, stepSnowCoat, type SnowCoatInput } from '../src/scene/snowCoat.ts';
+import { COAT_FILL, COAT_MELT, COAT_MELT_INDOORS, COAT_THAW, stepSnowCoat, type SnowCoatInput } from '../src/scene/snowCoat.ts';
 
 const run = (coat: number, seconds: number, over: Partial<SnowCoatInput> = {}, hz = 60): number => {
   const s: SnowCoatInput = { fall: 1, open: 1, speed: 0, shake: 0, on: true, ...over };
@@ -19,6 +19,7 @@ describe("snow on the pup's coat", () => {
     assert.ok(run(1, 30, { open: 0 }) > 0.75);
     assert.equal(run(1, COAT_MELT + 1, { open: 0 }), 0);
     assert.equal(run(1, COAT_THAW + 0.5, { on: false }), 0);
+    assert.equal(run(1, COAT_MELT_INDOORS + 1, { open: 0, indoors: true }), 0);
   });
 
   it('flies off in a shake, the same at any frame rate', () => {

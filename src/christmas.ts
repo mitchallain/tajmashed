@@ -12,7 +12,7 @@ import { excludeFromSnow, setSnowCoat, setSnowState, setXmasShaders, snowOpennes
 import { stepSnowCoat } from './scene/snowCoat';
 import { SHED } from './scene/dimensions';
 import { SNOW_RES } from './scene/trample';
-import { setYardExtraObstacles } from './scene/yard';
+import { insideShed, setYardExtraObstacles } from './scene/yard';
 
 // Christmas mode: snow falling from an overcast sky, a blanket of it on the yard and the roof
 // (footprints and all), multicoloured lights along the eaves, wreaths on the doors, a garland over
@@ -107,7 +107,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
 
   let on = false;
   const amt = { weather: 0, fall: 0, cover: 0, lights: 0, decor: 0, coat: 0 };
-  const coatIn = { fall: 0, open: 0, speed: 0, shake: 0, on: false };
+  const coatIn = { fall: 0, open: 0, indoors: false, speed: 0, shake: 0, on: false };
   /** The Christmas shader variant is in use. */
   let variant = false;
   let compiling = false;
@@ -206,6 +206,7 @@ export function createChristmasMode(deps: ChristmasModeDeps): ChristmasMode {
       const p = dog.group.position;
       coatIn.fall = amt.fall;
       coatIn.open = snowOpenness(p.x, p.y + 0.35, p.z);
+      coatIn.indoors = insideShed(p.x, p.z);
       coatIn.speed = dog.speed;
       coatIn.shake = dog.shakeAmount;
       coatIn.on = on;

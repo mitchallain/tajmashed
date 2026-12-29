@@ -384,6 +384,11 @@ export function getShedSurface(x: number, z: number): { y: number; surface: 'ste
   return { y: FLOOR_Y, surface: 'floor' };
 }
 
+/** Within the shed's four walls. */
+export function insideShed(x: number, z: number): boolean {
+  return inBox(ROOM, x, z);
+}
+
 /**
  * Where a paw aimed at (x, z) should come down on the indoor walk: on the tread, the sill or the
  * room's floor, never in a wall or off the edge of the step. Toes point up to 24 mm ahead of the

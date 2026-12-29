@@ -3,13 +3,16 @@ import type { DogController } from './scene/dog';
 import type { LightingController } from './scene/lighting';
 import type { DripSite } from './scene/canopyDrips';
 import { createRainfall, type Rainfall } from './scene/rainfall';
+import { stepWetCoat } from './scene/wetCoat';
+import { insideShed } from './scene/yard';
 import { POOL_LEVEL, poolDepth, rainOpenness, setRainShaders, setRainState } from './scene/rainShader';
 
 // Rain mode: the sky clouds over, rain sets in, the yard soaks it up (dark, glossy brick, wood and
 // soil, a shining metal roof), puddles spread across the brick apron and the bare lawn with
 // raindrop rings in them, and water drips off the eaves. The pup gets wet whenever it's out in it
-// (a darker, glossier coat that dries slowly under the roof), stays under the roof when left to
-// itself, and shakes the water off when it gets back from a fetch.
+// (a darker, glossier coat that dries slowly under the roof, faster inside the shed), stays under the
+// roof when left to itself (inside, if the doors are open), and shakes the water off when it gets back
+// from a fetch.
 //
 // Switching on: the clouds gather over a few seconds and the rain starts once they're in; the
 // surfaces soak through in about 15 s and the puddles take a minute. Switching off: the rain stops
@@ -75,9 +78,6 @@ const RATES = {
   wet: [16, 80],
   puddles: [60, 45],
 } as const;
-/** Seconds out in the rain to soak the pup, and to dry off under the roof. */
-const COAT_SOAK = 9;
-const COAT_DRY = 180;
 /** Fraction of the water a shake gets rid of (a real dog's is ~70 %). */
 const SHAKE_SHEDS = 0.7;
 
@@ -92,7 +92,7 @@ export function createRainMode(deps: RainModeDeps): RainMode {
   let compiling = false;
   let booted = false;
   const ambient = new THREE.Color();
-  const dogProbe = new THREE.Vector3();
+  const coatIn = { fall: 0, open: 0, indoors: false };
 
   const switchVariant = (want: boolean, background: boolean): void => {
     variant = want;
@@ -182,14 +182,12 @@ export function createRainMode(deps: RainModeDeps): RainMode {
       amt.wet = ease(amt.wet, amt.fall > 0.3 ? 1 : 0, RATES.wet, dt);
       amt.puddles = ease(amt.puddles, amt.fall > 0.3 ? 1 : 0, RATES.puddles, dt);
 
-      // The pup's coat: soaks while it's out in the rain, dries slowly otherwise
+      // The pup's coat
       const p = dog.group.position;
-      dogProbe.set(p.x, p.y + 0.35, p.z);
-      if (amt.fall > 0.2 && rainOpenness(dogProbe.x, dogProbe.y, dogProbe.z) > 0.5) {
-        amt.coat = Math.min(1, amt.coat + (dt * amt.fall) / COAT_SOAK);
-      } else if (amt.coat > 0) {
-        amt.coat = Math.max(0, amt.coat - dt / COAT_DRY);
-      }
+      coatIn.fall = amt.fall;
+      coatIn.open = rainOpenness(p.x, p.y + 0.35, p.z);
+      coatIn.indoors = insideShed(p.x, p.z);
+      amt.coat = stepWetCoat(amt.coat, dt, coatIn);
       dog.setCoatWet(amt.coat);
       dog.setRaining(on && amt.fall > 0.5);
 

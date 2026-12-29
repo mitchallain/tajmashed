@@ -9,6 +9,8 @@ export interface SnowCoatInput {
   open: number;
   /** Ground speed (m/s): on the run, less of it stays on. */
   speed: number;
+  /** Inside the shed: the snow melts off faster. */
+  indoors?: boolean;
   /** How hard he is shaking himself 0..1. */
   shake: number;
   /** Christmas mode is on (off: the thaw takes the coat's snow along with the yard's). */
@@ -17,8 +19,9 @@ export interface SnowCoatInput {
 
 /** Seconds out in full snowfall to a full dusting. */
 export const COAT_FILL = 45;
-/** Seconds to melt off under the roof, and once the mode is off. */
+/** Seconds to melt off under the eaves, inside the shed, and once the mode is off. */
 export const COAT_MELT = 150;
+export const COAT_MELT_INDOORS = 50;
 export const COAT_THAW = 8;
 /** How fast a full-strength shake throws it off (1/s, exponential). */
 const SHAKE_RATE = 2.3;
@@ -32,7 +35,7 @@ export function stepSnowCoat(coat: number, dt: number, s: SnowCoatInput): number
     const run = Math.min(1, Math.max(0, (s.speed - 1) / 2));
     c += (dt * falling * (1 - 0.5 * run)) / COAT_FILL;
   } else {
-    c -= dt / (s.on ? COAT_MELT : COAT_THAW);
+    c -= dt / (!s.on ? COAT_THAW : s.indoors ? COAT_MELT_INDOORS : COAT_MELT);
   }
   if (s.shake > 0) c *= Math.exp(-SHAKE_RATE * dt * s.shake);
   return Math.min(1, Math.max(0, c));
