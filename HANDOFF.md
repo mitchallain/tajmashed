@@ -5,7 +5,7 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 3, session 8/20 (session 48) — 2026-12-29 — indoor paw sounds
+### Loop 3, session 9/20 (session 49) — 2026-12-29 — photo-mode portraits in the shed
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
@@ -17,36 +17,40 @@ anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45
 `TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
 **Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
 
-**Commits:** started session 8 at `fe55ce6`; `8785438` indoor paw sounds, tests and docs, plus this
+**Commits:** started session 9 at `07fb62a`; `4c26506` indoor portraits, tests and docs, plus this
 handoff / TODO commit. Earlier this loop: `6241456` breath, `13cb854` hat fix, `adc34fd` snowy coat,
 `f0825d5` whistle, `259e5df` falling petals, `ac6aad6` watching a butterfly, `99851e3` indoor walk geometry,
-`8d8ec58` doorway follow camera. No deploy.
+`8d8ec58` doorway follow camera, `8785438` paw sounds. No deploy.
 
-**Done: sound for staged indoor contacts.** `src/main.ts` passes `getPawSurface` from `src/scene/yard.ts`
-to both footfall and land. Sill wins over tread only with actual swing fully open; floor and mat
-don't depend on swing. No changes to yard heights, ball physics, gait or AI. `shedPaw` in
-`src/audio/soundscape.ts` uses the usual `at(pos)` path: short bright tap on the sill board,
-lower hollow knock and ticks on vinyl, soft brush on the mat. The existing roof tests keep
-the paws dry. **Not heard by a person or tried on a real walk** (he can't go in yet).
+**Done: indoor G portraits, staged only.** `src/pupPortrait.ts` cuts to a shot of Tuck on
+the mat, floor or fully open crossing. Sightlines use `canWalkInShed` up to the sill, then clear
+the flared leaves rather than requiring tread underneath. The room may need a wider lens than 28°
+to fit a profile on a tall screen (`view.fov` in `main.ts`); leave room for the tail. Angles are
+best effort against walls. Ordinary outdoor portraits keep the old framing. No AI / gait changes.
 
-**Checked:** 185/185 tests (2 new), `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`,
-`npm run build` (usual chunk warning), diff check. Chrome High 900×600 Interior with doors open:
-in `/tmp/tj48`, run `steps.json` with `PRE=/tmp/tj48/isolated.js` for staged dog callbacks
-without ambience (8 steps/s at 1.2 m/s: tread −57, sill −49, vinyl −47, mat −56 dB RMS).
-`mix.json` with `PRE=/tmp/tjnew/audiotap.js` for the whole mix (staged steps and landings):
-peaks 0.107 dry / 0.177 rain / 0.078 snow. Wet/snow flags only on the lawn. Clean console.
+**Checked:** 189/189 tests (4 new), `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`,
+`npm run build` (usual chunk warning), diff check. High Chrome staged Tuck: from **cam=front**
+run `/tmp/tj49/open/{desktop,mobile}.json` (window 900,720 / 500,1220, actual viewport 900×577 /
+500×1077). The script selects Interior; starting at Interior already requests doors open.
+Pictures/logs in `/tmp/tj49/final`. Mat, floor, sill, G ×3, refinement, 2700×1731 PNG in ~1.5 s,
+back to Interior; clean console, camera, sun and GL state. Not a physical phone.
+- Also verified session 37's **10 s sampling budget** indoors (`/tmp/tj49/slow/run.mjs` and
+  `steps.json`): 80× CDP CPU throttle predicted 43 samples, took 43; `late/steps.json` in rain
+  switched to 120× after the first few samples and hit the cutoff at 37/64. Valid stills,
+  no cover left behind. PNG encoding is outside the budget (total ~14 / 19 s). No slow GPU test.
 
-**Next unit: photo-mode portraits in the shed** (see TODO's closed photo polish item).
-- Read `src/pupPortrait.ts`, `tests/pupPortrait.test.ts`, and `src/main.ts` around 626. The
-  outdoor planner sees the room as solid and the open doorway as overlapping hinge circles.
-  Support `G` for a staged subject on the mat and nearby clear floor. Reuse the shared dimensions
-  and `canWalkInShed` where appropriate. Prefer cutting to the shot over flying through walls,
-  leaves or props. Don't change Tuck's movement. Keep ordinary outdoor portraits working.
-- Test the angles, clearance and aspect ratios; stage him with the approach in `/tmp/tj47/door.json`
-  (session 47), try `G`, paused refinement and a save (session 37, `/tmp/tj37/a.json`).
-- For the later movement work see sessions 46–47, `docs/ball-fetch-and-gaits.md` Indoor walk
-  geometry. Full swing only, STEP_POS ↔ DOOR_MAT. Need deliberate climb/descent and opt-in
-  indoor footing for paws (`dogGait.ts` around 586). Verify camera and sound on the real crossing.
+**Next recommended unit: opt-in indoor paw placement for the shelter TODO.** Keep it isolated
+and test-only (no change to live movement pending review). See sessions 46–48 and
+`docs/ball-fetch-and-gaits.md` Indoor walk geometry.
+- Inspect `src/scene/dogGait.ts` around 586 (`groundAt`, `groundStep`, neutral plants, other
+  callers) and `tests/dogGait.test.ts`. With explicit opt-in only, sample `getShedSurface` and
+  let a paw on the top tread reach the sill rather than clamping it to the tread. Don't change
+  normal step turns, yard ground or ball physics. Try scripted roots both ways STEP_POS ↔
+  DOOR_MAT, check planted pad heights, slip, no drop through floor and mat, and dt=0.05.
+- Later, deliberate climb/descent, door handoff and opt-in path for the AI; verify camera and
+  sounds on the real crossing. Keep full swing required, with doors held until he's clear.
+- Independent fallback: close-up AO teeth on mat and baseboard (archive session 23, scratch
+  `/tmp/tj23/`, compare denoiser settings in `quality.ts` with controls and GPU cost).
 
 **Still outstanding:**
 1. User review of session 20's dog movement (`8c1c554`), and listening to session 35's audio
@@ -55,8 +59,6 @@ peaks 0.107 dry / 0.177 rain / 0.078 snow. Wet/snow flags only on the lawn. Clea
 2. After movement review: using the new geometry for shelter, fetching and door handoff,
    occasional sunny visits; tug, fence sniffing and optionally stalking.
    Keep movement changes in separate commits. Fence runs at z −6.4, x 11.5 are beyond `YARD_BOUNDS`.
-3. Also without the user: refined stills from inside the shed and with the CPU / GPU throttled to
-   exercise the time limit; AO teeth on the baseboard and mat edges (session 23).
 
 **Open from session 42 (snow on his back):** the shake and the build-up weren't judged by eye in motion, nor GPU time measured. How often
 ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if too rarely, lower `COAT_FILL` in `snowCoat.ts`.
@@ -65,7 +67,7 @@ ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if to
 `scenery` string in `main.ts`, or the still won't restart.
 
 **Scratch tooling:** run step files with
-`OUT=/tmp/tj49 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=interior&hud=hidden&attract=off&quality=high" <steps>`
+`OUT=/tmp/tj50 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=interior&hud=hidden&attract=off&quality=high" <steps>`
 (make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
 `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't read a picture in the
 same batch of tool calls that makes it.

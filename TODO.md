@@ -41,7 +41,8 @@
 - [x] mobile optimized UI, along with general desktop UI optimizations
   - Phones and tablets: a tabbed dock (View / Time / Scene / Shed) with finger-sized buttons, Quality as a bottom sheet, the whole shed in frame on an upright phone. Desktop: scene toggles and app tools grouped, lower bottom bar. Still to be tried on a real phone
 - [x] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or asleep
-  - `G` or Portrait in the photo toolbar: freezes him and frames him, three angles (`ddb75b2`). Inside the shed will need the walkable interior (first feature idea above)
+  - `G` or Portrait in the photo toolbar: freezes him and frames him, three angles (`ddb75b2`)
+  - [x] Portraits inside the shed and through the open doors (`4c26506`; staged on the mat, floor and sill, not a live crossing)
 - [x] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
   - Snow with paw prints is done as Christmas mode (`C`)
   - [x] Season switch (`S`): spring and fall lawn, background trees that turn, no camellias in fall (`31f370f`)
