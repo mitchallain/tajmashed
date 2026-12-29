@@ -1,6 +1,7 @@
 ## Open Todos
 
 - [ ] need barking sound effects timed with bark animation
+- [ ] mobile optimized UI, alonf with general desktop UI optimizations
 
 ## Feature Ideas
 
@@ -20,7 +21,7 @@
   - Snow with paw prints is done as Christmas mode (`C`)
   - [x] Season switch (`S`): spring and fall lawn, background trees that turn, no camellias in fall (`31f370f`)
   - [x] Pecan leaves: out in spring, golden and thinning in fall (`c8decca`)
-  - On the ground: pecan leaves in fall, live oak leaves in spring, more spring camellias, clover; design in `HANDOFF.md` (session 29)
+  - [x] On the ground: pecan leaves in fall (and falling), live oak leaves, clover and more camellias in spring (`3f46011`)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)

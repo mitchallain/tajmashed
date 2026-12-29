@@ -5,7 +5,54 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 2, session 1/10 (session 31) — 2026-12-29 — seasons, slice 2 (the pecan)
+### Loop 2, session 2/10 (session 32) — 2026-12-29 — seasons, slice 3 (the ground)
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Don't print this file or the big modules (`main.ts`, `environment.ts`, `trees.ts`, `foliage.ts`) whole**,
+and don't `ls /tmp/tj*` (hundreds of `tjchrome-*` directories).
+
+**Commits this session:** `3f46011` the ground, plus this docs commit. (`8c1c554`, the dog movement, is
+**still not reviewed by the user**.)
+
+**Done (`3f46011`), new `src/scene/seasonGround.ts`:**
+- Fall: 3,400 pecan leaflets on the lawn, bricks and roof (110 there), and 56 on a falling loop.
+- Spring: 2,600 live oak leaves, 15 clover patches (heads and trefoils), 22 more fallen camellias under
+  the shrub, and 90 instead of 46 blooms on it (`environment.ts`; the count follows the season).
+- Nothing new is drawn in winter: the meshes are invisible and the shrub is back to 46 blooms.
+
+**How it works / gotchas:**
+- Leaves are vertex-coloured meshes, not alpha-tested cards. They lie 2–5 cm up: the old `LeafLitter`
+  at 1–2 cm is mostly hidden by the blades.
+- `aWhen` per instance against `uAmount` (spring or fall) scales them in unevenly.
+- Falling leaves move in the vertex shader (`TJ_FALLING`) and always land in the same 56 places.
+  `placeFalls` rejects paths through the shed; `fallPoint` mirrors the shader's centre line. The pup ignores
+  them (he only chases `blowingLeaves.ts`), and they keep falling in the rain.
+- Counts follow the grass density setting (30 % + 70 % × density).
+
+**Checked:** 111/111 tests, `tsc` and build clean. Headless at High, afternoon: spring and fall from the
+front and close up, fall from above, fall in rain; mesh visibility and counts in winter, half-way into
+spring, spring, and Christmas from fall. No GL errors or exceptions. GPU at High, front view, two rounds: winter
+1.163 / 1.202, spring 1.240 / 1.277, fall 1.236 / 1.247 ms (session 31: 1.158, 1.22, 1.217; the rounds
+differ by as much as the change). **Not checked:** night and golden hour (the attempt at night stayed in
+the afternoon: `#btn-night` is not the button's id), other presets on screen, the falling leaves in
+motion (stills only), the extra shrub blooms from their sunny side (few show from the yard side),
+loading time, a pixel comparison of winter.
+
+**Next, in the recommended order:**
+1. The unchecked cases above and in sessions 30–31, in one pass; then the seasons item in `TODO.md` can close.
+2. Photo-mode framing shortcut.
+3. The dotted sunlit line on the open left door leaf, and AO polish: see sessions 28 and 23.
+4. After the user has reviewed session 20's movement: anything in the dog modules. The bark item and
+   the thunder level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj32/a.json` (stills), `b.json` (counts, rain, Christmas) for
+`/tmp/tjnew/run.mjs` (`OUT=/tmp/tj32 LOGS=1`); `/tmp/tj30/g.js` (GPU per season) for
+`/tmp/tjprof/evalfile.mjs`. 5180 was serving.
+
+### Loop 2, session 1/10 (session 31) — 2026-12-29 — seasons, slice 2 (the pecan) (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
