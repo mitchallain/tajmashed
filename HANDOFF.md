@@ -5,7 +5,49 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 4/10 (session 24) — 2026-12-28 — rain: tree drips, thunder, wet grass
+### Loop session 5/10 (session 25) — 2026-12-28 — raindrops on the window glass
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits this session:** `cf258b0` glass drops, plus this docs commit. (Earlier in the loop: see
+sessions 21–24 below. `8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done:** the "Rain, the rest" item is closed.
+- `src/scene/rainGlass.ts`: GLSL for the drops, included by `rainShader.ts` and compiled only for the
+  glass material (`TJ_RAIN_GLASS`) in the rain variant. Three sizes of beads on turned grids, each
+  arriving and drying on its own with `tjRain.x`; stick-slip runners with a trail, gated by
+  `tjRain.w`, wiping beads off their path. Fewer beads on the transom, up under the roof.
+- Drops are laid out in metres: every pane is made by `pane()` in `shed.ts`, which calls
+  `layOutGlass`. Make any new pane that way.
+- The glass is now `forceSinglePass`. three otherwise draws transparent double-sided materials twice,
+  and `gl_FrontFacing` is then true in **both** passes, so the shader can't tell outside from inside.
+- From outside, a drop is light in its lower half; from inside, it lets more daylight through there.
+  Under a pixel or so, drops fade to a faint haze: from the front camera they are not visible.
+
+**Checked:** 99/99 tests, `tsc` and build clean; headless pictures at High (day, night with the
+interior light, from both sides, 22 s after the rain) and Low / Medium / Ultra (day, outside); no
+console errors. GPU at High in rain against `758c210`, two runs each: front 1.215 / 1.215 vs 1.208 /
+1.227 ms, filling the view with the window 0.894 / 0.908 vs 0.884 / 0.876 ms. Dry front (one run):
+1.150 vs 1.170 ms, 326 vs 333 draws; the dry window picture matches the old one (largest difference
+12/255). The indoor tilt was softened after those timings (one constant). **Not done:** the drops'
+motion was only seen in stills, not at playback speed.
+
+**Next, in the recommended order:**
+1. Golden-hour light shafts through the doorway and windows, dust (High / Ultra only).
+2. Seasons (fall oak leaves, spring camellias), or the photo-mode framing shortcut.
+3. Optional AO polish: see session 23.
+4. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item and the thunder
+   level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj25/`: `g.json`, `r.json`, `n.json` (window views for
+`/tmp/tjnew/run.mjs`), `gpuf.json` / `gpuw.json` (GPU timing; `PRE=rn.js` turns the rain on),
+`sheet.py` (cropped contact sheets). Stop preview servers by PID: `pkill -f` with their command line
+also matches the shell running it.
+
+### Loop session 4/10 (session 24) — 2026-12-28 — rain: tree drips, thunder, wet grass (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:

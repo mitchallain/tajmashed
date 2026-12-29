@@ -19,9 +19,6 @@
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
 - [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
   - Snow with paw prints is done as Christmas mode (`C`)
-- [ ] Rain, the rest
-  - Raindrops / streaks on the window glass
-  - [x] Drips from the tree canopy, wet-grass droop, occasional soft distant thunder (`2e7a2f1`)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
@@ -58,6 +55,9 @@
   - Fixed the tippy-tap levitation (`2cdb6c3`)
 - [x] there's some strange specular reflection on the roof at nighttime
   - The interior light no longer leaks through the shed's walls (`0ef46a2`, `b4bd6ea`)
+- [x] Rain, the rest
+  - Raindrops and running drops on the window glass (`cf258b0`)
+  - Drips from the tree canopy, wet-grass droop, occasional soft distant thunder (`2e7a2f1`)
 - [x] Weather: rain — wet/glossy brick and roof, puddle ripples on the brick apron, roof-edge drips, rain streaks, overcast sky; the pup sheltering inside when the doors are open and shaking off when it comes out
   - Rain mode (`R` or the ☂ Rain button): overcast sky, streaks, eave drips, splashes, wet glossy yard, puddles on the bricks and in hollows in the lawn with raindrop rings, rain sounds; the pup's coat gets wet, it shakes off when it gets home and shelters under the eaves (`52758a0`)
 - [x] Interactive grass — the dog and ball flatten trails that slowly spring back (top-down "trample" texture sampled by the grass shader next to wind)
