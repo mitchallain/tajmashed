@@ -25,6 +25,7 @@ import { createHud } from './ui/hud';
 import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
 import { createPhotoMode } from './ui/photoMode';
+import { createStillRefiner } from './stillRefiner';
 import { PORTRAIT_FOV, clearFlight, planPortrait, shotOrder } from './pupPortrait';
 import type { PortraitShot } from './pupPortrait';
 import { QualityManager } from './quality';
@@ -642,7 +643,8 @@ async function boot(): Promise<void> {
     moveFov(walkFov(camera.aspect), PORTRAIT_FLIGHT, cut);
   }
 
-  // --- Photo mode (P): depth of field, pause, high-resolution save ---
+  // --- Photo mode (P): depth of field, pause, refined stills, high-resolution save ---
+  const refiner = createStillRefiner(quality);
   /** Photo mode's pause: the simulation (pup, ball, wind, fireflies) stops; the camera still moves. */
   let frozen = false;
   /** Set once attract mode exists (photo mode can be entered from the keyboard during boot). */
@@ -1458,9 +1460,19 @@ async function boot(): Promise<void> {
     const rawDelta = timer.getDelta();
     // Camera moves and the UI run on wall time; the simulation stops while photo mode is paused
     const wallDt = Math.min(rawDelta, 0.05);
-    if (frozen) pausedTotal += rawDelta;
+    if (frozen || photo.capturing) pausedTotal += rawDelta;
     const dt = frozen ? 0 : wallDt;
     const elapsed = timer.getElapsed() - pausedTotal;
+
+    // A photo is being taken: it draws its own frames, of the scene exactly as it is
+    if (photo.capturing) {
+      if (sound.enabled) {
+        soundFrame.pant = 0;
+        soundFrame.rub = 0;
+        sound.update(wallDt, soundFrame);
+      }
+      return;
+    }
 
     if (cycling) {
       let t = currentTimeVal + cycleDir * (2 / CYCLE_SECONDS) * wallDt;
@@ -1596,7 +1608,13 @@ async function boot(): Promise<void> {
     environment.updateLod(camera);
 
     // (while Christmas mode's shaders compile, the last frame stays up)
-    if (!xmas.holding && !rain.holding) quality.render(dt, frameMs);
+    if (!xmas.holding && !rain.holding) {
+      // Paused and at rest, photo mode refines the picture instead
+      if (!photo.paused) refiner.stop();
+      const scenery = `${currentTimeVal} ${firefliesFade} ${soffitLevel} ${shed.doorSwing}`;
+      if (!photo.paused || !refiner.update(wallDt, scenery)) quality.render(dt, frameMs);
+      photo.setRefined(refiner.progress);
+    }
 
     if (settings.showStats) {
       statsAccum += frameMs;

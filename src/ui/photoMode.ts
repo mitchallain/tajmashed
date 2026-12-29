@@ -4,8 +4,9 @@ import type { QualityManager } from '../quality';
 // Photo mode: hides the HUD behind a small toolbar with depth of field (focus follows the pup, or
 // tap the scene to focus there), a pause button that freezes the pup / wind / fireflies while the
 // camera keeps moving, "Portrait" (G, also from outside photo mode), which freezes the pup mid-stride
-// and frames it (again: another angle), and "Save photo", which renders one frame at up to 3840 px
-// and downloads it.
+// and frames it (again: another angle), and "Save photo", which renders a refined still at up to
+// 3840 px and downloads it. While paused, the picture on screen is refined as well once the view
+// rests (stillRefiner.ts).
 
 export interface PhotoModeHost {
   quality: QualityManager;
@@ -26,6 +27,12 @@ export interface PhotoModeHost {
 
 export interface PhotoMode {
   readonly active: boolean;
+  /** Paused, so the picture can be refined. */
+  readonly paused: boolean;
+  /** A photo is being rendered: the scene has to hold still, and nothing else may draw. */
+  readonly capturing: boolean;
+  /** How far the still on screen is (0..1), or null while the picture is live. */
+  setRefined(progress: number | null): void;
   toggle(on?: boolean): void;
   /** Freeze the pup as it is now and frame it; again while frozen, the next angle. */
   portrait(): void;
@@ -58,6 +65,8 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
   /** The pup is framed and hasn't moved since. */
   let framed = false;
   let hintShown = false;
+  let capturing = false;
+  let refined: number | null = null;
   const focusPoint = new THREE.Vector3();
   const fwd = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -86,8 +95,20 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
     get active() {
       return active;
     },
+    get paused() {
+      return active && frozen;
+    },
+    get capturing() {
+      return capturing;
+    },
+    setRefined(progress) {
+      if (progress === refined) return;
+      refined = progress;
+      bar.classList.toggle('refining', progress !== null && progress < 1);
+      bar.style.setProperty('--refined', String(progress ?? 0));
+    },
     toggle(on = !active) {
-      if (on === active) return;
+      if (on === active || capturing) return;
       active = on;
       bar.hidden = !on;
       setPressed(btnPhoto, on);
@@ -104,6 +125,7 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
       }
     },
     portrait() {
+      if (capturing) return;
       api.toggle(true);
       if (!frozen) setFrozen(true);
       setFocusMode('pup');
@@ -116,6 +138,7 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
       hintShown = true;
     },
     focusAt(clientX: number, clientY: number) {
+      if (capturing) return;
       const p = host.pick(clientX, clientY);
       if (!p) return;
       focusPoint.copy(p);
@@ -143,16 +166,34 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
   });
   aperture.addEventListener('input', syncAperture);
   btnPortrait.addEventListener('click', () => api.portrait());
-  btnPause.addEventListener('click', () => setFrozen(!frozen));
+  btnPause.addEventListener('click', () => {
+    if (!capturing) setFrozen(!frozen);
+  });
   btnSave.addEventListener('click', async () => {
     if (btnSave.disabled) return;
     btnSave.disabled = true;
+    btnSave.style.minWidth = `${btnSave.offsetWidth}px`;
     btnSave.textContent = 'Saving…';
     try {
       api.update();
-      const shot = await host.quality.capture(3840, (h) => host.prepareCapture(h));
-      if (!shot) throw new Error('the browser could not encode the image');
-      const url = URL.createObjectURL(shot.blob);
+      api.setRefined(null);
+      capturing = true;
+      bar.classList.add('capturing');
+      const shot = await host.quality
+        .capture({
+          beforeRender: (h) => host.prepareCapture(h),
+          onProgress: (share) => {
+            btnSave.textContent = `Saving ${Math.round(share * 100)}%`;
+          },
+        })
+        .finally(() => {
+          capturing = false;
+          bar.classList.remove('capturing');
+        });
+      btnSave.textContent = 'Saving…';
+      const blob = await shot.blob;
+      if (!blob) throw new Error('the browser could not encode the image');
+      const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `taj-ma-shed-${stamp()}.png`;
@@ -170,6 +211,7 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
     } finally {
       btnSave.disabled = false;
       btnSave.textContent = 'Save photo';
+      btnSave.style.minWidth = '';
     }
   });
 

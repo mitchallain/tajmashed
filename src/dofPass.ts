@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js';
+import { BLUR_AT_INFINITY } from './stillSampler.ts';
 
 // Photo-mode depth of field: a single-pass gather bokeh (after Dennis Gustafsson's "Bokeh depth
 // of field in a single pass"): samples on a golden-angle spiral out to the largest circle of
@@ -72,11 +73,16 @@ const COPY_FRAG = /* glsl */ `
   }
 `;
 
+/** Blur limit for frames drawn live. */
+export const LIVE_MAX_BLUR = 0.012;
+
 export class DofPass extends Pass {
   /** Focus distance along the view axis (m). */
   focus = 4;
   /** Blur amount 0..1 (0 = everything sharp). */
   aperture = 0.5;
+  /** Largest blur radius, as a share of the frame height (the cost grows with its square). */
+  maxBlur = LIVE_MAX_BLUR;
 
   private readonly camera: THREE.PerspectiveCamera;
   private readonly getDepth: () => THREE.DepthTexture | null;
@@ -132,7 +138,7 @@ export class DofPass extends Pass {
     const u = this.blurMaterial.uniforms;
     const h = readBuffer.height;
     // Blur sizes scale with the frame, so a high-resolution capture looks like the preview
-    const maxBlur = Math.max(2, 0.012 * h);
+    const maxBlur = Math.max(2, this.maxBlur * h);
     u.tColor.value = readBuffer.texture;
     u.tDepth.value = depth;
     u.uTexel.value.set(1 / readBuffer.width, 1 / h);
@@ -140,7 +146,7 @@ export class DofPass extends Pass {
     u.cameraFar.value = this.camera.far;
     u.uFocus.value = Math.max(0.1, this.focus);
     u.uMaxBlur.value = maxBlur;
-    u.uBlurScale.value = this.aperture * maxBlur * 2.5;
+    u.uBlurScale.value = this.aperture * BLUR_AT_INFINITY * h;
     this.quad.material = this.blurMaterial;
     renderer.setRenderTarget(this.target);
     this.quad.render(renderer);

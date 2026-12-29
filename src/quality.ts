@@ -4,9 +4,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import type { Pass } from 'three/addons/postprocessing/Pass.js';
 import type { QualitySettings, ShadowMode } from './settings';
-import { DofPass } from './dofPass';
+import { AccumulatePass } from './accumulatePass';
+import { DofPass, LIVE_MAX_BLUR } from './dofPass';
 import { LightShaftsPass } from './lightShafts';
+import { BLUR_AT_INFINITY, STILL_SAMPLES, SUN_ANGULAR_RADIUS, lensFill, lensRadius, shearProjection, stillSample, type View } from './stillSampler.ts';
 
 const SHADOW_MAP_SIZE: Record<Exclude<ShadowMode, 'off'>, number> = {
   low: 1024,
@@ -100,6 +103,26 @@ export interface FrameStats {
   height: number;
 }
 
+/** What a refined still is taken of: the camera, the depth of field and the size of the frame. */
+export interface StillView extends View {
+  /** Focus distance (m). */
+  focus: number;
+  /** Background blur, 0..1. */
+  aperture: number;
+  /** Changes with the frame size and the quality settings: a still doesn't survive either. */
+  version: number;
+}
+
+export interface CaptureOptions {
+  /** Largest long side (pixels); at least the current resolution is used. */
+  maxLongSide?: number;
+  /** Stop adding frames after this long (ms). */
+  budgetMs?: number;
+  /** Called with the capture's drawing-buffer height before it renders (e.g. to pick LODs for it). */
+  beforeRender?: (heightPx: number) => void;
+  onProgress?: (share: number) => void;
+}
+
 export interface QualityManagerOptions {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
@@ -130,6 +153,10 @@ export class QualityManager {
   private sceneTarget: THREE.WebGLRenderTarget | null = null;
   /** Pixel ratio forced for a high-resolution capture. */
   private capturePr: number | null = null;
+  private stillPass: AccumulatePass | null = null;
+  /** Shifts the AO noise from frame to frame of a still, so that it averages out too. */
+  private readonly aoNoiseShift = { value: new THREE.Vector2() };
+  private version = 0;
   private bloomStrength = 0.08;
   private aoScale = 1;
 
@@ -192,6 +219,7 @@ export class QualityManager {
   apply(next: QualitySettings): void {
     const prev = this.settings;
     this.settings = { ...next };
+    this.version++;
 
     if (!prev || prev.maxPixelRatio !== next.maxPixelRatio || prev.adaptiveResolution !== next.adaptiveResolution) {
       this.scale = 1;
@@ -223,8 +251,7 @@ export class QualityManager {
       this.dofPass = new DofPass(this.camera, () => this.sceneTarget?.depthTexture ?? null);
       const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
       this.dofPass.setSize(size.x, size.y);
-      const bloomAt = this.bloomPass ? this.composer.passes.indexOf(this.bloomPass) : -1;
-      this.composer.insertPass(this.dofPass, bloomAt >= 0 ? bloomAt : this.composer.passes.length - 1);
+      this.insertBeforeAny(this.dofPass, [this.stillPass, this.bloomPass]);
     }
     if (this.dofPass) {
       this.dofPass.enabled = on;
@@ -237,16 +264,143 @@ export class QualityManager {
     }
   }
 
+  /** The view as it is now, for a still. */
+  stillView(): StillView {
+    const { camera, dofPass, dofOn } = this;
+    return {
+      position: camera.position.clone(),
+      quaternion: camera.quaternion.clone(),
+      projection: camera.projectionMatrix.clone(),
+      focus: dofPass && dofOn ? dofPass.focus : 4,
+      aperture: dofPass && dofOn ? dofPass.aperture : 0,
+      version: this.version,
+    };
+  }
+
   /**
-   * Render one frame at up to `maxLongSide` pixels on the long side (at least the current
-   * resolution) and encode it as a PNG. MSAA is dropped for very large frames: the extra
-   * resolution antialiases anyway, and the multisampled HDR targets would need hundreds of MB.
+   * Add frame `i` (of about `count`; 0 starts over) to a refined still of `view`. Each frame is taken
+   * from another spot on the lens, with the sun at another spot of its disc and a shift within the
+   * pixel; their average has real lens blur, shadows that soften with distance and clean edges.
+   * `show` puts the average so far on the canvas; otherwise that keeps its picture.
    */
-  async capture(
-    maxLongSide = 3840,
-    /** Called with the capture's drawing-buffer height before it renders (e.g. to pick LODs for it). */
-    beforeRender?: (heightPx: number) => void
-  ): Promise<{ blob: Blob; width: number; height: number } | null> {
+  addStillFrame(view: StillView, i: number, count: number, show: boolean): void {
+    const { camera, sun, dofPass, composer } = this;
+    if (!this.stillPass) {
+      this.stillPass = new AccumulatePass(this.renderer);
+      this.stillPass.enabled = false;
+      this.insertBeforeAny(this.stillPass, [this.bloomPass]);
+    }
+    const pass = this.stillPass;
+    if (i === 0) pass.reset();
+    const at = stillSample(i);
+
+    const position = camera.position.clone();
+    const quaternion = camera.quaternion.clone();
+    const projection = camera.projectionMatrix.clone();
+    const sunPosition = sun.position.clone();
+    const shadowRadius = sun.shadow.radius;
+    const dof = dofPass && { focus: dofPass.focus, aperture: dofPass.aperture };
+
+    camera.position.copy(view.position);
+    camera.quaternion.copy(view.quaternion);
+    camera.projectionMatrix.copy(view.projection);
+    const lens = lensRadius(view.aperture, view.focus, view.projection.elements[5]);
+    const [dx, dy] = [at.lens[0] * lens, at.lens[1] * lens];
+    camera.translateX(dx).translateY(dy);
+    const { width, height } = composer.renderTarget1;
+    shearProjection(camera.projectionMatrix, dx, dy, view.focus, (2 * at.pixel[0]) / width, (2 * at.pixel[1]) / height);
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    if (dofPass) {
+      const share = view.aperture * lensFill(count);
+      dofPass.focus = view.focus;
+      dofPass.aperture = share;
+      dofPass.maxBlur = 1.5 * share * BLUR_AT_INFINITY;
+    }
+
+    if (this.renderer.shadowMap.enabled && sun.intensity > SHADOW_MIN_SUN_INTENSITY) {
+      const toSun = sunPosition.clone().sub(sun.target.position);
+      const reach = toSun.length() * SUN_ANGULAR_RADIUS;
+      const side = new THREE.Vector3(toSun.z, 0, -toSun.x).normalize();
+      const up = new THREE.Vector3().crossVectors(toSun, side).normalize();
+      sun.position.addScaledVector(side, at.sun[0] * reach).addScaledVector(up, at.sun[1] * reach);
+      // The sun's disc does the softening now (under cloud the wide blur stays)
+      sun.shadow.radius = Math.max(1, shadowRadius - 1.5);
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    // (GTAO's noise tile is 5 x 5: 25 frames see all of it)
+    this.aoNoiseShift.value.set(i % 5, Math.floor(i / 5) % 5);
+
+    pass.add = true;
+    pass.show = show;
+    try {
+      this.renderer.info.reset();
+      this.renderStillPasses(composer.passes.filter((p) => p.enabled && (show || !this.isFinishing(p))));
+    } finally {
+      this.aoNoiseShift.value.set(0, 0);
+      sun.position.copy(sunPosition);
+      sun.shadow.radius = shadowRadius;
+      if (dofPass && dof) {
+        dofPass.focus = dof.focus;
+        dofPass.aperture = dof.aperture;
+        dofPass.maxBlur = LIVE_MAX_BLUR;
+      }
+      camera.position.copy(position);
+      camera.quaternion.copy(quaternion);
+      camera.projectionMatrix.copy(projection);
+      camera.projectionMatrixInverse.copy(projection).invert();
+      camera.updateMatrixWorld();
+      // The shadow map is the last sample's: a live frame needs its own, and adaptive resolution
+      // must not take these frames for normal ones
+      this.shadowStale = true;
+      this.frameEma = (SLOW_FRAME_MS + FAST_FRAME_MS) * 0.5;
+      this.sinceChange = 0;
+    }
+  }
+
+  /** Put the still's average on the canvas (again). */
+  showStill(): void {
+    if (!this.stillPass) return;
+    this.stillPass.add = false;
+    this.stillPass.show = true;
+    this.renderStillPasses(this.composer.passes.filter((p) => p.enabled && this.isFinishing(p)));
+  }
+
+  /** Free the still's memory. */
+  releaseStill(): void {
+    this.stillPass?.release();
+  }
+
+  private isFinishing(pass: Pass): boolean {
+    return pass === this.bloomPass || pass === this.composer.passes[this.composer.passes.length - 1];
+  }
+
+  /** Run the still pass and only these others. */
+  private renderStillPasses(others: Pass[]): void {
+    const { passes } = this.composer;
+    const enabled = passes.map((p) => p.enabled);
+    for (const p of passes) p.enabled = p === this.stillPass || others.includes(p);
+    try {
+      this.composer.render(0);
+    } finally {
+      passes.forEach((p, i) => (p.enabled = enabled[i]));
+    }
+  }
+
+  private insertBeforeAny(pass: Pass, others: (Pass | null)[]): void {
+    const { passes } = this.composer;
+    const at = others.map((p) => (p ? passes.indexOf(p) : -1)).filter((i) => i >= 0);
+    this.composer.insertPass(pass, Math.min(passes.length - 1, ...at));
+  }
+
+  /**
+   * Take a photo of the current view: a refined still at up to `maxLongSide` pixels, one frame of it
+   * per animation frame, for as long as the time budget allows. The caller must not render or change
+   * the scene until this resolves; a copy of the canvas stays up meanwhile. The PNG is encoded after
+   * that (`blob`). MSAA is dropped for very large frames: the shifted frames antialias anyway, and
+   * the multisampled HDR targets would need hundreds of MB.
+   */
+  async capture(opts: CaptureOptions = {}): Promise<{ blob: Promise<Blob | null>; width: number; height: number; samples: number }> {
+    const { maxLongSide = 3840, budgetMs = 10000, beforeRender, onProgress } = opts;
     const w = window.innerWidth;
     const h = window.innerHeight;
     const gl = this.gl;
@@ -254,31 +408,55 @@ export class QualityManager {
     const current = this.pixelRatio;
     const pr = Math.max(current, Math.min(limit / Math.max(w, h), current * 3));
     const canvas = this.renderer.domElement;
-    let encoded: Promise<Blob | null>;
-    let width = 0;
-    let height = 0;
+
+    const view = this.stillView();
+    this.renderLive();
+    const cover = document.createElement('canvas');
+    cover.className = 'capture-cover';
+    cover.width = canvas.width;
+    cover.height = canvas.height;
+    cover.getContext('2d')?.drawImage(canvas, 0, 0);
+    canvas.after(cover);
+
     this.capturePr = pr;
     try {
       if (this.settings.antialias > 0 && w * h * pr * pr > 6e6) this.setMsaa(0);
-      this.resize();
+      this.applySize(w, h);
       beforeRender?.(canvas.height);
-      this.renderer.info.reset();
-      if (this.renderer.shadowMap.enabled && this.sun.intensity > SHADOW_MIN_SUN_INTENSITY) this.renderer.shadowMap.needsUpdate = true;
-      this.composer.render(0);
-      width = canvas.width;
-      height = canvas.height;
+      const start = performance.now();
+      let count = STILL_SAMPLES;
+      let samples = 0;
+      while (samples < count) {
+        this.addStillFrame(view, samples, count, false);
+        samples++;
+        onProgress?.(samples / count);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        const spent = performance.now() - start;
+        if (spent > budgetMs) break;
+        // The first frames tell how many there is time for
+        if (samples === 4) count = THREE.MathUtils.clamp(Math.floor((budgetMs / spent) * samples), samples, STILL_SAMPLES);
+      }
+      this.showStill();
+      const { width, height } = canvas;
       // toBlob snapshots the drawing buffer synchronously; only the PNG encoding is async
-      encoded = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      const blob = new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      return { blob, width, height, samples };
     } finally {
       this.capturePr = null;
+      this.releaseStill();
       this.setMsaa(this.settings.antialias);
       this.resize();
-      // The capture frame is not a measure of normal frame times
-      this.frameEma = (SLOW_FRAME_MS + FAST_FRAME_MS) * 0.5;
-      this.sinceChange = 0;
+      // (resizing wiped the canvas)
+      this.renderLive();
+      cover.remove();
     }
-    const blob = await encoded;
-    return blob ? { blob, width, height } : null;
+  }
+
+  /** One plain frame, outside the frame loop. */
+  private renderLive(): void {
+    this.renderer.info.reset();
+    if (this.renderer.shadowMap.enabled && this.sun.intensity > SHADOW_MIN_SUN_INTENSITY) this.renderer.shadowMap.needsUpdate = true;
+    this.composer.render(0);
   }
 
   get pixelRatio(): number {
@@ -289,9 +467,13 @@ export class QualityManager {
   }
 
   resize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    // (a capture catches up with the window when it's done)
+    if (this.capturePr === null) this.applySize(window.innerWidth, window.innerHeight);
+  }
+
+  private applySize(w: number, h: number): void {
     const pr = this.pixelRatio;
+    this.version++;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(pr);
@@ -470,6 +652,12 @@ export class QualityManager {
       'mat2(noiseVec.x, -noiseVec.y, noiseVec.x, noiseVec.y)',
       'mat2(noiseVec.x, -noiseVec.y, noiseVec.y, noiseVec.x)'
     );
+    for (const m of [pass.gtaoMaterial, pass.pdMaterial]) {
+      m.uniforms.uNoiseShift = this.aoNoiseShift;
+      m.fragmentShader = m.fragmentShader
+        .replace('uniform sampler2D tNoise;', 'uniform sampler2D tNoise;\nuniform vec2 uNoiseShift;')
+        .replace('vUv * resolution / noiseResolution', '(vUv * resolution + uNoiseShift) / noiseResolution');
+    }
     pass.pdMaterial.needsUpdate = true;
     // (the denoise radius depends on the AO resolution: see setAo)
     pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: 16 });
@@ -560,7 +748,7 @@ export class QualityManager {
       (baseRender as (...a: unknown[]) => void)(renderer, writeBuffer, readBuffer, ...rest);
     };
 
-    // Keep pass order: Render -> GTAO -> light shafts -> DOF -> Bloom -> Output
+    // Keep pass order: Render -> GTAO -> light shafts -> DOF -> still -> Bloom -> Output
     this.composer.insertPass(pass, 1);
     return pass;
   }
