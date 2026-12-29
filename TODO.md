@@ -15,6 +15,7 @@
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
+  - Designed, not built (`HANDOFF.md` §1): average many frames of the existing renderer for real lens blur, soft sun shadows and clean edges. Keeps the fur, grass and weather; no bounced light
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)

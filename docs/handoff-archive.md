@@ -3,6 +3,51 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 2, session 5/10 (session 35) — 2026-12-29 — shed acoustics and sound balance (superseded "Next" list)
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
+`foliage.ts` or this file whole, and don't `ls /tmp/tj*`.
+
+**Commits this session:** `db4c8c8` the audio, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011`
+seasons, `ddb75b2` portraits, `a5c0881` small-screen UI. (`8c1c554`, the dog movement, is **still not reviewed by
+the user**.)
+
+**Done ("Audio pass & indoor acoustics"):**
+- **`src/audio/acoustics.ts`** (pure, `tests/acoustics.test.ts`): `insideShed`, `openness` (how much passes through the
+  doorway, by distance to it and door swing), `shellFilter` (low-pass, gain, a lift at 170 Hz), `roomWet`, and
+  `roomImpulse` (first echoes from the room's real dimensions plus a short tail; seeded, unit energy).
+- **Three buses in `soundscape.ts`:** `outdoor`, `room` and `shell` (doors, latch, roof drumming). `at(pos)` picks yard or
+  room from the position, so a bark or shake made inside the shed already sounds right from both sides (tested by
+  calling `sound.bark` there; the pup can't go in yet). The shell bus fixes the doors being muffled from inside.
+  One `ConvolverNode`; the yard and shell sends are disconnected from it while the listener is outside.
+- **Balance:** birds −5.5 dB (they peaked above the bark from the front camera), rain outdoors −5 dB (it was as loud as
+  the bark), thunder scaled down with it, door creak +3 dB, ball on brick −2 to −3 dB, claw ticks band-passed
+  (single samples jumped by up to the full scale close up). Bark level itself unchanged.
+
+**Checked:** 125/125 tests, `tsc` and build clean. Recorded headless from the front, inside with doors shut and inside
+with doors open, before and after; A-weighted loudness of each event compared. Flying in and out adds no clicks.
+**Not checked:** nobody has listened to any of it; the reverb's CPU cost was not measured; Firefox and Safari.
+
+**For the user to listen to:** `M`, then the Interior view with doors open and shut, rain on; is the reverb
+(`roomWet`, `YARD_WET`) right, are birds and rain (`BIRD_LEVEL`, `RAIN_*`) too quiet now. Same time: the bark item and
+thunder (session 24).
+
+**Next, in the recommended order:**
+1. The dotted sunlit line on the open left door leaf, and AO polish: sessions 28 and 23 in the archive.
+2. "Path-traced stills" in `TODO.md` can be started without the user.
+3. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
+   breath vapour, snow on his back). When he can walk inside, give the floor its own paw-step sound (`footfall`).
+
+**Scratch tooling:** `/tmp/tj35/`: `rec.js` as `PRE=` records the mix to WAV (`rec_nb.js`: without birds, which otherwise
+mask the events); `go.sh <outdir>` runs the scenes from `mk.py` (env `SRV` port, `P0` debug port, `REC`, `VS`; ~3.5 min, run
+it in the background); `an.py <dir> <dir>` compares; `clk.py file.wav from to` lists clicks. `base/`, `v2/` hold before /
+after WAVs (`v2` predates the claw tick change). 5180 was serving.
+
 ### Loop 2, session 4/10 (session 34) — 2026-12-29 — small-screen dock, tidier desktop HUD, upright-phone framing
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to

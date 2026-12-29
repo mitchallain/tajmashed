@@ -5,7 +5,7 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 2, session 5/10 (session 35) — 2026-12-29 — shed acoustics and sound balance
+### Loop 2, session 6/10 (session 36) — 2026-12-29 — door leak fixed, refined stills designed
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
@@ -13,42 +13,63 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 **Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
 anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
-`foliage.ts` or this file whole, and don't `ls /tmp/tj*`.
+`foliage.ts` or this file whole, and don't `ls /tmp/tj*`. **Reading §1 is enough to start** (§1b–§5 cost
+this session half its context; grep them when needed).
 
-**Commits this session:** `db4c8c8` the audio, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011`
-seasons, `ddb75b2` portraits, `a5c0881` small-screen UI. (`8c1c554`, the dog movement, is **still not reviewed by
-the user**.)
+**Commits this session:** `e007f00` the door fix, plus this docs commit. Earlier in this loop: `c8decca`, `3f46011`
+seasons, `ddb75b2` portraits, `a5c0881` small-screen UI, `db4c8c8` shed acoustics. (`8c1c554`, the dog
+movement, is **still not reviewed by the user**.)
 
-**Done ("Audio pass & indoor acoustics"):**
-- **`src/audio/acoustics.ts`** (pure, `tests/acoustics.test.ts`): `insideShed`, `openness` (how much passes through the
-  doorway, by distance to it and door swing), `shellFilter` (low-pass, gain, a lift at 170 Hz), `roomWet`, and
-  `roomImpulse` (first echoes from the room's real dimensions plus a short tail; seeded, unit energy).
-- **Three buses in `soundscape.ts`:** `outdoor`, `room` and `shell` (doors, latch, roof drumming). `at(pos)` picks yard or
-  room from the position, so a bark or shake made inside the shed already sounds right from both sides (tested by
-  calling `sound.bark` there; the pup can't go in yet). The shell bus fixes the doors being muffled from inside.
-  One `ConvolverNode`; the yard and shell sends are disconnected from it while the listener is outside.
-- **Balance:** birds −5.5 dB (they peaked above the bark from the front camera), rain outdoors −5 dB (it was as loud as
-  the bark), thunder scaled down with it, door creak +3 dB, ball on brick −2 to −3 dB, claw ticks band-passed
-  (single samples jumped by up to the full scale close up). Bark level itself unchanged.
+**Done:** the dotted sunlit lines on the open left door leaf (sessions 28–35 "Next" lists). They were the ledges of
+the recessed panels: three draws the *far* faces into the shadow map, and the ledge sits within the depth bias of that
+face. `doorMat` in `shed.ts` now has `shadowSide: THREE.FrontSide`. The same one-liner fits other thin parts that
+leak; check the sunlit side for acne.
 
-**Checked:** 125/125 tests, `tsc` and build clean. Recorded headless from the front, inside with doors shut and inside
-with doors open, before and after; A-weighted loudness of each event compared. Flying in and out adds no clicks.
-**Not checked:** nobody has listened to any of it; the reverb's CPU cost was not measured; Firefox and Safari.
-
-**For the user to listen to:** `M`, then the Interior view with doors open and shut, rain on; is the reverb
-(`roomWet`, `YARD_WET`) right, are birds and rain (`BIRD_LEVEL`, `RAIN_*`) too quiet now. Same time: the bark item and
-thunder (session 24).
+**Checked:** 125/125 tests, `tsc` and build clean; High preset, before / after pictures from inside and outside at golden
+hour and with the doors shut by day; doors shut at golden hour looked at after the change only. No acne seen, no GL
+errors. **Not checked:** other presets (smaller shadow maps), night, rain, Christmas.
 
 **Next, in the recommended order:**
-1. The dotted sunlit line on the open left door leaf, and AO polish: sessions 28 and 23 in the archive.
-2. "Path-traced stills" in `TODO.md` can be started without the user.
-3. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
+1. **Refined stills in photo mode** ("Path-traced stills" in `TODO.md`): design below, nothing written yet.
+2. Non-dog parts of the feature ideas: warm doorway glow on the snow, a butterfly / dragonfly on sunny afternoons.
+3. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
+4. The user needs to listen to session 35's audio: `M`, Interior view, doors open and shut, rain on. Knobs:
+   `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`. Same time: the bark item and thunder (session 24).
+5. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
    breath vapour, snow on his back). When he can walk inside, give the floor its own paw-step sound (`footfall`).
 
-**Scratch tooling:** `/tmp/tj35/`: `rec.js` as `PRE=` records the mix to WAV (`rec_nb.js`: without birds, which otherwise
-mask the events); `go.sh <outdir>` runs the scenes from `mk.py` (env `SRV` port, `P0` debug port, `REC`, `VS`; ~3.5 min, run
-it in the background); `an.py <dir> <dir>` compares; `clk.py file.wav from to` lists clicks. `base/`, `v2/` hold before /
-after WAVs (`v2` predates the claw tick change). 5180 was serving.
+**Design: refined stills (recommended instead of a real path tracer).** Average many frames of the *existing* renderer,
+each with a slightly different pixel offset, lens position and sun position. That gives real lens blur, sun shadows that
+soften with distance, and clean fur / grass edges, and keeps every shader, weather and season. It does **not** give
+bounced light, so don't call it path tracing in the UI. Why not `three-gpu-pathtracer`: the front view has about 2.55 M
+visible triangles and about three quarters are drawn by materials with their own shader code (wind, fur, skinning, snow,
+rain), all of which would need baking or rewriting. (Counted live; the library itself wasn't tried.)
+- **Sampler** (new pure module + tests): fixed N (64–96). Lens and sun: golden-angle discs visited in a permuted order
+  (`i * k mod N`, a different `k` coprime to N for each) so that a run cut short still covers the disc. Pixel: R2.
+- **Lens:** move the camera by (dx, dy) along its right / up, and keep the focus plane still with
+  `projectionMatrix.elements[8] -= dx / focus * elements[0]`, `[9] -= dy / focus * elements[5]`. Pixel offset: add
+  `2 * jx / width` and `2 * jy / height` to the same two. Then update `projectionMatrixInverse` (GTAO and sunbeams read
+  it). Restore the camera afterwards; `resize()` resets the projection.
+- **Matching today's blur slider:** `DofPass` has radius `aperture * 2.5 * 0.012 h` at infinity (capped at `0.012 h`), so
+  lens radius ≈ `0.06 * aperture * focus / elements[5]` m. Keep `DofPass` on at about `1.5 / sqrt(N)` of the aperture
+  per sample to fill the gaps between lens positions, or large blur shows as separate copies.
+- **Sun:** turn `sun.position` about its target within ~0.0047 rad, set `shadowMap.needsUpdate` for each sample, restore.
+  In clear weather the shadow `radius` can go down towards 1; leave the wide overcast / rain radius alone.
+- **Averaging:** a new composer pass between DOF and bloom in `quality.ts` that adds into one target and hands sum / n
+  on, so bloom and tone mapping run on the average. Float target when `EXT_float_blend` and `EXT_color_buffer_float`
+  exist (~123 MB at 3840 × 2000), else half float.
+- **On screen:** in photo mode while `frozen`, once the view has been still ~250 ms, one sample per frame; stop drawing when
+  done. Restart on a change of camera, focus, aperture, size, settings or sun. Still moving while frozen: `camTween`,
+  `fovTween`, `timeTween`, the day cycle and the fireflies' fade (wall time).
+- **Save photo:** `quality.capture()` is one synchronous frame now. Make it N samples, one per `requestAnimationFrame`, with
+  progress on the button and a time budget (~10 s, then use what there is). Meanwhile `renderFrame` must skip
+  `quality.render` (as with `xmas.holding`), hold `frozen`, and not resize. Use a snapshot of the camera taken at the start.
+- **Check:** the average of N samples against one plain frame for brightness; the pup against a busy background at full
+  blur; rain, Christmas, night; Low; that leaving photo mode restores the camera, sun and shadow radius exactly.
+
+**Scratch tooling:** `/tmp/tj36/`: `lib.js` (`__v(pos, target, fov)` view helper), `c.json` (door views) for
+`OUT=/tmp/tj36 PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs <url> <steps>`; `/tmp/tj23/grid.py <dir> <out> names…` makes contact
+sheets. Audio tools: session 35 in the archive. 5180 was serving.
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 
@@ -426,6 +447,7 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
   - `shadowMap.autoUpdate = false`; each frame sets `needsUpdate`, either every frame or every 2nd
     with the `shadowHalfRate` knob.
   - No shadow update while `sun.intensity <= 0.01` (dusk).
+  - three draws casters' far faces into the shadow map; the thin door leaves use `shadowSide: FrontSide` (session 36).
   - Never toggle `castShadow` to save work: it recompiles every lit shader.
   - Window glass casts no shadow (session 26), so the sun reaches the room with the doors shut too
     and the interior props always cast.
