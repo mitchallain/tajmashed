@@ -15,7 +15,7 @@
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] More dog behaviours & interactions
-  - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
+  - [x] Whistle for Tuck (`W` or the toolbar whistle): ears perk, head tilt, bark, trots over for pets or brings the ball (`f0825d5`)
   - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
   - [x] Butterflies on sunny afternoons: a yellow sulphur in winter, a tiger swallowtail and sulphurs in spring, gulf fritillaries in fall. They settle on the camellias and the liriope, and fly off when Tuck or the ball comes near (`a1f8a86`)
   - Tuck watching or lazily stalking a butterfly; peeking around the doorframe when the doors crack open
