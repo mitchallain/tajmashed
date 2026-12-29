@@ -53,6 +53,8 @@ export interface TextureBundle {
   cinderblockBump: THREE.CanvasTexture;
   ballColor: THREE.CanvasTexture;
   ballBump: THREE.CanvasTexture;
+  /** One pegboard hole in its square of hardboard (white: tint with the material). */
+  pegboardHole: THREE.CanvasTexture;
 }
 
 export function createTextures(): TextureBundle {
@@ -458,6 +460,15 @@ export function createTextures(): TextureBundle {
     }
   }
 
+  // --- Pegboard hole (one tile per hole, 1/4 inch in a 1 inch grid) ---
+  const [pegC, pegCtx] = makeCanvas(32, 32);
+  pegCtx.fillStyle = '#ffffff';
+  pegCtx.fillRect(0, 0, 32, 32);
+  pegCtx.fillStyle = '#2a2624';
+  pegCtx.beginPath();
+  pegCtx.arc(16, 16, 4, 0, Math.PI * 2);
+  pegCtx.fill();
+
   return {
     sidingColor: configureTexture(sidC, 2, 1, true),
     sidingBump: configureTexture(sidB, 2, 1, false),
@@ -484,5 +495,6 @@ export function createTextures(): TextureBundle {
     cinderblockBump: configureTexture(cinB, 1, 1, false),
     ballColor: configureTexture(balC, 1, 1, true),
     ballBump: configureTexture(balB, 1, 1, false),
+    pegboardHole: configureTexture(pegC, 1, 1, true),
   };
 }

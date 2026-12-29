@@ -4,7 +4,9 @@ import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { mergeStaticMeshes } from './merge';
-import { buildInteriorProps, type PropFinish } from './interiorProps';
+import { BENCH, PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
+import { buildInteriorProps } from './interiorProps';
+import type { PropFinish } from './propGeometry';
 import { installInteriorLightMask, setInteriorLightDoorOpening } from './interiorLightMask';
 import { DOOR_MAX_ANGLE } from './yard';
 
@@ -1752,11 +1754,11 @@ export function createShed(textures: TextureBundle): ShedController {
   switchPlate.position.set(d.rightX + 0.18, 1.42, innerHalfD - 0.006);
   interiorGroup.add(switchPlate);
 
-  // --- CLEAN TASTEFUL INTERIOR FURNISHINGS (workbench, shelves, step ladder) ---
+  // --- WORKBENCH, PEGBOARD & WALL SHELVES (what stands and hangs on them: interiorFurnishings.ts) ---
   // Butcher-block workbench along the back wall
   const benchGroup = new THREE.Group();
-  const benchW = 2.05;
-  const benchD = 0.64;
+  const benchW = BENCH.width;
+  const benchD = BENCH.depth;
   const benchH = 0.88;
   const butcherTopMat = new THREE.MeshStandardMaterial({
     map: textures.rafterWoodColor,
@@ -1785,10 +1787,21 @@ export function createShed(textures: TextureBundle): ShedController {
     }
   }
 
-  // Neat pegboard above workbench with mounted hand tools
+  // Hardboard pegboard above the workbench, one texture tile per hole
+  const pegW = PEGBOARD.width;
+  const pegH = PEGBOARD.height;
+  const pegGeo = new THREE.BoxGeometry(pegW, pegH, 0.018);
+  const pegUv = pegGeo.attributes.uv;
+  for (let i = 0; i < pegUv.count; i++) {
+    pegUv.setXY(
+      i,
+      pegUv.getX(i) * Math.round(pegW / PEGBOARD.pitch),
+      pegUv.getY(i) * Math.round(pegH / PEGBOARD.pitch)
+    );
+  }
   const pegboard = new THREE.Mesh(
-    new THREE.BoxGeometry(1.72, 0.72, 0.018),
-    new THREE.MeshStandardMaterial({ color: 0x927559, roughness: 0.72, metalness: 0 })
+    pegGeo,
+    new THREE.MeshStandardMaterial({ map: textures.pegboardHole, color: 0x9a7b5c, roughness: 0.72, metalness: 0 })
   );
   pegboard.position.set(0, benchH + 0.58, -benchD * 0.5 + 0.02);
   benchGroup.add(pegboard);
@@ -1807,134 +1820,27 @@ export function createShed(textures: TextureBundle): ShedController {
   pegFrameRight.position.x = 0.866;
   benchGroup.add(pegFrameRight);
 
-  // Hanging hand tools on pegboard (carpenter's square, wrenches, screwdrivers, hand saw, hammer)
-  const toolZ = -benchD * 0.5 + 0.042;
-  const hammerHandle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.011, 0.013, 0.28, 10),
-    butcherTopMat
-  );
-  hammerHandle.position.set(-0.56, benchH + 0.58, toolZ);
-  benchGroup.add(hammerHandle);
-  const hammerHead = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.032, 0.028), chromeMat);
-  hammerHead.position.set(-0.56, benchH + 0.72, toolZ);
-  benchGroup.add(hammerHead);
-
-  // Set of 4 graduated silver wrenches
-  for (let wi = 0; wi < 4; wi++) {
-    const wh = 0.24 - wi * 0.032;
-    const wrench = new THREE.Mesh(new THREE.BoxGeometry(0.018, wh, 0.008), chromeMat);
-    wrench.position.set(-0.32 + wi * 0.065, benchH + 0.72 - wh * 0.5, toolZ);
-    benchGroup.add(wrench);
-  }
-
-  // Row of 3 colored-handle screwdrivers
-  const sdColors = [0xd14434, 0x2f7ac9, 0xdfa72e];
-  for (let si = 0; si < 3; si++) {
-    const sx = 0.04 + si * 0.075;
-    const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.013, 0.011, 0.085, 10),
-      new THREE.MeshStandardMaterial({ color: sdColors[si], roughness: 0.4 })
-    );
-    handle.position.set(sx, benchH + 0.74, toolZ);
-    benchGroup.add(handle);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0035, 0.0035, 0.14, 8), chromeMat);
-    shaft.position.set(sx, benchH + 0.63, toolZ);
-    benchGroup.add(shaft);
-  }
-
-  // Hand saw mounted on right side of pegboard
-  const sawBlade = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.095, 0.006), chromeMat);
-  sawBlade.position.set(0.48, benchH + 0.58, toolZ);
-  sawBlade.rotation.z = -0.06;
-  benchGroup.add(sawBlade);
-  const sawHandle = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.13, 0.024), butcherTopMat);
-  sawHandle.position.set(0.68, benchH + 0.56, toolZ + 0.005);
-  benchGroup.add(sawHandle);
-
-  // Clean red toolbox on workbench with chrome handle & clasp
-  const toolbox = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 0.22, 0.22),
-    new THREE.MeshStandardMaterial({ color: 0xb5372d, roughness: 0.36, metalness: 0.45 })
-  );
-  toolbox.position.set(-0.62, benchH + 0.135, -0.05);
-  benchGroup.add(toolbox);
-  const tbHandle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.022, 0.022), chromeMat);
-  tbHandle.position.set(-0.62, benchH + 0.26, -0.05);
-  benchGroup.add(tbHandle);
-
-  // Neat storage tote on lower shelf
-  const tote = new THREE.Mesh(
-    new THREE.BoxGeometry(0.52, 0.30, 0.38),
-    new THREE.MeshStandardMaterial({ color: 0x3e596e, roughness: 0.58 })
-  );
-  tote.position.set(0.42, 0.40, 0);
-  benchGroup.add(tote);
-
-  benchGroup.position.set(-0.35, SHED.floorTopY, -innerHalfD + benchD * 0.5 + 0.04);
+  benchGroup.position.set(BENCH.x, SHED.floorTopY, BENCH.z);
   setShadow(benchGroup, true, true);
   interiorGroup.add(benchGroup);
 
-  // Floating oak wall shelves on right wall + tidy storage bins
-  const binMats = [
-    new THREE.MeshStandardMaterial({ color: 0x4b6a7c, roughness: 0.65 }),
-    new THREE.MeshStandardMaterial({ color: 0xc2b6a1, roughness: 0.72 }),
-    new THREE.MeshStandardMaterial({ color: 0x6c7c59, roughness: 0.68 }),
-  ];
-  for (let s = 0; s < 2; s++) {
-    const sy = SHED.floorTopY + 1.25 + s * 0.42;
-    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.032, 1.35), butcherTopMat);
-    shelf.position.set(innerHalfW - 0.15, sy, -0.15);
+  // Oak shelves on the right wall
+  for (const sy of WALL_SHELVES.ys) {
+    const shelf = new THREE.Mesh(
+      new THREE.BoxGeometry(WALL_SHELVES.depth, WALL_SHELVES.thickness, WALL_SHELVES.length),
+      butcherTopMat
+    );
+    shelf.position.set(WALL_SHELVES.x, sy, WALL_SHELVES.z);
     shelf.castShadow = true;
     shelf.receiveShadow = true;
     interiorGroup.add(shelf);
-
-    for (let bi = 0; bi < 2; bi++) {
-      const bin = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.18, 0.28),
-        binMats[(s * 2 + bi) % binMats.length]
-      );
-      bin.position.set(innerHalfW - 0.15, sy + 0.106, -0.55 + bi * 0.46 + s * 0.18);
-      bin.castShadow = true;
-      bin.receiveShadow = true;
-      interiorGroup.add(bin);
-    }
   }
 
-  // Clean yellow-and-aluminum fiberglass step ladder in the back-right corner (nod to IMG_3781!)
-  const ladderGroup = new THREE.Group();
-  const yellowLadderMat = new THREE.MeshStandardMaterial({ color: 0xdca728, roughness: 0.48 });
-  const railH = 1.48;
-  for (const lx of [-0.21, 0.21]) {
-    const frontRail = new THREE.Mesh(new THREE.BoxGeometry(0.038, railH, 0.06), yellowLadderMat);
-    frontRail.position.set(lx, railH * 0.48, 0.14);
-    frontRail.rotation.x = -0.17;
-    ladderGroup.add(frontRail);
-
-    // (rear rails sit inboard of the front ones, as on a real step ladder: sharing their x made
-    // the two cross through each other under the top cap)
-    const backRail = new THREE.Mesh(new THREE.BoxGeometry(0.032, railH, 0.045), yellowLadderMat);
-    backRail.position.set(lx * 0.8, railH * 0.48, -0.14);
-    backRail.rotation.x = 0.17;
-    ladderGroup.add(backRail);
-  }
-  const ladderTop = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.04, 0.18), darkMetalMat);
-  ladderTop.position.set(0, railH * 0.95, 0);
-  ladderGroup.add(ladderTop);
-  for (let st = 0; st < 4; st++) {
-    const sy = 0.26 + st * 0.29;
-    const stepBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.024, 0.07), chromeMat);
-    stepBar.position.set(0, sy, 0.22 - st * 0.048);
-    ladderGroup.add(stepBar);
-  }
-  ladderGroup.position.set(innerHalfW - 0.52, SHED.floorTopY, -innerHalfD + 0.55);
-  ladderGroup.rotation.y = -0.45;
-  setShadow(ladderGroup, true, true);
-  interiorGroup.add(ladderGroup);
-
-  // The pup's bed and bowl, doormat, coiled cord, work gloves (merged below: one draw per finish)
+  // Everything loose: tools, storage, ladder, the pup's things (merged below: one draw per finish)
   const propMats: Record<PropFinish, THREE.Material> = {
     matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93 }),
     satin: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34 }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.85 }),
   };
   for (const part of buildInteriorProps()) {
     const prop = new THREE.Mesh(part.geometry, propMats[part.finish]);

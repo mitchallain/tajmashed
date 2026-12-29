@@ -1,19 +1,12 @@
 // The lived-in things inside the shed: the pup's bed, a doormat, a water bowl, a coiled extension
-// cord and a pair of work gloves. Pure geometry in world space (no DOM), one part per prop, all
-// with the same attributes and vertex colours so parts of the same finish merge into one draw.
+// cord and a pair of work gloves. Pure geometry in world space (no DOM), one part per prop (see
+// propGeometry.ts). The tools, storage and ladder are in interiorFurnishings.ts.
 
 import * as THREE from 'three';
 import { SHED } from './dimensions.ts';
+import { buildFurnishings } from './interiorFurnishings.ts';
 import { mulberry32 } from './noise.ts';
-
-/** matte: cloth, coir, leather, rubber. satin: glazed or plastic. */
-export type PropFinish = 'matte' | 'satin';
-
-export interface PropPart {
-  name: string;
-  finish: PropFinish;
-  geometry: THREE.BufferGeometry;
-}
+import { finishGeometry, gridSurface, outline, type PropPart } from './propGeometry.ts';
 
 const FLOOR_Y = SHED.floorTopY + 0.002;
 const INNER_HALF_D = SHED.halfD - SHED.wallThickness;
@@ -24,66 +17,6 @@ export const DOG_BED = { x: 1.45, z: 0.3, halfX: 0.36, halfZ: 0.48, padY: FLOOR_
 export const DOOR_MAT = { x: SHED.door.centerX, z: 1.24, halfX: 0.5, halfZ: 0.29 } as const;
 /** Workbench top, as built in shed.ts. */
 const BENCH_TOP_Y = SHED.floorTopY + 0.88 + 0.0275;
-
-type Shade = (x: number, y: number, z: number) => THREE.Color;
-
-/** Paint vertex colours from positions and make the attributes uniform (indexed, no groups). */
-function finishGeometry(g: THREE.BufferGeometry, shade: Shade): THREE.BufferGeometry {
-  const p = g.attributes.position;
-  const col = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) shade(p.getX(i), p.getY(i), p.getZ(i)).toArray(col, i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  if (!g.index) g.setIndex([...Array(p.count).keys()]);
-  g.clearGroups();
-  return g;
-}
-
-/** A closed grid surface: `at(u, v)` for u around (wrapping) and v along. */
-function gridSurface(
-  nu: number,
-  nv: number,
-  at: (u: number, v: number, out: THREE.Vector3) => void
-): THREE.BufferGeometry {
-  const pos = new Float32Array((nu + 1) * (nv + 1) * 3);
-  const uv = new Float32Array((nu + 1) * (nv + 1) * 2);
-  const idx: number[] = [];
-  const v3 = new THREE.Vector3();
-  for (let j = 0; j <= nv; j++) {
-    for (let i = 0; i <= nu; i++) {
-      const k = j * (nu + 1) + i;
-      at((i % nu) / nu, j / nv, v3);
-      v3.toArray(pos, k * 3);
-      uv[k * 2] = i / nu;
-      uv[k * 2 + 1] = j / nv;
-      if (i < nu && j < nv) idx.push(k, k + nu + 1, k + 1, k + 1, k + nu + 1, k + nu + 2);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  // The first and last columns are the same points: share their normals so no seam shows
-  const n = g.attributes.normal;
-  const a = new THREE.Vector3();
-  const b = new THREE.Vector3();
-  for (let j = 0; j <= nv; j++) {
-    const k0 = j * (nu + 1);
-    const k1 = k0 + nu;
-    a.fromBufferAttribute(n, k0).add(b.fromBufferAttribute(n, k1)).normalize();
-    n.setXYZ(k0, a.x, a.y, a.z);
-    n.setXYZ(k1, a.x, a.y, a.z);
-  }
-  return g;
-}
-
-/** Rounded-rectangle outline (superellipse), angle in turns. */
-function outline(turn: number, a: number, b: number): [number, number] {
-  const c = Math.cos(turn * Math.PI * 2);
-  const s = Math.sin(turn * Math.PI * 2);
-  const e = 2 / 3.4;
-  return [Math.sign(c) * Math.abs(c) ** e * a, Math.sign(s) * Math.abs(s) ** e * b];
-}
 
 /** Cheap smooth lumps, about -1..1. */
 const lumps = (x: number, z: number): number =>
@@ -281,5 +214,5 @@ function gloves(): PropPart[] {
 /** Every prop, in world space, the same way every time. */
 export function buildInteriorProps(seed = 22): PropPart[] {
   const rng = mulberry32(seed);
-  return [...dogBed(rng), doorMat(rng), ...waterBowl(), ...coiledCord(rng), ...gloves()];
+  return [...dogBed(rng), doorMat(rng), ...waterBowl(), ...coiledCord(rng), ...gloves(), ...buildFurnishings()];
 }

@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SHED } from '../src/scene/dimensions.ts';
+import { BENCH, PEGBOARD, WALL_SHELVES } from '../src/scene/interiorFurnishings.ts';
 import { DOG_BED, DOOR_MAT, buildInteriorProps } from '../src/scene/interiorProps.ts';
 
 const parts = buildInteriorProps();
@@ -23,6 +24,53 @@ describe('interior props', () => {
       assert.ok(g.index, name);
       for (const a of ['position', 'normal', 'color']) {
         for (const v of g.attributes[a].array) assert.ok(Number.isFinite(v), `${name} ${a}`);
+      }
+    }
+  });
+
+  it('solid parts are wound outward (nothing shows its inside)', () => {
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    // Open sheets and curves with bare ends: no enclosed volume to speak of
+    const open = new Set(['water', 'bedPad', 'broomStitch', 'waterBowl']);
+    for (const { name, geometry: g } of parts) {
+      if (open.has(name)) continue;
+      const p = g.attributes.position;
+      const idx = g.index!;
+      const o = box(name).getCenter(new THREE.Vector3());
+      g.computeBoundingBox();
+      g.boundingBox!.getCenter(o);
+      let volume = 0;
+      for (let i = 0; i < idx.count; i += 3) {
+        a.fromBufferAttribute(p, idx.getX(i)).sub(o);
+        b.fromBufferAttribute(p, idx.getX(i + 1)).sub(o);
+        c.fromBufferAttribute(p, idx.getX(i + 2)).sub(o);
+        volume += a.dot(b.cross(c)) / 6;
+      }
+      assert.ok(volume > 0, `${name}: signed volume ${volume}`);
+    }
+  });
+
+  it('furnishings rest on what holds them', () => {
+    const near = (v: number, want: number, what: string): void =>
+      assert.ok(Math.abs(v - want) < 0.006, `${what}: ${v} vs ${want}`);
+    near(box('toolboxBody').min.y, BENCH.topY, 'toolbox on the bench');
+    near(box('toteBody').min.y, BENCH.shelfTopY, 'tote on the lower shelf');
+    near(box('ladderFoot').min.y, SHED.floorTopY, 'ladder on the floor');
+    const boards = WALL_SHELVES.ys.map((y) => y + WALL_SHELVES.thickness / 2);
+    for (const part of parts.filter((q) => q.name === 'shelfBin')) {
+      part.geometry.computeBoundingBox();
+      const { min, max } = part.geometry.boundingBox!;
+      assert.ok(boards.some((y) => Math.abs(min.y - y) < 0.006), `bin at ${min.y}`);
+      assert.ok(min.z > WALL_SHELVES.z - WALL_SHELVES.length / 2 && max.z < WALL_SHELVES.z + WALL_SHELVES.length / 2);
+    }
+    // Tools hang in front of the board, within its frame
+    for (const name of ['hammerHead', 'hammerHandle', 'wrench', 'screwdriverHandle', 'sawBlade', 'sawHandle', 'framingSquare']) {
+      for (const part of parts.filter((q) => q.name === name)) {
+        part.geometry.computeBoundingBox();
+        const { min, max } = part.geometry.boundingBox!;
+        assert.ok(min.z >= PEGBOARD.frontZ, `${name} sinks into the pegboard`);
+        assert.ok(Math.abs(min.x - PEGBOARD.x) < PEGBOARD.width / 2 && Math.abs(max.x - PEGBOARD.x) < PEGBOARD.width / 2, name);
+        assert.ok(Math.abs(min.y - PEGBOARD.y) < PEGBOARD.height / 2 && Math.abs(max.y - PEGBOARD.y) < PEGBOARD.height / 2, name);
       }
     }
   });
