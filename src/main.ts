@@ -12,6 +12,7 @@ import { createLighting } from './scene/lighting';
 import { shaftStrength } from './lightShafts';
 import { createDustMotes } from './scene/dustMotes';
 import { createFireflies } from './scene/fireflies';
+import { createButterflies } from './scene/butterflies';
 import { enableSnowPrints, excludeFromSnow, installSnowShader, snowState } from './scene/snowShader';
 import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
@@ -174,6 +175,11 @@ async function boot(): Promise<void> {
   // Added before the warm-up compile below (they're hidden by day)
   const fireflies = createFireflies();
   scene.add(fireflies.points);
+  // Butterflies on sunny afternoons (no snow settling on their wings, no wet look)
+  const butterflies = createButterflies();
+  excludeFromSnow(butterflies.group);
+  excludeFromRain(butterflies.group);
+  scene.add(butterflies.group);
   const dustMotes = createDustMotes(lighting.sunLight);
   scene.add(dustMotes.points);
 
@@ -1188,6 +1194,10 @@ async function boot(): Promise<void> {
   });
 
   // Dog <-> ball frame sync
+  // The butterflies keep off these
+  const pupThreat = { x: 0, z: 0, r: 0.75 };
+  const ballThreat = { x: 0, z: 0, r: 0.3 };
+  const butterflySky = { sunny: 0, season: environment.season, threats: [pupThreat, ballThreat] };
   const ballSnapshot = { state: ball.state, pos: ball.position, vel: ball.velocity };
   const fetchCallbacks = {
     onCatchBall: () => ball.attachToMouth(),
@@ -1575,6 +1585,13 @@ async function boot(): Promise<void> {
     setSnowmanBlocker(xmas.decor.snowman, xmas.state.decor);
     // Rain mode: the sky, the rain, the wet yard and the wet pup
     rain.update(dt, elapsed, camera, soffitLevel);
+    butterflySky.sunny = (1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.34, 0.5)) * (1 - Math.max(xmas.state.weather, xmas.cover)) * (1 - rain.weather);
+    butterflySky.season = environment.season;
+    pupThreat.x = dog.group.position.x;
+    pupThreat.z = dog.group.position.z;
+    ballThreat.x = ball.position.x;
+    ballThreat.z = ball.position.z;
+    butterflies.update(dt, butterflySky);
     // Interactive grass: the pup's paws (and naps) press the lawn down (in snow: footprints)
     grassDt = dt;
     dog.forEachGroundContact(stampGrass, xmas.printing);
@@ -1707,6 +1724,7 @@ async function boot(): Promise<void> {
         photo,
         sound,
         fireflies,
+        butterflies,
         dustMotes,
         xmas,
         snowState,
