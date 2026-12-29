@@ -1643,6 +1643,9 @@ export function createShed(textures: TextureBundle): ShedController {
   const bbFR = new THREE.Mesh(new THREE.BoxGeometry(rightGapW, bbH, bbT), trimWhiteMat);
   bbFR.position.set(d.rightX + rightGapW * 0.5, bbY, innerHalfD - bbT * 0.5);
   interiorGroup.add(bbFR);
+  // (without this the sun lights them straight through the walls)
+  setShadow(interiorGroup, true, true);
+  lvpFloor.castShadow = false;
 
   // --- EXPOSED WOOD RAFTERS, RIDGE BEAM, TOP PLATES & COLLAR TIES ---
   const raftersGroup = new THREE.Group();
@@ -1746,6 +1749,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.048, 16, 12), interiorBulbMat);
   bulb.position.set(0, gablePeakY - 0.72, -0.1);
   pendantGroup.add(bulb);
+  setShadow(pendantGroup, true, true);
   interiorGroup.add(pendantGroup);
 
   const interiorLight = new THREE.PointLight(0xffd291, 0.4, 4.4, 1.6);
@@ -1755,6 +1759,8 @@ export function createShed(textures: TextureBundle): ShedController {
   // Light switch plate right beside the door inside
   const switchPlate = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.115, 0.012), trimWhiteMat);
   switchPlate.position.set(d.rightX + 0.18, 1.42, innerHalfD - 0.006);
+  switchPlate.castShadow = true;
+  switchPlate.receiveShadow = true;
   interiorGroup.add(switchPlate);
 
   // --- WORKBENCH, PEGBOARD & WALL SHELVES (what stands and hangs on them: interiorFurnishings.ts) ---
