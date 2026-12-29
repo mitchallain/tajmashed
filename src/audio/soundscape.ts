@@ -51,6 +51,7 @@ export interface Soundscape {
   readonly enabled: boolean;
   /** Turn sound on / off (fades). Returns false if Web Audio is unavailable. */
   setEnabled(on: boolean): boolean;
+  callWhistle(): void;
   update(dt: number, f: SoundFrame): void;
   /** `snow`: it landed in snow; `wet`: on wet ground in the rain (a splash). */
   ballImpact(pos: THREE.Vector3, speed: number, surface: BallImpactSurface, snow?: boolean, wet?: boolean): void;
@@ -1040,6 +1041,17 @@ export function createSoundscape(): Soundscape {
         noiseBurst(d, t0 + i * 0.108 + 0.01, 'bandpass', rand(2600, 3600), 1.2, 0.025 * env, 0.004, 0.03);
         if (i % 3 === 1) tagJingle(pos, 0.5 + env * 0.5);
       }
+    },
+    callWhistle() {
+      if (!ctx || !enabled) return;
+      // At the listener's lips: no distance attenuation, but the room still echoes.
+      const dest = insideShed(camPos.x, camPos.y, camPos.z) ? room : outdoor;
+      const t = ctx.currentTime + 0.01;
+      const k = rand(0.97, 1.03);
+      noiseBurst(dest, t, 'bandpass', 2100, 1.5, 0.025, 0.025, 0.24);
+      whistle(dest, t + 0.015, [1430, 1640, 1690, 1590].map(f => f * k), 0.12, 0.053);
+      noiseBurst(dest, t + 0.18, 'bandpass', 2450, 1.6, 0.022, 0.035, 0.32);
+      whistle(dest, t + 0.19, [1470, 1580, 1940, 2240, 2300, 2280, 2160].map(f => f * k), 0.27, 0.06);
     },
     sniff(pos: THREE.Vector3) {
       if (!ctx || !enabled || ctx.state !== 'running') return;

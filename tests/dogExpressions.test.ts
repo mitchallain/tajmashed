@@ -45,6 +45,94 @@ function rig(opts: DogBehaviorOptions = {}, seed = 11) {
   return { beh, gait, skel, ball, log, step, get t() { return t; }, get cmd() { return last!; }, get diag() { return diag!; } };
 }
 
+describe('Whistling for Tuck', () => {
+  const spot = { x: 1, z: 5.8 };
+  const near = (r: ReturnType<typeof rig>) => Math.hypot(r.beh.position.x - spot.x, r.beh.position.z - spot.z) < 0.24;
+
+  it('perks, tilts, barks once, trots over, stays for petting and goes home', () => {
+    const r = rig();
+    r.step(60);
+    assert.ok(r.beh.call(spot));
+    assert.ok(!r.beh.call(spot));
+    r.step(25);
+    assert.equal(r.cmd.earPerk, 1);
+    assert.ok(Math.abs(r.cmd.headTilt!) > 0.2);
+    assert.equal(r.cmd.sitWeight, 1);
+    let top = 0;
+    r.step(360, cmd => { top = Math.max(top, cmd.speed); });
+    assert.equal(r.log.barks.length, 1);
+    assert.ok(top > 1.5 && top <= 2);
+    assert.ok(near(r));
+    assert.equal(r.cmd.sitWeight, 1);
+    assert.ok(r.beh.canPet);
+    r.beh.setPetting({ hand: r.beh.position, rub: 0, onHead: true });
+    r.step(900);
+    assert.equal(r.beh.activity, 'call:here');
+    r.beh.setPetting(null);
+    r.beh.setDoorsOpen(true);
+    r.step(1200);
+    assert.equal(r.beh.state, 'IDLE_STOOP');
+  });
+
+  for (const activity of ['nap', 'wander', 'zoomies'] as const) {
+    it(`answers from ${activity === 'nap' ? 'sleep' : activity}, including mid-hop`, () => {
+      const r = rig();
+      r.step(60);
+      assert.ok(r.beh.startActivity(activity));
+      for (let i = 0; i < 1800 && (activity === 'nap' ? r.beh.activity !== 'nap:sleep' : !r.gait.isJumping); i++) r.step();
+      assert.ok(activity === 'nap' ? r.beh.activity === 'nap:sleep' : r.gait.isJumping);
+      assert.ok(r.beh.call(spot));
+      r.step(480);
+      assert.ok(near(r));
+      assert.equal(r.beh.activity, 'call:here');
+      r.step(1200);
+      assert.equal(r.beh.state, 'IDLE_STOOP');
+    });
+  }
+
+  for (const carrying of [false, true]) {
+    it(`brings the ball when called ${carrying ? 'with it' : 'mid-chase'}`, () => {
+      const r = rig();
+      r.step(60);
+      r.beh.onBallReleased(r.ball.pos);
+      if (carrying) for (let i = 0; i < 600 && !r.beh.carryingBall; i++) r.step();
+      assert.equal(r.beh.carryingBall, carrying);
+      assert.ok(r.beh.call(spot));
+      r.step(540);
+      assert.equal(r.beh.state, 'BEGGING');
+      assert.ok(Math.hypot(r.ball.pos.x - spot.x, r.ball.pos.z - spot.z) < 0.6);
+      assert.ok(!r.log.barks.some(b => b.carrying));
+      assert.ok(r.beh.call(spot));
+      r.step(120);
+      assert.equal(r.beh.activity, 'call:here');
+      r.step(1500);
+      assert.equal(r.beh.state, 'IDLE_STOOP');
+    });
+  }
+
+  it('clears the doors if they open during the whistle, then continues over', () => {
+    const r = rig();
+    r.step(60);
+    assert.ok(r.beh.call(spot));
+    r.step(12);
+    r.beh.setDoorsOpen(true);
+    r.step(420);
+    assert.equal(r.beh.activity, 'call:here');
+    assert.ok(near(r));
+  });
+
+  it('gives a new grab priority over a call', () => {
+    const r = rig();
+    assert.ok(r.beh.call(spot));
+    r.step(10);
+    r.beh.onBallDragStart(r.ball.pos);
+    r.ball.state = 'dragging';
+    r.step(150);
+    assert.equal(r.beh.call(spot), false);
+    assert.equal(r.beh.state, 'ANTICIPATING');
+  });
+});
+
 describe('dog expressions (barking, tilts, scratches, dreams)', () => {
   it('leaves the gait untouched when the new command fields are absent or zero', () => {
     const run = (extra: Partial<GaitCommand>): number[] => {

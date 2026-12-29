@@ -66,6 +66,7 @@ export type DogBehaviorState =
   | 'DROP_BALL'
   | 'RETURNING'
   | 'BEGGING'
+  | 'CALLED'
   | 'WANDERING'
   | 'NAPPING'
   | 'LEAF_CHASE'
@@ -184,6 +185,8 @@ export interface DogBehaviorController {
   express(kind: ExpressionKind): boolean;
   /** How wet the coat is 0..1: a soaked pup shakes it off when it gets home. */
   setCoatWet(wet: number): void;
+  /** Whistled over to a fixed spot. A grab cancels it; a catch brings the ball along. */
+  call(spot: XZ): boolean;
   triggerHappy(): void;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
@@ -357,6 +360,14 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let begPoseLeft = 0;
   let begPose: 'tap' | 'bow' = 'tap';
 
+  // Whistle: snapshot the destination, even when the camera follows the pup.
+  let calledTo: XZ | null = null;
+  let callWait = 0;
+  let callCool = 0;
+  let callPhase: 'hear' | 'come' | 'here' = 'hear';
+  let greetLeft = 0;
+  let hearSit = false;
+
   // Idle activities (see the header)
   const idleRange = opts.idleAfter ?? null;
   let idleOn = idleRange !== null;
@@ -519,6 +530,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   const aim = { x: 0, z: 0 };
 
   const enter = (s: DogBehaviorState): void => {
+    if (state === 'CALLED' && s !== 'CALLED') calledTo = null;
     state = s;
     stateTime = 0;
     upperYaw = undefined;
@@ -728,7 +740,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   };
 
   const lyingDown = (): boolean => state === 'NAPPING' && (napPhase === 'down' || napPhase === 'sleep');
-  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING' || lyingDown()) && jumpLeft <= 0 && !carrying;
+  const greeting = (): boolean => state === 'CALLED' && callPhase === 'here';
+  const atRest = (): boolean => (state === 'IDLE_STOOP' || state === 'BEGGING' || greeting() || lyingDown()) && jumpLeft <= 0 && !carrying;
 
   const settle = (): void => {
     if (coatWet > WET_SHAKE) {
@@ -1091,6 +1104,28 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     }
   };
 
+  /** Only on the ground. Finish a catch or a shake first; don't interrupt a stair climb. */
+  const answerCall = (): void => {
+    if (!calledTo || state === 'CALLED' || state === 'CHASING' || state === 'LEAP_OFF_STOOP' || shakeT >= 0) return;
+    if (state === 'RETURNING' && onStep(position)) return;
+    if (state === 'DROP_BALL' && dropPhase !== 0) return;
+    if (carrying) {
+      offering = true;
+      dropTarget = calledTo;
+      calledTo = null;
+      dropPhase = dropTimer = 0;
+      enter('DROP_BALL');
+      return;
+    }
+    hearSit = (state === 'IDLE_STOOP' || state === 'BEGGING') && sitting;
+    freeZoomies = false;
+    happyTimer = burstTimer = hopWait = 0;
+    resetSniff();
+    enter('CALLED');
+    callPhase = callWait < 0.55 ? 'hear' : 'come';
+    if (expressive && callPhase === 'hear') startTilt(0.58);
+  };
+
   const controller: DogBehaviorController = {
     get state() {
       return state;
@@ -1104,6 +1139,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     get activity() {
       switch (state) {
+        case 'CALLED':
+          return 'call:' + callPhase;
         case 'WANDERING':
           return 'wander:' + (stops[stopIdx]?.act ?? '') + (dwelling ? '' : '-go');
         case 'NAPPING':
@@ -1206,6 +1243,12 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       doorsOpen = open;
       doorSwing = open ? 1 : 0;
       if (state === 'IDLE_STOOP') beginReturn(true);
+      else if (open && state === 'CALLED' && onStep(position) && jumpLeft <= 0) {
+        // Clear the door sweep first; resume the call once down on the bricks.
+        const to = calledTo;
+        beginReturn(true);
+        calledTo = to;
+      }
     },
     setDoorSwing(amount: number) {
       doorSwing = Number.isFinite(amount) ? clamp(amount, 0, 1) : doorsOpen ? 1 : 0;
@@ -1250,6 +1293,21 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         attentionLeft = 0;
       }
     },
+    call(spot) {
+      if (callCool > 0 || state === 'ANTICIPATING' || !Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return false;
+      // Keep the greeting clear of the leaves even if the doors open later.
+      const p = resolveYardCollision(spot.x, spot.z, 0.35, true, false);
+      calledTo = { x: p.x, z: p.z };
+      callCool = 1.6;
+      ignoredFor = boredFor = callWait = 0;
+      if (state === 'CALLED') {
+        hearSit = greeting() && sitting;
+        callPhase = 'hear';
+        stateTime = 0;
+        if (expressive) startTilt(0.58);
+      }
+      return true;
+    },
     triggerHappy() {
       ignoredFor = 0;
       boredFor = 0;
@@ -1280,6 +1338,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         burstTimer = 1.0;
         return;
       }
+      if (greeting()) greetLeft = Math.max(greetLeft, 4);
       if (state === 'BEGGING') {
         begPose = 'tap';
         begPoseLeft = 1.6;
@@ -1299,6 +1358,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       if (expressive && xr() < 0.5) requestBark(xr() < 0.4 ? 2 : 1, 0.8);
     },
     onBallDragStart(ballPos: THREE.Vector3) {
+      calledTo = null;
       ignoredFor = 0;
       boredFor = 0;
       if (carrying) return;
@@ -1323,6 +1383,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       }
     },
     onBallReleased(ballPos: THREE.Vector3) {
+      calledTo = null;
       ignoredFor = 0;
       boredFor = 0;
       if (carrying) return;
@@ -1363,6 +1424,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       // folded pose drags the paws, which are pinned to the pose, across the ground
       mobility = 1 - smoothstep(0.03, 0.3, Number.isFinite(poseWeight) ? poseWeight : 0);
       stateTime += dt;
+      callCool = Math.max(0, callCool - dt);
+      if (calledTo && state !== 'CALLED') callWait += dt;
       happyTimer = Math.max(0, happyTimer - dt);
       burstTimer = Math.max(0, burstTimer - dt);
       pantTimer = Math.max(0, pantTimer - dt);
@@ -1462,6 +1525,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         if (!onStep(position)) enter('CHASING');
       }
 
+      if (calledTo && state !== 'CALLED') answerCall();
+
       // Ground keeping when walking about (never sink into or float above the surface)
       if (!onStep(position)) position.y = getYardSurface(position.x, position.z).y;
 
@@ -1558,6 +1623,51 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               }
             }
           }
+          break;
+        }
+
+        case 'CALLED': {
+          // Stop and listen, answer, then trot over. The destination stays put but
+          // once there he follows the viewer with his eyes and turns if they move.
+          const to = calledTo!;
+          const cy = Math.atan2(cameraPos.x - position.x, cameraPos.z - position.z);
+          excitement = lerp(excitement, petting ? 0.65 : 0.95, 1 - Math.exp(-4 * dt));
+          if (callPhase === 'hear') {
+            brake(dt);
+            cmd.earPerk = 1;
+            cmd.headLookWorld = look.copy(cameraPos);
+            cmd.sitWeight = hearSit ? 1 : 0;
+            if (stateTime >= 0.58) {
+              requestBark(1, 0.8);
+              callPhase = 'come';
+            }
+            break;
+          }
+          if (callPhase === 'come') {
+            if (hopOff(dt, cb, to)) break;
+            if (stateTime > 15) {
+              beginReturn(true);
+              break;
+            }
+            if (Math.hypot(to.x - position.x, to.z - position.z) > 0.12) {
+              steerTo(to, 2, dt);
+              cmd.earPerk = 0.45;
+              break;
+            }
+            callPhase = 'here';
+            greetLeft = (raining ? 5 : 10) + xr() * 3;
+            happyTimer = 1;
+            sitting = false;
+          }
+          brake(dt);
+          const err = turnToward(cy, 3.5, dt);
+          if (sitting ? err > 0.5 : err < 0.06 && speed < 0.1) sitting = !sitting;
+          if (happyTimer > 0 && !petting && sitting) cmd.tippyTapWeight = 1;
+          else cmd.sitWeight = sitting ? 1 : 0;
+          cmd.headLookWorld = look.copy(attentionLeft > 0 && !petting ? attention : cameraPos);
+          cmd.pantAmount = 0.45;
+          cmd.earPerk = 0.35;
+          if (!petting && (greetLeft -= dt) <= 0) beginReturn(true);
           break;
         }
 
@@ -1810,7 +1920,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             }
             carrying = true;
             cb.onCatchBall();
-            const bringIt = selfFetch && planOffer();
+            const bringIt = calledTo !== null || (selfFetch && planOffer());
             selfFetch = false;
             if (onStep(position)) {
               // Caught up on the steps: hop down to the front before tearing off (ground steering
@@ -1823,7 +1933,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               // Fetched by itself: trot it over to the viewer instead of the victory lap
               offering = true;
               enter('DROP_BALL');
-              dropTarget = { x: offerSpot.x, z: offerSpot.z };
+              dropTarget = calledTo ?? { x: offerSpot.x, z: offerSpot.z };
+              calledTo = null;
               dropPhase = 0;
               dropTimer = 0;
             } else {
@@ -2506,7 +2617,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
       if (expressive) {
         // Curiosity tilt at the pointer hovering by the pup (alternating sides while it stays)
-        const watching = state === 'IDLE_STOOP' || state === 'BEGGING' || (state === 'NAPPING' && napPhase === 'down') || (state === 'WANDERING' && dwelling);
+        const watching = state === 'IDLE_STOOP' || state === 'BEGGING' || greeting() || (state === 'NAPPING' && napPhase === 'down') || (state === 'WANDERING' && dwelling);
         if (watching && attnTime > 0.6 && !petting && tiltLeft <= 0 && tiltCool <= 0) {
           startTilt(0.9 + xr() * 0.9);
           tiltCool = tiltLeft + 0.5 + xr() * 1.5;
@@ -2546,7 +2657,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       if (burstTimer > 0) excitement = 1;
       cmd.speed = speed;
       cmd.yawRate = yawRate;
-      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' || state === 'WANDERING' ? cmd.sitWeight : 0;
+      cmd.sitWeight = state === 'IDLE_STOOP' || state === 'BEGGING' || state === 'CALLED' || state === 'WANDERING' ? cmd.sitWeight : 0;
       cmd.excitement = excitement;
       return cmd;
     },

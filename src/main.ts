@@ -20,6 +20,7 @@ import { isSeason, nextSeason, type Season } from './scene/season';
 import { coatState, enablePools, enablePuddles, excludeFromRain, installRainShader, markSoftWet, markWetCoat, rainState } from './scene/rainShader';
 import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
 import { createSoundscape } from './audio/soundscape';
+import { insideShed } from './audio/acoustics';
 import { createAttractMode } from './attract';
 import { createPupFollowCam } from './pupFollowCam';
 import { stepBack, walkFov, type Fit } from './cameraFraming';
@@ -806,6 +807,8 @@ async function boot(): Promise<void> {
       toggleHud();
     } else if (key === 'q') {
       if (!appEl.classList.contains('hud-hidden')) panel.toggle();
+    } else if (key === 'w') {
+      callTuck();
     } else if (key === 'm') {
       setSound(!soundWanted);
     } else if (key === 'c') {
@@ -1309,6 +1312,27 @@ async function boot(): Promise<void> {
   };
   dog.setOfferSpotProvider(pickOfferSpot);
 
+  const btnCall = document.getElementById('btn-call') as HTMLButtonElement;
+  function callTuck(): void {
+    if (photo.active || appEl.classList.contains('booting')) return;
+    const cp = camera.position;
+    const spot = pickOfferSpot();
+    // If there's no ground in the shot, meet just outside the doorway or
+    // a couple of metres in front of the viewer. Freeze even a following view.
+    const from = dog.group.position;
+    const dx = cp.x - from.x, dz = cp.z - from.z;
+    const distance = Math.hypot(dx, dz) || 1;
+    const travel = pupCam.active ? 2 : Math.max(0, distance - 2);
+    const target = spot ?? (insideShed(cp.x, cp.y, cp.z)
+      ? { x: SHED.door.centerX, z: SHED.halfD + 1.32 }
+      : { x: from.x + dx * travel / distance, z: from.z + dz * travel / distance });
+    if (!dog.call(target)) return;
+    sound.callWhistle();
+    btnCall.classList.add('active');
+    window.setTimeout(() => btnCall.classList.remove('active'), 550);
+  }
+  btnCall.addEventListener('click', callTuck);
+
   // Nap spots: a patch of lawn in the sun, preferably in view and not too far off. The shade test
   // is a rough model of what casts it (the shed, the tree crowns as spheres): good enough to pick
   // a sunny patch, and cheap (it runs once per nap).
@@ -1708,6 +1732,7 @@ async function boot(): Promise<void> {
       getDrawCalls: () => quality.stats.drawCalls,
       /** Start an idle activity now ('wander' | 'nap' | 'zoomies' | 'snow' | 'shake'), or drop a leaf to chase. */
       startActivity: (kind: Parameters<typeof dog.startActivity>[0]) => dog.startActivity(kind),
+      call: callTuck,
       /** Show an expression now: 'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'. */
       express: (kind: Parameters<typeof dog.express>[0]) => dog.express(kind),
       dropLeaf: (x?: number, y?: number, z?: number) => environment.leaves.spawn(x === undefined ? undefined : new THREE.Vector3(x, y ?? 3, z ?? 4)),

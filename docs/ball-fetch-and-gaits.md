@@ -358,7 +358,7 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   the click and the leaf never passes through the pup. `ASIDE_POS` lies behind the open right
   leaf, outside its sweep.
 - **Petting** (`setPetting({ hand, onHead, rub })` every frame while stroking, `null` to end):
-  only at rest (`canPet`: IDLE_STOOP or BEGGING, not mid-hop, not carrying). `petWeight` eases in
+  only at rest (`canPet`: IDLE_STOOP, BEGGING, lying down or greeting the caller, not mid-hop, not carrying). `petWeight` eases in
   (4 s⁻¹) and out (2.5 s⁻¹); the pup keeps its sit, gazes up at the camera, pants (≥ 0.5 · petW)
   and wags at excitement 0.65. Brisk body rubbing (`rub > 0.35`, not on the head) for 1.1 s sets
   off the scratch reflex on the hand's side; head scratches never kick. A stroke longer than
@@ -493,6 +493,19 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
 - Routing: `nextWaypointAroundShed` is a visibility graph over padded corners of the shed, steps,
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
+
+### Whistling for Tuck
+
+`W` or the whistle in the top toolbar calls the pup even when muted. `callTuck()` picks a place in
+view as for self-fetch, falling back to the apron from inside the shed or a point toward the camera.
+`call(spot)` snapshots it (no chasing the follow camera) and allows one call per 1.6 s.
+
+- `CALLED`: `hear` (ears up, tilt, a bark subject to cooldown) → `come` (hop off if necessary,
+  trot at 2 m/s) → `here` (turn, tap and sit looking up; petting holds him there) → `RETURNING`.
+- A jump, shake or return climb finishes first. During fetch he brings the ball to the spot via
+  `DROP_BALL` and `BEGGING` instead. A new grab takes priority and cancels a pending call.
+- The two-part whistle is at the listener, not the dog: `callWhistle()` uses the room or yard
+  bus without a panner. The reply uses the normal bark animation and recorded voice.
 
 ## Interactive grass and blowing leaves
 

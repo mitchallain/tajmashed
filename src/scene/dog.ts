@@ -54,6 +54,7 @@ export interface DogController {
   group: THREE.Group;
   hitTarget: THREE.Object3D;
   triggerHappy: () => void;
+  call(spot: XZ): boolean;
   /** Doors open: the pup moves aside onto the bricks (and back when they close). */
   setSteppedAside: (aside: boolean) => void;
   /** Eased door swing 0..1 while the doors move: the pup's door keep-outs grow with it. */
@@ -3254,6 +3255,9 @@ outgoingLight *= 1.0 - 0.94 * cavity;
   const controller: DogController = {
     group: root,
     hitTarget: hitProxy,
+    call(spot) {
+      return !debugPose && behavior.call(spot);
+    },
     triggerHappy() {
       behavior.triggerHappy();
     },

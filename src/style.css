@@ -1100,6 +1100,13 @@ label.qp-label {
   }
 }
 
+/* Keep all five touch targets full size on the narrowest phones. */
+@media (max-width: 370px) {
+  .compact .hud-title {
+    display: none;
+  }
+}
+
 @media (max-width: 360px) {
   .compact .hud-panel .pill-btn {
     padding: 0 6px;
