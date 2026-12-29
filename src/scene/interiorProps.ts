@@ -3,20 +3,10 @@
 // propGeometry.ts). The tools, storage and ladder are in interiorFurnishings.ts.
 
 import * as THREE from 'three';
-import { SHED } from './dimensions.ts';
+import { BENCH, DOG_BED, DOOR_MAT, FLOOR_Y, INNER_HALF_D, WATER_BOWL } from './interiorLayout.ts';
 import { buildFurnishings } from './interiorFurnishings.ts';
 import { mulberry32 } from './noise.ts';
 import { finishGeometry, gridSurface, outline, type PropPart } from './propGeometry.ts';
-
-const FLOOR_Y = SHED.floorTopY + 0.002;
-const INNER_HALF_D = SHED.halfD - SHED.wallThickness;
-
-/** The pup's bed: against the right wall, where the afternoon sun comes in through the doorway. */
-export const DOG_BED = { x: 1.45, z: 0.3, halfX: 0.36, halfZ: 0.48, padY: FLOOR_Y + 0.075 } as const;
-/** Doormat, centred just inside the doorway. */
-export const DOOR_MAT = { x: SHED.door.centerX, z: 1.24, halfX: 0.5, halfZ: 0.29 } as const;
-/** Workbench top, as built in shed.ts. */
-const BENCH_TOP_Y = SHED.floorTopY + 0.88 + 0.0275;
 
 /** Cheap smooth lumps, about -1..1. */
 const lumps = (x: number, z: number): number =>
@@ -69,17 +59,17 @@ function dogBed(rng: () => number): PropPart[] {
 }
 
 function doorMat(rng: () => number): PropPart {
-  const { x: cx, z: cz, halfX, halfZ } = DOOR_MAT;
+  const { x: cx, z: cz, halfX, halfZ, thickness } = DOOR_MAT;
   const nx = 200;
   const nz = 58;
-  const g = new THREE.BoxGeometry(halfX * 2, 0.012, halfZ * 2, nx, 1, nz);
+  const g = new THREE.BoxGeometry(halfX * 2, thickness, halfZ * 2, nx, 1, nz);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {
     // Braided rows running across the doorway
     const row = Math.floor(((p.getZ(i) + halfZ) / (halfZ * 2)) * 14.5);
-    if (p.getY(i) > 0) p.setY(i, 0.006 + 0.0018 * Math.sin(p.getX(i) * 150 + (row % 2) * Math.PI));
+    if (p.getY(i) > 0) p.setY(i, thickness / 2 + 0.0018 * Math.sin(p.getX(i) * 150 + (row % 2) * Math.PI));
   }
-  g.translate(cx, FLOOR_Y + 0.006, cz);
+  g.translate(cx, FLOOR_Y + thickness / 2, cz);
   g.computeVertexNormals();
   const jute = new THREE.Color(0xb39a72);
   const stripe = new THREE.Color(0x555a5c);
@@ -94,10 +84,9 @@ function doorMat(rng: () => number): PropPart {
 
 function waterBowl(): PropPart[] {
   const profile = [
-    [0, 0.002], [0.098, 0.002], [0.104, 0.01], [0.092, 0.056], [0.088, 0.061], [0.083, 0.058], [0.076, 0.02], [0, 0.016],
+    [0, 0.002], [0.098, 0.002], [WATER_BOWL.radius, 0.01], [0.092, 0.056], [0.088, 0.061], [0.083, 0.058], [0.076, 0.02], [0, 0.016],
   ].map(([r, y]) => new THREE.Vector2(r, y));
-  const x = 1.62;
-  const z = -0.4;
+  const { x, z } = WATER_BOWL;
   const c = new THREE.Color();
   const bowl = new THREE.LatheGeometry(profile, 40).translate(x, FLOOR_Y, z);
   finishGeometry(bowl, (_x, y) => c.set(y > FLOOR_Y + 0.05 ? 0x35506b : 0xe4dfd2));
@@ -200,7 +189,7 @@ function gloves(): PropPart[] {
       for (let i = 0; i < cuff.length; i += 3) [cuff[i + 1], cuff[i + 2]] = [cuff[i + 2], cuff[i + 1]];
     }
     g.computeVertexNormals();
-    g.rotateX(-Math.PI / 2).rotateY(yaw).translate(x, BENCH_TOP_Y, z);
+    g.rotateX(-Math.PI / 2).rotateY(yaw).translate(x, BENCH.topY, z);
     let i = 0;
     finishGeometry(g, () => c.set(cuff[i++] ? 0x66695a : 0xb8976f));
     return { name, finish: 'matte', geometry: g };

@@ -1,25 +1,12 @@
 // The workshop side of the shed's interior: hand tools on the pegboard, the toolbox, storage bins,
 // shelf brackets, the step ladder and the peg rail by the door. Pure geometry in world space, like
 // interiorProps.ts. The bench, pegboard and shelf boards themselves are wood-textured and stay in
-// shed.ts, which takes their positions from here.
+// shed.ts. Floor layouts shared with the walk model live in interiorLayout.ts.
 
 import * as THREE from 'three';
 import { SHED } from './dimensions.ts';
+import { BENCH, FLOOR_Y, INNER_HALF_W, LADDER } from './interiorLayout.ts';
 import { bar, finishGeometry, loft, plate, type PropFinish, type PropPart, type Ring } from './propGeometry.ts';
-
-const FLOOR_Y = SHED.floorTopY + 0.002;
-const INNER_HALF_W = SHED.halfW - SHED.wallThickness;
-const INNER_HALF_D = SHED.halfD - SHED.wallThickness;
-
-/** Workbench against the back wall (its centre; `topY` is the working surface). */
-export const BENCH = {
-  x: -0.35,
-  z: -INNER_HALF_D + 0.36,
-  width: 2.05,
-  depth: 0.64,
-  topY: SHED.floorTopY + 0.9075,
-  shelfTopY: SHED.floorTopY + 0.254,
-} as const;
 
 /** Pegboard above the bench; the tools hang just off its `frontZ` face. */
 export const PEGBOARD = {
@@ -349,8 +336,8 @@ function stepLadder(): PropPart[] {
   const topY = 1.4;
   const X = new THREE.Vector3(1, 0, 0);
   const place = new THREE.Matrix4()
-    .makeRotationY(-0.45)
-    .setPosition(INNER_HALF_W - 0.52, FLOOR_Y, -INNER_HALF_D + 0.55);
+    .makeRotationY(LADDER.yaw)
+    .setPosition(LADDER.x, FLOOR_Y, LADDER.z);
   const parts: PropPart[] = [];
   const add = (name: string, finish: PropFinish, g: THREE.BufferGeometry, color: number): void => {
     parts.push(paint(name, finish, g.applyMatrix4(place), color));

@@ -6,6 +6,7 @@
 // (doors, brick apron and steps) facing +Z.
 
 import { ROOF_COVER, SHED } from './dimensions.ts';
+import { BENCH, DOG_BED, DOOR_MAT, FLOOR_Y, INNER_HALF_D, INNER_HALF_W, LADDER, SILL, WATER_BOWL } from './interiorLayout.ts';
 
 export type SurfaceKind = 'lawn' | 'brick' | 'stepLow' | 'stepHigh';
 
@@ -316,7 +317,7 @@ export function resolveYardCollision(
 }
 
 // ---------------------------------------------------------------------------
-// Shed visibility router
+// Box geometry for both walks
 // ---------------------------------------------------------------------------
 function expand(b: Box, m: number): Box {
   return { minX: b.minX - m, maxX: b.maxX + m, minZ: b.minZ - m, maxZ: b.maxZ + m };
@@ -347,6 +348,72 @@ function segmentHitsBox(ax: number, az: number, bx: number, bz: number, box: Box
   return t1 - t0 > 1e-9;
 }
 
+// ---------------------------------------------------------------------------
+// Tuck's indoor walk. Separate from the yard: no opening in SHED_BOX for ball
+// physics, ordinary outdoor steering or the router below.
+// ---------------------------------------------------------------------------
+function footprint(center: XZ, halfX: number, halfZ: number): Box {
+  return { minX: center.x - halfX, maxX: center.x + halfX, minZ: center.z - halfZ, maxZ: center.z + halfZ };
+}
+
+const ROOM = footprint({ x: 0, z: 0 }, INNER_HALF_W, INNER_HALF_D);
+const MAT = footprint(DOOR_MAT, DOOR_MAT.halfX, DOOR_MAT.halfZ);
+// The open ladder's feet span ±25 × ±31 cm before rotation. Bound all four together.
+const cos = Math.abs(Math.cos(LADDER.yaw));
+const sin = Math.abs(Math.sin(LADDER.yaw));
+const FURNITURE = [
+  footprint(BENCH, BENCH.width / 2, BENCH.depth / 2),
+  footprint(LADDER, 0.25 * cos + 0.31 * sin, 0.25 * sin + 0.31 * cos),
+  footprint(DOG_BED, DOG_BED.halfX + 0.004, DOG_BED.halfZ + 0.004), // plump bolster
+  footprint(WATER_BOWL, WATER_BOWL.radius, WATER_BOWL.radius),
+  { minX: ROOM.minX, maxX: ROOM.minX + 0.1, minZ: -0.07, maxZ: 0.25 }, // hanging broom
+];
+
+/** Physical footing from the top tread inward, independent of obstructions and door state. */
+export function getShedSurface(x: number, z: number): { y: number; surface: 'stepHigh' | 'sill' | 'floor' | 'mat' } | null {
+  // The sill projects 15 mm over the back of the tread.
+  if (z >= SILL.backZ && z <= SILL.frontZ && x >= SHED.door.leftX && x <= SHED.door.rightX) {
+    return { y: SILL.topY, surface: 'sill' };
+  }
+  if (inBox(TOP_STEP, x, z)) return { y: SHED.steps.topY, surface: 'stepHigh' };
+  if (!inBox(ROOM, x, z)) return null;
+  if (inBox(MAT, x, z)) return { y: FLOOR_Y + DOOR_MAT.thickness, surface: 'mat' };
+  return { y: FLOOR_Y, surface: 'floor' };
+}
+
+/**
+ * Can a straight leg of an indoor walk clear the whole way? Pass the actual door swing.
+ * STEP_POS ↔ DOOR_MAT is the crossing; turn on the mat for destinations off to the side.
+ * Unlike the outdoor router, never waive clearance at either endpoint (including a
+ * stationary check with from === to). No push through a wall if a leg is blocked.
+ */
+export function canWalkInShed(from: XZ, to: XZ, radius: number, doors: DoorState): boolean {
+  if (!Number.isFinite(radius) || radius < 0) return false;
+  const room = expand(ROOM, -0.02 - radius); // baseboards and inside casing
+  const front = room.maxZ;
+  if (doorAmount(doors) === 1) room.maxZ = TOP_STEP.maxZ;
+  if (!inBox(room, from.x, from.z) || !inBox(room, to.x, to.z)) return false;
+
+  // Clip the segment to the part beyond each narrowing. Checking both ends of
+  // that part also catches diagonals cutting across the corner of a jamb.
+  const inner = from.z < to.z ? from : to;
+  const outer = from.z < to.z ? to : from;
+  function fitsBeyond(z: number, left: number, right: number): boolean {
+    if (outer.z <= z) return true;
+    const x = inner.z >= z ? inner.x : inner.x + (outer.x - inner.x) * (z - inner.z) / (outer.z - inner.z);
+    return Math.min(x, outer.x) >= left + radius && Math.max(x, outer.x) <= right - radius;
+  }
+  // At full swing the leaves flare outward. Allow 4 cm at each jamb for the pivot
+  // and leaf thickness instead of using the yard's overlapping swing circles.
+  if (!fitsBeyond(front, SHED.door.leftX + 0.04, SHED.door.rightX - 0.04)) return false;
+  // Only the right half has a step. Allow fore/aft overhang on the shallow tread.
+  if (!fitsBeyond(SILL.frontZ, TOP_STEP.minX, TOP_STEP.maxX)) return false;
+  return !FURNITURE.some((box) => segmentHitsBox(from.x, from.z, to.x, to.z, expand(box, radius)));
+}
+
+// ---------------------------------------------------------------------------
+// Outdoor visibility router
+// ---------------------------------------------------------------------------
 // Liriope bed as one solid box for routing (a dog can't thread between the clumps)
 const LIRIOPE_BED: Box = {
   minX: Math.min(...LIRIOPE.map((c) => c.x - c.r)),

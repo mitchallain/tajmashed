@@ -63,6 +63,20 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
   requested open/closed state.
 - `inDoorSweep(x, z, margin)`: the sector each leaf sweeps between closed and fully open.
 
+### Indoor walk geometry (not yet used by the AI)
+
+Keep the ball and normal outdoor steering on `getYardSurface` / `resolveYardCollision`: the shed
+stays solid there. From the top tread, check each leg with `canWalkInShed(from, to, radius,
+shed.doorSwing)` instead. It tests the entire segment including the endpoints. Use `STEP_POS` ↔
+`DOOR_MAT` (centre, from `interiorLayout.ts`) ↔ clear floor, turning on the mat rather than
+cutting a corner across a jamb. Only a **fully open** swing permits the crossing; the leaves then
+flare out beyond the jambs. There's no tread under the left half of the opening. Walls and low
+furniture use conservative box clearances; the bed is an obstacle, not a nap target.
+
+`getShedSurface(x, z)` samples footing only, **not** clearance: tread 0.300 m, sill 0.344 m
+(including its 15 mm overlap with the tread), plank floor 0.342 m, mat 0.354 m, `null` off this
+footprint. The heights and furniture positions are shared with the meshes via `interiorLayout.ts`.
+
 ## Ball
 
 - **Grab:** decided in a window capture-phase `pointerdown` (so `controls.enabled = false` is set

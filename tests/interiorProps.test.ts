@@ -2,8 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { SHED } from '../src/scene/dimensions.ts';
-import { BENCH, PEGBOARD, WALL_SHELVES } from '../src/scene/interiorFurnishings.ts';
-import { DOG_BED, DOOR_MAT, buildInteriorProps } from '../src/scene/interiorProps.ts';
+import { BENCH, DOG_BED, DOOR_MAT, FLOOR_Y } from '../src/scene/interiorLayout.ts';
+import { canWalkInShed } from '../src/scene/yard.ts';
+import { PEGBOARD, WALL_SHELVES } from '../src/scene/interiorFurnishings.ts';
+import { buildInteriorProps } from '../src/scene/interiorProps.ts';
 
 const parts = buildInteriorProps();
 const box = (name: string): THREE.Box3 => {
@@ -24,6 +26,19 @@ describe('interior props', () => {
       assert.ok(g.index, name);
       for (const a of ['position', 'normal', 'color']) {
         for (const v of g.attributes[a].array) assert.ok(Number.isFinite(v), `${name} ${a}`);
+      }
+    }
+  });
+
+  it('keeps the indoor walk clear of rendered props at dog height, except the mat', () => {
+    for (const { name, geometry } of parts) {
+      if (name === 'doorMat') continue;
+      const vertices = geometry.attributes.position;
+      for (let i = 0; i < vertices.count; i++) {
+        if (vertices.getY(i) > FLOOR_Y + 0.6) continue;
+        const p = { x: vertices.getX(i), z: vertices.getZ(i) };
+        // 1 mm for float32 rounding and vertices right on the boundary.
+        assert.ok(!canWalkInShed(p, p, 0.001, true), `${name} vertex ${i} in walkable space`);
       }
     }
   });

@@ -4,7 +4,8 @@ import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { mergeStaticMeshes } from './merge';
-import { BENCH, PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
+import { BENCH, FLOOR_Y, SILL } from './interiorLayout';
+import { PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
 import { buildInteriorProps } from './interiorProps';
 import type { PropFinish } from './propGeometry';
 import { INTERIOR_LIGHT, installInteriorLightMask, setInteriorLightDoorOpening, setInteriorLightGlow } from './interiorLightMask';
@@ -873,9 +874,7 @@ export function createShed(textures: TextureBundle): ShedController {
   // face (where the plank floor ends) out past the casings, and its top stands 2 mm proud of the
   // floor so it never shares a plane with the floor or the door opening's bottom face.
   const sillY0 = SHED.wallBaseY + SHED.skirtH;
-  const sillTopY = d.bottomY + 0.004;
-  const sillZ0 = innerHalfD;
-  const sillZ1 = SHED.halfD + 0.045;
+  const { topY: sillTopY, backZ: sillZ0, frontZ: sillZ1 } = SILL;
   const doorSill = new THREE.Mesh(
     new THREE.BoxGeometry(d.width + d.casingW * 2, sillTopY - sillY0, sillZ1 - sillZ0),
     trimWhiteMat
@@ -1614,7 +1613,7 @@ export function createShed(textures: TextureBundle): ShedController {
     lvpMat
   );
   lvpFloor.rotation.x = -Math.PI / 2;
-  lvpFloor.position.set(0, SHED.floorTopY + 0.002, 0);
+  lvpFloor.position.set(0, FLOOR_Y, 0);
   lvpFloor.receiveShadow = true;
   interiorGroup.add(lvpFloor);
 
