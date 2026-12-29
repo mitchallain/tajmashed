@@ -14,11 +14,6 @@
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
-- [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off
-  - [x] Breath vapor in Christmas mode: slow at rest, quick after a run, a burst with each bark (`6241456`)
-  - [ ] Snow dusting on his back (designed in `HANDOFF.md`)
-  - [x] Warm light from the doorway and window on the snow, and on the lawn on any night; the doors shade it as they swing (`54950d4`)
-  - [x] Tuck, the ball and the snowman cast shadows in that light (`121135a`)
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
   - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
@@ -33,6 +28,11 @@
 
 ## Closed Todos
 
+- [x] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off
+  - [x] Breath vapor in Christmas mode: slow at rest, quick after a run, a burst with each bark (`6241456`)
+  - [x] Snow gathers on his back while he's out in it, and flies off when he shakes at home (`adc34fd`)
+  - [x] Warm light from the doorway and window on the snow, and on the lawn on any night; the doors shade it as they swing (`54950d4`)
+  - [x] Tuck, the ball and the snowman cast shadows in that light (`121135a`)
 - [x] Path-traced stills in photo mode (progressive refinement)
   - Built as refined stills instead of a path tracer: paused pictures and saved photos average 64 frames of the normal renderer for real lens blur, soft sun shadows and clean fur and edges. No bounced light (`f925863`)
 - [x] mobile optimized UI, along with general desktop UI optimizations

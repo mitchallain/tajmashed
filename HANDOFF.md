@@ -5,7 +5,7 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 3, session 1/20 (session 41) — 2026-12-29 — the pup's breath in the cold
+### Loop 3, session 2/20 (session 42) — 2026-12-29 — snow on his back
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
@@ -13,52 +13,47 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 **Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
 anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`, `dog.ts`,
-`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, don't grep "bark" in `src`, and don't
-`ls /tmp/tj*`. **Reading §1 is enough to start** (§1b–§5 are long; grep them when needed). This session used up its context on
-reading, and stopped at half of the item because of it.
+`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`, `TODO.md` (grep `- [ ]`) or this file whole, don't grep
+"bark" in `src`, and don't `ls /tmp/tj*`. **Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
 
-**Commits this session:** `6241456` breath, plus this docs commit. (`8c1c554`, the dog movement, is **still not reviewed by the
-user**; this session's work doesn't touch how he moves.)
+**Commits this session:** `13cb854` hat fix, `adc34fd` snow on his back, plus this docs commit. Earlier in this loop: `6241456` breath.
+(`8c1c554`, the dog movement, is **still not reviewed by the user**.)
 
-**Done:** his breath shows while Christmas mode is on (`cold` = the mode's `weather`), day and night:
-- `src/scene/breathPuffs.ts` (pure): an exhale every 3 s at rest to 0.55 s flat out (`REST_PERIOD`, `PANT_PERIOD`), following an
-  `effort` that builds in seconds and takes about half a minute to calm down. `blow(seconds, strength)` is a breath out now: `main.ts` calls it for barks
-  (not the muffled dream ones) and yawns.
-- `src/scene/breath.ts`: one Points draw, hidden with no puffs alive. Lit by the sky, the Christmas lights and the room, plus a
-  soffit downlight term worked out in `christmas.ts` (without it the breath was invisible at night). Opacity: `emit()` in `breathPuffs.ts`.
-- `dog.getNose(pos, dir)` is new. `xmas.update` takes the soffit level as a fifth argument.
+**Done:**
+- **Snow on his back** (Christmas mode). `src/scene/snowCoat.ts` (pure): `coat` 0..1 fills in 45 s out in the snow (half as fast at a
+  run), melts in 150 s under the roof, in 8 s once the mode is off, and flies off in a shake. `christmas.ts` steps it (`amt.coat`; the
+  Christmas shaders stay until it is 0). Above 0.6 he shakes when he gets home (`snowAsWet` goes into `behavior.setCoatWet`; `dog.ts`
+  keeps wet and snow apart). The spray in `onShake` scales with it.
+- The look is `COAT_VERTEX` / `COAT_APPLY` in `snowShader.ts`, behind `TJ_XMAS` and `TJ_SNOW_COAT` (`markSnowCoat`, next to `markWetCoat`
+  in `main.ts`). It uses the rest pose, so it stays put as he moves. Each coat material says where it is on the hair with the defines from
+  `snowCoatDefines` in `dog.ts` (`TJ_COAT_TIP`, `TJ_COAT_AMOUNT`, `TJ_COAT_REST` for the guard hairs). A full coat is kept a dusting on
+  purpose (`0.46 * k + 0.2`): anything more read as a flat grey blanket, and larger clumps read as cow patches.
+- **Santa hat:** the two open cones left a hole on the outside of the fold; a felt ball fills it (`santaHat.ts`).
 
-**Checked:** 150/150 tests (new: `tests/breath.test.ts`), `tsc`, build. Headless Chrome on High: visible by day and at night with him
-sitting on the step, no GL error, gone after switching the mode off.
-**Not checked:** the motion by eye; a bark's puff (the bark still was taken without confirming that he barked, and shows no clear
-puff); after a run in the browser; Low quality; GPU time; the user's opinion.
+**Checked:** 154/154 tests (new: `tests/snowCoat.test.ts`), `tsc`, build. Headless Chrome on High: dustings of 0.25 / 0.5 / 1 by day, full at
+night, on the run; a real trip out filled it, he shook at home (0.77 → 0.07) with the spray, and with the mode off it reached 0 and no
+material kept `TJ_XMAS`. Low quality, and switching straight to rain: fine. No GL errors.
+**Not checked:** the shake and the build-up by eye in motion; GPU time; the user's opinion. In the browser the coat was set by hand to 0.8 before
+the shake (a trip of about 6 s gave 0.075), so how often ordinary play gets him past 0.6 is unknown; if too rarely, lower `COAT_FILL`.
 
 **Next, in the recommended order:**
-1. **Snow dusting on his back**, the other half of the same `TODO.md` item. Designed, no code written:
-   - State: `coat` 0..1 in `christmas.ts`, about 45 s out in the open to fill (`amt.fall`, `snowOpenness` at his body), slower while he
-     runs, melting over about 150 s under the roof and 8 s once the mode is off (include it in `fadedOut` / `active`). While he shakes:
-     `coat *= exp(-2.3 * dt * dog.shakeAmount)`. Scale the `snowfall.spray` count in `main.ts` `onShake` by it.
-   - Shader: `tjSnow` is full, so add a `snowCoatState` array to `snowUniforms.ts` and a uniform next to `tjSnow` in `installSnowShader`.
-     Behind `TJ_XMAS` and a new define `TJ_SNOW_COAT` (mark the materials where `main.ts` calls `markWetCoat`), mix `diffuseColor` to
-     `SNOW_ALBEDO` in `SNOW_APPLY`. Use the **rest pose** (attributes `position` and `normal.y`, passed as a varying from the `common`
-     and `project_vertex` chunks), so that it stays put on the coat as he moves. Guard hairs are instanced: their rest position
-     is `hairRoot`, not `position`. Clumps from `tjSnowNoise`, more on the strand tips (`vFurH`, `vCardTip`), about half as much on the head.
-   - Shake when he gets home: `rain.ts` calls `dog.setCoatWet` every frame, so keep wet and snow apart in `dog.ts` and pass
-     `max(wet, 0.5 * snow)` to `behavior.setCoatWet` (it shakes above 0.3). No change in `dogBehavior.ts`.
+1. **Whistle / call Tuck** (`TODO.md`, "More dog behaviours"): a key and a button; ears up, head tilt, then he trots to the camera's side of the
+   lawn and looks up. It reuses the gaits and expressions he has, so it needn't wait for the movement review. Not designed yet: start from
+   how `setAttention`, `express` and the begging / wander states work in `dogBehavior.ts`, and synthesize the whistle in `soundscape.ts`.
 2. **The user's review:** session 20's dog movement (`8c1c554`), and listening to session 35's audio (`M`, Interior view, doors open
    and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`), the barks timed with the animation, and thunder (session 24).
-3. After the movement review, anything that changes how he moves: sheltering inside, whistle, tug, watching a butterfly (feed him
+3. After the movement review, anything that changes how he moves: sheltering inside, tug, watching a butterfly (feed him
    `flight.flyers` the way `dog.setLeaf` gets the leaf). When he can walk inside, give the floor its own paw-step sound (`footfall`).
-4. Without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit; the AO
-   teeth on the baseboard and mat edges (session 23); a dragonfly in spring and fall.
+4. Also without the user: refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit; the AO
+   teeth on the baseboard and mat edges (session 23); a dragonfly in spring and fall; falling camellia petals he can chase like the leaves.
 
 **Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
-`scenery` string in `main.ts`, or the still won't restart. (The breath doesn't move while paused, so it isn't in it.)
+`scenery` string in `main.ts`, or the still won't restart. (The breath and the snow on his back don't move while paused.)
 
-**Scratch tooling:** `/tmp/tj41/a.json` (breath close-ups by day, barking, at night, then the mode off). Run with
-`OUT=/tmp/tj41/new PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
-Contact sheets: `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't
-read a picture in the same batch of tool calls that makes it.
+**Scratch tooling:** `/tmp/tj42/d.json` (zoomies, coat, shake at home, thaw; `__side()` puts the camera beside him) and `e.json` (Low, then rain). Run with
+`OUT=/tmp/tj42/new PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
+`__tj.xmas.state.coat = 1` sets the snow. Contact sheets: `nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by
+another program.** Don't read a picture in the same batch of tool calls that makes it.
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 
@@ -366,7 +361,7 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
    - Switching on holds the picture ~0.36 s here while the Christmas shader variant compiles;
      expect longer on the 2016 MacBook.
    - Bricks along the drip line are only partly snowy (the ragged edge of `tjSnowOpen`).
-   - Not built: a plaid scarf for the pup, a lit tree, snow on the pup's coat, breath vapour.
+   - Not built: a plaid scarf for the pup, a lit tree.
    - The front step and the brick rows under the front overhang stay bare (`ROOF_COVER`); the
      snow on the outer brick rows is a shader tint, so the paver joints still show.
    - A `__tj.snowState` debug export was added for testing (fine to keep).
