@@ -35,6 +35,10 @@ const maskState = new Float32Array(4);
 /** Share of the outdoor skylight that still reaches the room with the doors shut. */
 const INDOOR_SKY_DOORS_CLOSED = 0.2;
 
+/** Indoor skylight: the even, bounced part and the part that falls off from the openings. */
+const INDOOR_BOUNCE = 0.78;
+const INDOOR_DIRECT = 2.6;
+
 const f = (v: number): string => v.toFixed(4);
 
 function maskGlsl(): string {
@@ -133,21 +137,37 @@ float tjInteriorLightVisibility( vec3 posView, vec3 lightView ) {
 // front wall, faces that face the room (door leaves, the backs of the sashes) and anything inside
 // an opening on the room side of its closure (the sill and reveals behind the closed doors) count
 // as indoors too.
-float tjIndoorSky( vec3 posView, vec3 normalView ) {
-  if ( tjInteriorLight.y <= 0.0 ) return 1.0;
+//
+// In the room it isn't even: each opening acts as a small area light (its share is the form factor
+// of a rectangle at its centre), over a level part for light that has already bounced off the walls.
+float tjOpening( vec3 p, vec3 n, vec3 c, float area ) {
+  vec3 d = c - p;
+  float r2 = dot( d, d );
+  vec3 l = d / sqrt( r2 );
+  // (wrapped receiving cosine: an opening is wide, and its light spreads round corners)
+  return area * max( l.z, 0.0 ) * max( 0.0, 0.7 * dot( n, l ) + 0.3 ) / ( 3.1416 * r2 + area );
+}
+
+vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
   mat3 toWorld = transpose( mat3( viewMatrix ) );
   vec3 p = toWorld * ( posView - viewMatrix[ 3 ].xyz );
-  if ( p.y < ${f(SHED.floorTopY - 0.06)} || p.y > ${f(SHED.gablePeakY)} - ${f(SHED.roofPitch)} * abs( p.x ) ) return 1.0;
-  if ( abs( p.x ) > ${f(innerHalfW + 0.01)} || p.z < ${f(-(innerHalfD + 0.01))} || p.z > ${f(SHED.halfD)} ) return 1.0;
-  if ( p.z > ${f(innerHalfD + 0.01)} && ( toWorld * normalView ).z > -0.5 ) {
+  if ( p.y < ${f(SHED.floorTopY - 0.06)} || p.y > ${f(SHED.gablePeakY)} - ${f(SHED.roofPitch)} * abs( p.x ) ) return vec3( 1.0 );
+  if ( abs( p.x ) > ${f(innerHalfW + 0.01)} || p.z < ${f(-(innerHalfD + 0.01))} || p.z > ${f(SHED.halfD)} ) return vec3( 1.0 );
+  vec3 n = toWorld * normalView;
+  if ( p.z > ${f(innerHalfD + 0.01)} && n.z > -0.5 ) {
     vec2 e = p.xy;
     bool behind =
       ( p.z < ${f(leafBackZ)} && tjRect( e, vec4( ${f(d.leftX)}, ${f(d.bottomY)}, ${f(d.rightX)}, ${f(d.topY)} ), 0.005 ) > 0.5 ) ||
       ( p.z < ${f(sashBackZ)} && tjRect( e, vec4( ${f(w.leftX)}, ${f(w.bottomY)}, ${f(w.rightX)}, ${f(w.topY)} ), 0.005 ) > 0.5 ) ||
       ( p.z < ${f(transomGlassZ)} && tjTransom( e, 0.005 ) > 0.5 );
-    if ( ! behind ) return 1.0;
+    if ( ! behind ) return vec3( 1.0 );
   }
-  return 1.0 - tjInteriorLight.y;
+  float level = 1.0 - tjInteriorLight.y;
+  float direct = level * tjOpening( p, n, vec3( ${f(d.centerX)}, ${f((d.bottomY + d.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(d.width * d.height)} );
+  direct += 0.8 * tjOpening( p, n, vec3( ${f(w.centerX)}, ${f((w.bottomY + w.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(w.width * w.height)} );
+  direct += 0.8 * tjOpening( p, n, vec3( 0.0, ${f(gw.baseY + 0.12)}, ${f(SHED.halfD)} ), ${f(gw.innerHalfW * gw.innerHalfW * SHED.roofPitch)} );
+  // Bounced light picks up the warm floor and lumber
+  return ${f(INDOOR_BOUNCE)} * level * vec3( 1.06, 1.0, 0.9 ) + ${f(INDOOR_DIRECT)} * direct;
 }
 `;
 }
@@ -203,7 +223,7 @@ export function installInteriorLightMask(): void {
   THREE.ShaderChunk.lights_fragment_begin = frag
     .replace(
       normalHook,
-      `${normalHook}\nfloat tjSky = tjIndoorSky( geometryPosition, geometryNormal );`
+      `${normalHook}\nvec3 tjSky = tjIndoorSky( geometryPosition, geometryNormal );`
     )
     .replace(
       dirShadowEnd,

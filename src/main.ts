@@ -296,7 +296,7 @@ async function boot(): Promise<void> {
     interior: {
       // Centered on the doorway so the camera stays clear of both swinging leaves (radius 0.79 m)
       pos: new THREE.Vector3(-1.03, 1.54, 2.12),
-      target: new THREE.Vector3(0.22, 1.78, -1.25),
+      target: new THREE.Vector3(0.42, 1.24, -1.25),
     },
     // Close-up portrait of the scruffy corgi/terrier mix sitting along the top step
     pup: {

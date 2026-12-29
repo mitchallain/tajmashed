@@ -254,28 +254,39 @@ export function createTextures(): TextureBundle {
     for (let r = 0; r < plankRows; r++) {
       const y = r * rowH;
       const jointX = Math.floor(((r * 373 + 190) % 780) + 120);
+      // The tile repeats, so a row needs a second joint: with one, the tone changed mid-plank at
+      // the tile's edge. The third segment is the first plank carrying on past that edge.
+      const joint2X = jointX > 512 ? jointX - 430 : jointX + 430;
+      const j0 = Math.min(jointX, joint2X);
+      const j1 = Math.max(jointX, joint2X);
+      const wrapDelta = (rng() - 0.5) * 26;
+      const wrapRough = Math.round(105 + (rng() - 0.5) * 26);
       const segments = [
-        { x: 0, w: jointX },
-        { x: jointX, w: 1024 - jointX },
+        { x: 0, w: j0, wraps: true },
+        { x: j0, w: j1 - j0, wraps: false },
+        { x: j1, w: 1024 - j1, wraps: true },
       ];
+      const grainSeed = Math.floor(rng() * 1e9);
 
       for (const seg of segments) {
-        const delta = (rng() - 0.5) * 26;
+        // Both halves of the wrapping plank draw the same grain
+        const grain = seg.wraps ? mulberry32(grainSeed) : rng;
+        const delta = seg.wraps ? wrapDelta : (rng() - 0.5) * 26;
         const baseR = Math.round(186 + delta);
         const baseG = Math.round(147 + delta * 0.8);
         const baseB = Math.round(104 + delta * 0.6);
         lvpCtx.fillStyle = `rgb(${baseR},${baseG},${baseB})`;
         lvpCtx.fillRect(seg.x, y, seg.w, rowH);
 
-        const roughVal = Math.round(105 + (rng() - 0.5) * 26);
+        const roughVal = seg.wraps ? wrapRough : Math.round(105 + (rng() - 0.5) * 26);
         lvpRCtx.fillStyle = `rgb(${roughVal},${roughVal},${roughVal})`;
         lvpRCtx.fillRect(seg.x, y, seg.w, rowH);
 
         // Oak wood grain fibers along plank length
         for (let g = 0; g < 65; g++) {
-          const gy = y + 3 + rng() * (rowH - 6);
-          const gh = 1 + rng() * 3.2;
-          const gd = (rng() - 0.5) * 28;
+          const gy = y + 3 + grain() * (rowH - 6);
+          const gh = 1 + grain() * 3.2;
+          const gd = (grain() - 0.5) * 28;
           lvpCtx.fillStyle = `rgba(${baseR + gd},${baseG + gd * 0.8},${baseB + gd * 0.6},0.34)`;
           lvpCtx.fillRect(seg.x, gy, seg.w, gh);
 
@@ -285,7 +296,7 @@ export function createTextures(): TextureBundle {
         }
 
         // Occasional subtle oak knot
-        if (rng() > 0.58) {
+        if (seg.w > 120 && rng() > 0.72) {
           const kx = seg.x + 40 + rng() * Math.max(20, seg.w - 80);
           const ky = y + 25 + rng() * (rowH - 50);
           lvpCtx.fillStyle = 'rgba(95,67,42,0.42)';
@@ -298,15 +309,18 @@ export function createTextures(): TextureBundle {
       // Click-lock micro-bevel seams (horizontal + vertical)
       lvpCtx.fillStyle = 'rgba(65,46,28,0.55)';
       lvpCtx.fillRect(0, y, 1024, 3);
-      lvpCtx.fillRect(jointX - 1.5, y, 3, rowH);
+      lvpCtx.fillRect(j0 - 1.5, y, 3, rowH);
+      lvpCtx.fillRect(j1 - 1.5, y, 3, rowH);
 
       lvpBCtx.fillStyle = '#282828';
       lvpBCtx.fillRect(0, y, 1024, 3.5);
-      lvpBCtx.fillRect(jointX - 1.5, y, 3.5, rowH);
+      lvpBCtx.fillRect(j0 - 1.5, y, 3.5, rowH);
+      lvpBCtx.fillRect(j1 - 1.5, y, 3.5, rowH);
 
       lvpRCtx.fillStyle = '#dcdcdc';
       lvpRCtx.fillRect(0, y, 1024, 3.5);
-      lvpRCtx.fillRect(jointX - 1.5, y, 3.5, rowH);
+      lvpRCtx.fillRect(j0 - 1.5, y, 3.5, rowH);
+      lvpRCtx.fillRect(j1 - 1.5, y, 3.5, rowH);
     }
   }
 

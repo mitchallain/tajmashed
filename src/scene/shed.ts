@@ -4,6 +4,7 @@ import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { mergeStaticMeshes } from './merge';
+import { buildInteriorProps, type PropFinish } from './interiorProps';
 import { installInteriorLightMask, setInteriorLightDoorOpening } from './interiorLightMask';
 import { DOOR_MAX_ANGLE } from './yard';
 
@@ -1787,7 +1788,7 @@ export function createShed(textures: TextureBundle): ShedController {
   // Neat pegboard above workbench with mounted hand tools
   const pegboard = new THREE.Mesh(
     new THREE.BoxGeometry(1.72, 0.72, 0.018),
-    new THREE.MeshStandardMaterial({ color: 0x3b4249, roughness: 0.7, metalness: 0.2 })
+    new THREE.MeshStandardMaterial({ color: 0x927559, roughness: 0.72, metalness: 0 })
   );
   pegboard.position.set(0, benchH + 0.58, -benchD * 0.5 + 0.02);
   benchGroup.add(pegboard);
@@ -1882,7 +1883,7 @@ export function createShed(textures: TextureBundle): ShedController {
   for (let s = 0; s < 2; s++) {
     const sy = SHED.floorTopY + 1.25 + s * 0.42;
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.032, 1.35), butcherTopMat);
-    shelf.position.set(innerHalfW - 0.15, sy, -0.45);
+    shelf.position.set(innerHalfW - 0.15, sy, -0.15);
     shelf.castShadow = true;
     shelf.receiveShadow = true;
     interiorGroup.add(shelf);
@@ -1892,7 +1893,7 @@ export function createShed(textures: TextureBundle): ShedController {
         new THREE.BoxGeometry(0.22, 0.18, 0.28),
         binMats[(s * 2 + bi) % binMats.length]
       );
-      bin.position.set(innerHalfW - 0.15, sy + 0.106, -0.85 + bi * 0.46 + s * 0.18);
+      bin.position.set(innerHalfW - 0.15, sy + 0.106, -0.55 + bi * 0.46 + s * 0.18);
       bin.castShadow = true;
       bin.receiveShadow = true;
       interiorGroup.add(bin);
@@ -1929,6 +1930,19 @@ export function createShed(textures: TextureBundle): ShedController {
   ladderGroup.rotation.y = -0.45;
   setShadow(ladderGroup, true, true);
   interiorGroup.add(ladderGroup);
+
+  // The pup's bed and bowl, doormat, coiled cord, work gloves (merged below: one draw per finish)
+  const propMats: Record<PropFinish, THREE.Material> = {
+    matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93 }),
+    satin: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34 }),
+  };
+  for (const part of buildInteriorProps()) {
+    const prop = new THREE.Mesh(part.geometry, propMats[part.finish]);
+    prop.name = part.name;
+    prop.castShadow = true;
+    prop.receiveShadow = true;
+    interiorGroup.add(prop);
+  }
 
   group.add(interiorGroup);
 
