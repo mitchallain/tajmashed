@@ -15,6 +15,8 @@
   - [x] Coiled cord and work gloves
   - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
+  - [x] Sunlight through the window, transom and door glass, with muntin shadows (`5110c61`)
+  - Visible shafts and drifting dust (plan in `HANDOFF.md`, session 26)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
 - [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy

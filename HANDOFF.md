@@ -5,7 +5,60 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 5/10 (session 25) — 2026-12-28 — raindrops on the window glass
+### Loop session 6/10 (session 26) — 2026-12-28 — sunlight through the window glass
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits this session:** `5110c61` sun through the glass, plus this docs commit. (Earlier in the loop:
+see sessions 21–25 below. `8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done (`5110c61`, `shed.ts`):** first step of the light shafts. The panes used to cast solid shadows,
+so the sun only came in through the open doorway.
+- `setShadow` skips transparent materials, so sun patches with sash and muntin shadows now land on
+  the right wall, floor and dog bed, also with the doors shut.
+- Interior props therefore always cast (they were switched off while the doors were shut). That was
+  the only use of the interior material clones, so those are gone and more meshes merge.
+- The glass does not dim or tint the sun (a shadow map can't).
+
+**Checked:** 99/99 tests, `tsc` and build clean; pictures at High (inside, doors shut and open, t 0.18
+and 0.5; the front view looks unchanged), no console errors. High against `0685a3e`: front 1.154 /
+1.155 vs 1.125 / 1.132 ms (about +2%), 321 vs 326 draws; interior (one run) 0.784 vs 0.792 ms, 212 vs
+220 draws. Low draws 162 / 221 vs 164 / 224. **Not looked at:** the inside at Low, Medium and Ultra,
+or in rain and Christmas modes.
+
+**Next, in the recommended order:**
+1. The shafts themselves (High / Ultra). **Nothing is built; this plan is untested.** A pass before
+   bloom (after GTAO, before the photo-mode DOF), like `dofPass.ts`:
+   - Half resolution: clip each view ray to the room (`SHED` inner box and the two roof planes) and
+     to the scene depth, take ~16–24 jittered steps through the sun's shadow map
+     (`sun.shadow.map`, `sun.shadow.matrix`), add sun colour × a forward-scatter phase × slowly
+     drifting dust noise. Then a depth-aware upsample, added to the frame. Skip the pass when the
+     room is off screen or the sun is dim (dusk, night, rain).
+   - The shadow map now holds the window, transom and lite openings, so no analytic openings are
+     needed. Check how r187 stores a `PCFShadowMap` (depth texture with a compare sampler?) first.
+   - Scene depth: ask for it in `syncSceneDepth()` (Ultra's full-resolution AO doesn't).
+     `dofPass.ts` explains why its output goes through a target of its own.
+   - Dust motes: a small `Points` draw as in `fireflies.ts`, lit only where the shadow map is.
+   - Sun direction at t = 0.5–0.55 is mostly sideways (from the left, about 12–14° up), so shafts run
+     from the doorway and window towards the right wall. `cam=interior` faces the back-right corner
+     and barely sees them: judge from `/tmp/tj26/w.json`'s view, (-1.5, 1.7, -1.2) looking at
+     (1.5, 1.25, 0.9), fov 62, and consider a small camera change.
+   - A knob in `settings.ts` needs a preset value, `matchPreset`, `sanitize` and the panel; tying it
+     to `ambientOcclusion !== 'off'` or adding `lightShafts: boolean` are the options (recommended:
+     the boolean, off on Low / Medium).
+2. Seasons (fall oak leaves, spring camellias), or the photo-mode framing shortcut.
+3. Optional AO polish: see session 23.
+4. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item and the thunder
+   level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj26/`: `w.json` (inside, doors shut then open, two times of day),
+`f.json` (front view), `base/` (before pictures of `v.json`). Start preview servers with `setsid`, or a
+tool timeout kills them with the command.
+
+### Loop session 5/10 (session 25) — 2026-12-28 — raindrops on the window glass (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
@@ -1214,7 +1267,8 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
     with the `shadowHalfRate` knob.
   - No shadow update while `sun.intensity <= 0.01` (dusk).
   - Never toggle `castShadow` to save work: it recompiles every lit shader.
-  - Interior props cast sun shadows only while the doors are open or opening.
+  - Window glass casts no shadow (session 26), so the sun reaches the room with the doors shut too
+    and the interior props always cast.
 - **Interior light mask (`src/scene/interiorLightMask.ts`):**
   - The interior `PointLight` has no shadows. A patched `ShaderChunk.lights_pars_begin` multiplies
     `getPointLightInfo` by a Cyrus–Beck test of the shed shell.
@@ -1243,8 +1297,7 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
   `envMap === null` and a `scene.environment`, three r187 overwrites `envMapIntensity` with
   `scene.environmentIntensity` on every draw (`WebGLRenderer.js:2749`). Per-material IBL dimming
   needs an explicit `material.envMap` or a shader patch (as above). The old interior
-  `envMapIntensity = 0.12` lines were dead and are gone; interior props still get cloned
-  materials, which identify the merged interior meshes for shadow-caster gating.
+  `envMapIntensity = 0.12` lines were dead and are gone.
 - **Doorway stack:** the floor subframe stays 1 cm clear of the floor and the walls' bottoms;
   the door sill runs from the wall's inner face (where the plank floor ends) to `halfD + 0.045`,
   top at `door.bottomY + 0.004` (2 mm proud of the floor, 2 mm under the leaves). Don't put
@@ -1957,4 +2010,4 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## Next Session Prompt
 
-In the loop: read §1 "Loop session 2/10", check `git status -sb`, and take the next item in its list. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, (`8c1c554`).
+In the loop: read the newest "Loop session" entry in §1, check `git status -sb`, and take the next item in its list. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, (`8c1c554`).
