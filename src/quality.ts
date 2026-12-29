@@ -460,6 +460,14 @@ export class QualityManager {
       }`
     );
     pass.gtaoMaterial.needsUpdate = true;
+    // three's denoiser turns its sample disc per pixel by a matrix that isn't a rotation (r187:
+    // mat2(x, -y, x, y)), which squashes the disc towards a line and leaves the AO noise as grain
+    // along wall corners and around props. Same samples, proper rotation.
+    pass.pdMaterial.fragmentShader = pass.pdMaterial.fragmentShader.replace(
+      'mat2(noiseVec.x, -noiseVec.y, noiseVec.x, noiseVec.y)',
+      'mat2(noiseVec.x, -noiseVec.y, noiseVec.y, noiseVec.x)'
+    );
+    pass.pdMaterial.needsUpdate = true;
     // (the denoise radius depends on the AO resolution: see setAo)
     pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: 16 });
 
