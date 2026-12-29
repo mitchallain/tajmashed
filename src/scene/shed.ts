@@ -84,6 +84,9 @@ export function createShed(textures: TextureBundle): ShedController {
     bumpScale: 0.4,
     roughness: 0.5,
     metalness: 0.0,
+    // Shadows from the lit face, not the far one (three's default): a leaf is thinner than the
+    // depth bias reaches, so the low sun lit the ledges of the panels on the shaded side.
+    shadowSide: THREE.FrontSide,
   });
 
   const metalRoofMat = new THREE.MeshStandardMaterial({
