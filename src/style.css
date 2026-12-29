@@ -615,6 +615,12 @@ label.qp-label {
   display: none;
 }
 
+/* (the toolbar is taller in narrow windows, and the subject sits low; the top edge is free) */
+.photo-mode .toast {
+  top: 22px;
+  bottom: auto;
+}
+
 .photo-slider {
   -webkit-appearance: none;
   appearance: none;

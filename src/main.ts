@@ -23,6 +23,8 @@ import { createPupFollowCam } from './pupFollowCam';
 import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
 import { createPhotoMode } from './ui/photoMode';
+import { PORTRAIT_FOV, clearFlight, planPortrait, shotOrder } from './pupPortrait';
+import type { PortraitShot } from './pupPortrait';
 import { QualityManager } from './quality';
 import {
   PRESET_ORDER,
@@ -141,9 +143,11 @@ async function boot(): Promise<void> {
   if (urlPreset) settings = settingsFromPreset(urlPreset, settings.showStats);
 
   const scene = new THREE.Scene();
+  /** The walk-around lens (portraits use a longer one, see pupPortrait.ts). */
+  const BASE_FOV = 42;
   scene.environmentIntensity = 0.9;
 
-  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.06, 160);
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 160);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -333,6 +337,37 @@ async function boot(): Promise<void> {
   });
   let userOrbiting = false;
 
+  /** Move the camera to a view: fly there, or jump (`cut`, and always with reduced motion). */
+  function moveCamera(endPos: THREE.Vector3, endTarget: THREE.Vector3, duration = 1.05, cut = false): void {
+    if (cut || reducedMotion.matches) {
+      camTween = null;
+      camera.position.copy(endPos);
+      controls.target.copy(endTarget);
+      controls.update();
+      return;
+    }
+    camTween = {
+      startPos: camera.position.clone(),
+      endPos,
+      startTarget: controls.target.clone(),
+      endTarget,
+      progress: 0,
+      duration,
+    };
+  }
+
+  // The lens changes on its own clock, so grabbing the view mid-flight doesn't leave it half-way
+  let fovTween: { from: number; to: number; t: number; duration: number } | null = null;
+  function setFov(fov: number): void {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+  function moveFov(to: number, duration: number, cut: boolean): void {
+    fovTween = null;
+    if (cut || reducedMotion.matches) setFov(to);
+    else if (camera.fov !== to) fovTween = { from: camera.fov, to, t: 0, duration };
+  }
+
   function goToPreset(id: CameraPresetId): void {
     const preset = CAMERA_PRESETS[id];
     const endTarget = preset.target.clone();
@@ -345,22 +380,7 @@ async function boot(): Promise<void> {
     } else {
       pupCam.stop();
     }
-    if (reducedMotion.matches) {
-      // Jump straight to the preset instead of flying there
-      camTween = null;
-      camera.position.copy(endPos);
-      controls.target.copy(endTarget);
-      controls.update();
-    } else {
-      camTween = {
-        startPos: camera.position.clone(),
-        endPos,
-        startTarget: controls.target.clone(),
-        endTarget,
-        progress: 0,
-        duration: 1.05,
-      };
-    }
+    moveCamera(endPos, endTarget);
 
     if (id === 'interior' && !doorsWanted) {
       setDoorsState(true);
@@ -555,6 +575,57 @@ async function boot(): Promise<void> {
     setFireflies(param === 'on' || (param !== 'off' && stored), true, false);
   }
 
+  // --- Portraits (G, or the photo toolbar): the pup framed as it is now, frozen by photo mode ---
+  /** The running portrait session: which shot is up, and the view to go back to afterwards. */
+  let portrait: { order: readonly PortraitShot[]; index: number; pos: THREE.Vector3; target: THREE.Vector3; pup: THREE.Vector3; followed: boolean } | null = null;
+  const PORTRAIT_FLIGHT = 0.8;
+  /** Frame the pup: the first shot for what it is doing, or with `next` the following angle. */
+  function framePortrait(next: boolean): boolean {
+    dog.group.updateMatrixWorld(true);
+    const head = dog.getHeadPosition(new THREE.Vector3());
+    const nose = dog.headAttachment.getWorldDirection(new THREE.Vector3());
+    const bodyYaw = dog.group.rotation.y;
+    const feet = dog.group.position;
+    // (a head hanging straight down has no heading of its own)
+    const headYaw = Math.hypot(nose.x, nose.z) > 0.3 ? Math.atan2(nose.x, nose.z) : bodyYaw;
+    const sun = lighting.sunLight;
+    const sunYaw = sun.intensity > 0.5 ? Math.atan2(sun.position.x - sun.target.position.x, sun.position.z - sun.target.position.z) : null;
+
+    const order = portrait && next ? portrait.order : shotOrder(dog.speed);
+    const index = portrait && next ? (portrait.index + 1) % order.length : 0;
+    const view = planPortrait(order[index], { head, feet, headYaw, bodyYaw }, camera.position, sunYaw, camera.aspect, shed.doorSwing);
+    if (!view) return false;
+    if (portrait) {
+      portrait.order = order;
+      portrait.index = index;
+    } else {
+      // (a flight in progress counts as already there)
+      const pos = (camTween?.endPos ?? camera.position).clone();
+      const target = (camTween?.endTarget ?? controls.target).clone();
+      portrait = { order, index, pos, target, pup: pupCam.anchor(new THREE.Vector3()), followed: pupCam.active };
+      pupCam.stop();
+    }
+    const cut = !clearFlight(camera.position, view.pos, feet, shed.doorSwing);
+    moveCamera(new THREE.Vector3().copy(view.pos), new THREE.Vector3().copy(view.target), PORTRAIT_FLIGHT, cut);
+    moveFov(PORTRAIT_FOV, PORTRAIT_FLIGHT, cut);
+    return true;
+  }
+  /** Back to the view from before the portraits (of the pup where it is now, if it was followed). */
+  function leavePortrait(): void {
+    if (!portrait) return;
+    const { pos, target, pup, followed } = portrait;
+    portrait = null;
+    if (followed) {
+      const moved = pupCam.anchor(new THREE.Vector3()).sub(pup);
+      pos.add(moved);
+      target.add(moved);
+      pupCam.start();
+    }
+    const cut = !clearFlight(camera.position, pos, dog.group.position, shed.doorSwing);
+    moveCamera(pos, target, PORTRAIT_FLIGHT, cut);
+    moveFov(BASE_FOV, PORTRAIT_FLIGHT, cut);
+  }
+
   // --- Photo mode (P): depth of field, pause, high-resolution save ---
   /** Photo mode's pause: the simulation (pup, ball, wind, fireflies) stops; the camera still moves. */
   let frozen = false;
@@ -572,6 +643,7 @@ async function boot(): Promise<void> {
     setFrozen: (f) => {
       frozen = f;
     },
+    framePup: framePortrait,
     showToast,
     onEnter: () => {
       attractRef?.poke();
@@ -580,6 +652,7 @@ async function boot(): Promise<void> {
       hudPanelEl.inert = true;
     },
     onExit: () => {
+      leavePortrait();
       appEl.classList.remove('photo-mode');
       hudPanelEl.inert = appEl.classList.contains('hud-hidden');
     },
@@ -688,10 +761,12 @@ async function boot(): Promise<void> {
     if (e.repeat) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // (sliders only use the arrow keys and the like, so the letters still work after moving one)
+    if ((tag === 'INPUT' && (e.target as HTMLInputElement).type !== 'range') || tag === 'TEXTAREA' || tag === 'SELECT') return;
     const key = e.key.toLowerCase();
     if (photo.active) {
       if (key === 'escape' || key === 'p') photo.toggle(false);
+      else if (key === 'g') photo.portrait();
       return;
     }
     if (key === 'h') {
@@ -710,6 +785,8 @@ async function boot(): Promise<void> {
       setFireflies(!firefliesOn);
     } else if (key === 'p') {
       photo.toggle(true);
+    } else if (key === 'g') {
+      photo.portrait();
     }
   });
 
@@ -1387,6 +1464,12 @@ async function boot(): Promise<void> {
       if (camTween.progress >= 1) {
         camTween = null;
       }
+    }
+
+    if (fovTween) {
+      fovTween.t = Math.min(1, fovTween.t + wallDt / fovTween.duration);
+      setFov(fovTween.from + (fovTween.to - fovTween.from) * THREE.MathUtils.smootherstep(fovTween.t, 0, 1));
+      if (fovTween.t >= 1) fovTween = null;
     }
 
     if (hoverPending) {

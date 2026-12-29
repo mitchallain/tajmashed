@@ -3,7 +3,9 @@ import type { QualityManager } from '../quality';
 
 // Photo mode: hides the HUD behind a small toolbar with depth of field (focus follows the pup, or
 // tap the scene to focus there), a pause button that freezes the pup / wind / fireflies while the
-// camera keeps moving, and "Save photo", which renders one frame at up to 3840 px and downloads it.
+// camera keeps moving, "Portrait" (G, also from outside photo mode), which freezes the pup mid-stride
+// and frames it (again: another angle), and "Save photo", which renders one frame at up to 3840 px
+// and downloads it.
 
 export interface PhotoModeHost {
   quality: QualityManager;
@@ -15,6 +17,8 @@ export interface PhotoModeHost {
   /** World point under the pointer, or null. */
   pick(clientX: number, clientY: number): THREE.Vector3 | null;
   setFrozen(frozen: boolean): void;
+  /** Move the camera to a portrait of the pup (`next`: the next angle); false when nothing is clear. */
+  framePup(next: boolean): boolean;
   showToast(message: string): void;
   onEnter(): void;
   onExit(): void;
@@ -23,6 +27,8 @@ export interface PhotoModeHost {
 export interface PhotoMode {
   readonly active: boolean;
   toggle(on?: boolean): void;
+  /** Freeze the pup as it is now and frame it; again while frozen, the next angle. */
+  portrait(): void;
   /** A tap on the scene while active: focus there. */
   focusAt(clientX: number, clientY: number): void;
   update(): void;
@@ -40,6 +46,7 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
   const btnPup = document.getElementById('ph-focus-pup') as HTMLButtonElement;
   const btnTap = document.getElementById('ph-focus-tap') as HTMLButtonElement;
   const aperture = document.getElementById('ph-aperture') as HTMLInputElement;
+  const btnPortrait = document.getElementById('ph-portrait') as HTMLButtonElement;
   const btnPause = document.getElementById('ph-pause') as HTMLButtonElement;
   const btnSave = document.getElementById('ph-save') as HTMLButtonElement;
   const btnDone = document.getElementById('ph-done') as HTMLButtonElement;
@@ -48,6 +55,9 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
   let active = false;
   let focusMode: 'pup' | 'point' = 'pup';
   let frozen = false;
+  /** The pup is framed and hasn't moved since. */
+  let framed = false;
+  let hintShown = false;
   const focusPoint = new THREE.Vector3();
   const fwd = new THREE.Vector3();
   const tmp = new THREE.Vector3();
@@ -63,6 +73,7 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
   };
   const setFrozen = (f: boolean): void => {
     frozen = f;
+    if (!f) framed = false;
     setPressed(btnPause, f);
     btnPause.textContent = f ? 'Resume' : 'Pause';
     host.setFrozen(f);
@@ -92,6 +103,18 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
         btnPhoto.focus({ preventScroll: true });
       }
     },
+    portrait() {
+      api.toggle(true);
+      if (!frozen) setFrozen(true);
+      setFocusMode('pup');
+      if (!host.framePup(framed)) {
+        host.showToast("There's no clear view of the pup right now.");
+        return;
+      }
+      framed = true;
+      if (!hintShown) host.showToast('Press Portrait (G) again for another angle.');
+      hintShown = true;
+    },
     focusAt(clientX: number, clientY: number) {
       const p = host.pick(clientX, clientY);
       if (!p) return;
@@ -119,6 +142,7 @@ export function createPhotoMode(host: PhotoModeHost): PhotoMode {
     host.showToast('Tap anywhere in the scene to focus there.');
   });
   aperture.addEventListener('input', syncAperture);
+  btnPortrait.addEventListener('click', () => api.portrait());
   btnPause.addEventListener('click', () => setFrozen(!frozen));
   btnSave.addEventListener('click', async () => {
     if (btnSave.disabled) return;
