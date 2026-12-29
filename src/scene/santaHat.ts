@@ -64,7 +64,10 @@ export function createSantaHat(): SantaHat {
   group.add(tipPivot);
   const tipGeo = new THREE.CylinderGeometry(0.004, 0.0195, TIP_LEN, 14, 4, true);
   tipGeo.translate(0, TIP_LEN / 2, 0);
-  const tip = new THREE.Mesh(tipGeo, felt);
+  // (both cones are open at the joint: a felt ball closes the gap on the outside of the fold, however
+  // far the tip leans)
+  const fold = new THREE.SphereGeometry(0.0195, 14, 10);
+  const tip = new THREE.Mesh(mergeGeometries([tipGeo, fold])!, felt);
   tipPivot.add(tip);
   const pomGeo = fluffy(new THREE.IcosahedronGeometry(0.014, 3), 0.0025, 300);
   pomGeo.translate(0, TIP_LEN + 0.004, 0);
