@@ -5,7 +5,66 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 8/10 (session 28) — 2026-12-28 — dust motes, sunbeams finished
+### Loop session 9/10 (session 29) — 2026-12-28 — seasons researched, no code written
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits this session:** this docs commit only. (Earlier in the loop: see sessions 21–28 below.
+`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**No feature was delivered.** Reading this file and the big modules whole used up the session's
+context before any code was written. **Next session: don't print this file or `main.ts`,
+`environment.ts`, `trees.ts`, `foliage.ts` in full.** Read this entry, then only the places named below.
+
+**Baseline:** `c21f6d0`, 103/103 tests, `tsc` clean, in sync with `origin/master`. Nothing was run in a
+browser.
+
+**Next, in the recommended order:**
+1. Seasons, in the slices below, one commit each. **The design is untested.**
+2. Photo-mode framing shortcut; the smaller choice if session 10 should end on something finished.
+3. The dotted sunlit line on the open left door leaf, and AO polish: see sessions 28 and 23.
+4. After the user has reviewed session 20's movement: anything in the dog modules. The bark item and
+   the thunder level (session 24) need the user to listen.
+
+**Seasons: what is true here** (LSU AgCenter, through a search summary; the pages were not opened)
+- Pecan: dull yellow to brown, drops September–November, leafs out early to mid March.
+- Live oak: evergreen; old leaves yellow and drop February–April as the new ones come. So oak leaves
+  on the lawn belong mostly to spring, pecan leaves to fall.
+- *Camellia japonica* November–April, best December–March; *C. sasanqua* October–December; azaleas
+  March–April; white clover grows in lawns October–April; St. Augustine greens up in March.
+- Tree line in fall: cypress rust, sweetgum yellow to burgundy, tallow red and yellow.
+
+**Seasons: proposed design**
+- `season: 'winter' | 'spring' | 'fall'`. Winter is today's scene (the photo) and stays the default,
+  and should look exactly as now. No summer, since `TODO.md` doesn't ask for it.
+- Slice 1, switch and colours. One HUD corner button and `S` (unused in the `keydown` handler in
+  `main.ts`) step through the seasons; `tajmashed.season.v1` in `localStorage`; `?season=`. Copy how
+  `setRain` / `setChristmas` switch each other off: Christmas means winter, rain goes with any season.
+  Ease shared uniforms next to `uSnow` in `ENV_UNIFORMS` (`noise.ts`), so nothing recompiles.
+  - Lawn: `tjLawnAlbedo` in `GLSL_NOISE` colours both ground and blades, but the blades also have
+    `strawBlade` / `greenBlade` hard-coded in `grass.ts`. `GLSL_NOISE` is only included there (twice);
+    both materials must be given the new uniform.
+  - Trees: a tint uniform per `createFoliageMaterial`. The background trees share `bgOakMats` and
+    `bgBroadMats`, so vary fall colour by instance position. The backdrop ring is one canvas texture
+    with its own `onBeforeCompile` (`backdropMat`). Oak and camellia stay green in fall.
+- Slice 2, the pecan. `createHeroPecan` returns only its group; its `terminals` are local. Add leaf
+  cards on them with `buildCardMesh`, hidden in winter. Count the terminals first and cap the cards.
+  A per-instance threshold against a "leaf-out" uniform would let them grow and drop unevenly; it must
+  go in the shared `foliageSway` GLSL so the colour, shadow and pre-pass positions match.
+- Slice 3, the ground. More, yellower litter in fall (`LeafLitter`, 2,600 instances); `blowingLeaves.ts`
+  has 3 slots and drops one every 20–60 s off the live oak only. The pup may chase each of these, so
+  extra falling leaves for looks should be a separate mesh. Spring: more blooms on the shrub
+  (`CamelliaBlooms`, up to 46), clover heads in the lawn. In fall hide `FallenCamellias`; the pup still sniffs
+  at `FALLEN_BLOOMS` in `yard.ts`, so those spots need gating or he sniffs at nothing.
+- Check: winter against `c21f6d0` (pictures and GPU time), each season at Low and High, rain in each,
+  Christmas from fall and back, and the console.
+
+**Scratch tooling:** `/tmp/tjnew/run.mjs` with `/tmp/tj28/m.json` as a step-file example. 5180 was
+listening.
+
+### Loop session 8/10 (session 28) — 2026-12-28 — dust motes, sunbeams finished (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
