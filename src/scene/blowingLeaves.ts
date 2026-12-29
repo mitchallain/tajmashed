@@ -1,15 +1,18 @@
 import * as THREE from 'three';
-import { ENV_UNIFORMS, valueNoise2 } from './noise';
-import { YARD_BOUNDS, getYardSurface, resolveYardCollision, type DoorState } from './yard';
-import { SHED } from './dimensions';
-import type { LeafSnapshot } from './dogBehavior';
+import { ENV_UNIFORMS, valueNoise2 } from './noise.ts';
+import { FALLEN_BLOOMS, YARD_BOUNDS, getYardSurface, resolveYardCollision, type DoorState } from './yard.ts';
+import { SHED } from './dimensions.ts';
+import { buildDriftingPetal, TURF_REST_Y } from './camellia.ts';
+import type { LeafSnapshot } from './dogBehavior.ts';
 
-// Now and then a dead leaf lets go of the live oak's long limb on the left, flutters down on the
-// wind and skitters across the lawn in the gusts until it settles. The pup may chase it (see
+// Now and then a leaf lets go of the live oak, or a petal from the camellia flutters down
+// and skitters across the lawn in the gusts until it settles. The pup may chase it (see
 // dogBehavior's LEAF_CHASE) and pin it with a pounce. The wind is the grass shader's gust field,
 // so leaves race along with the waves running through the lawn.
 
 const SLOTS = 3;
+/** The far edge of the drift: aim into the front view rather than under the camera. */
+const PETAL_DRIFT = FALLEN_BLOOMS.filter((b) => b.z < 5.3);
 const WIND_DIR = new THREE.Vector2(1, 0.35).normalize();
 /** Skitters along the ground once the gusts are stronger than this (grass shader units). */
 const SKITTER_WIND = 0.4;
@@ -35,13 +38,16 @@ interface Leaf {
 
 export interface BlowingLeaves {
   mesh: THREE.InstancedMesh;
+  petalMesh: THREE.Mesh;
   /** The leaf worth chasing right now (falling or blowing about), or null. */
   current(): LeafSnapshot | null;
   /** Hold the leaf still for a moment (a paw on it). */
   pin(id: number, seconds: number): void;
   /** Debug: drop a leaf now, optionally from a given spot. */
   spawn(at?: THREE.Vector3): void;
-  /** Leaves falling by themselves on / off (spawn still works). */
+  /** Debug: release a petal from a yard-facing flower, if in bloom. */
+  spawnPetal(): void;
+  /** Leaves and petals falling by themselves on / off (debug spawns still work). */
   enabled: boolean;
   update(dt: number, elapsed: number, doors: DoorState): void;
 }
@@ -53,7 +59,13 @@ export function windAt(x: number, z: number, elapsed: number): number {
   return ENV_UNIFORMS.uWind.value * (0.12 + g * g * 0.75);
 }
 
-export function createBlowingLeaves(geometry: THREE.BufferGeometry, material: THREE.Material): BlowingLeaves {
+export function createBlowingLeaves(
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  bloomMaterial: THREE.Material,
+  flowers: readonly THREE.Vector3[],
+  random = Math.random
+): BlowingLeaves {
   // Each slot gets its own look from the litter atlas
   const atlas = new Float32Array(SLOTS * 2);
   for (let i = 0; i < SLOTS; i++) {
@@ -72,8 +84,15 @@ export function createBlowingLeaves(geometry: THREE.BufferGeometry, material: TH
   for (let i = 0; i < SLOTS; i++) mesh.setColorAt(i, c.setRGB(0.85 + i * 0.06, 0.82 + i * 0.05, 0.74));
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
 
+  // One loose petal shares the flowers' material and the leaves' clock, target IDs and physics.
+  const petalMesh = new THREE.Mesh(buildDriftingPetal(), bloomMaterial);
+  petalMesh.name = 'DriftingCamelliaPetal';
+  petalMesh.receiveShadow = true;
+  petalMesh.userData.noAO = true;
+  petalMesh.visible = false;
+  const glide = new THREE.Vector2();
   const leaves: Leaf[] = [];
-  for (let i = 0; i < SLOTS; i++) {
+  for (let i = 0; i <= SLOTS; i++) {
     leaves.push({
       id: 0,
       state: 'off',
@@ -90,47 +109,66 @@ export function createBlowingLeaves(geometry: THREE.BufferGeometry, material: TH
       born: 0,
     });
   }
+  const petal = leaves[SLOTS];
+  const oak = leaves.slice(0, SLOTS);
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < SLOTS; i++) mesh.setMatrixAt(i, zero);
   mesh.instanceMatrix.needsUpdate = true;
 
   let nextId = 1;
   let clock = 0;
-  let nextSpawn = 12 + Math.random() * 18;
+  let nextSpawn = 12 + random() * 18;
   const snap: LeafSnapshot = { id: 0, pos: new THREE.Vector3(), vel: new THREE.Vector3(), airborne: false };
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
 
-  const spawn = (at?: THREE.Vector3): void => {
-    // A free slot, or the one that has lain still the longest
-    let slot = leaves.find((l) => l.state === 'off');
-    if (!slot) {
-      slot = leaves.reduce((a, b) => (a.state === 'ground' && (b.state !== 'ground' || a.born < b.born) ? a : b));
-      if (slot.state !== 'ground') return;
-    }
+  const release = (slot: Leaf, at?: THREE.Vector3): void => {
     slot.id = nextId++;
     slot.state = 'air';
     if (at) slot.pos.copy(at);
-    else slot.pos.set(-7.4 + Math.random() * 1.8, 4.2 + Math.random() * 1.8, 0.2 + Math.random() * 5.5);
+    else slot.pos.set(-7.4 + random() * 1.8, 4.2 + random() * 1.8, 0.2 + random() * 5.5);
     slot.vel.set(0.3, 0, 0.1);
-    slot.phase = Math.random() * 6.28;
-    slot.fall = 0.55 + Math.random() * 0.3;
-    slot.rot.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
-    slot.spin.set((Math.random() - 0.5) * 7, (Math.random() - 0.5) * 3, (Math.random() - 0.5) * 6);
-    slot.scale = 0.1 + Math.random() * 0.035;
+    slot.phase = random() * 6.28;
+    slot.fall = slot === petal ? 0.5 + random() * 0.14 : 0.55 + random() * 0.3;
+    slot.rot.set(random() * 6.28, random() * 6.28, random() * 6.28);
+    slot.spin.set((random() - 0.5) * 7, (random() - 0.5) * 3, (random() - 0.5) * 6);
+    slot.scale = slot === petal ? 1 + random() * 0.18 : 0.1 + random() * 0.035;
     slot.rest = 0;
     slot.pin = 0;
     slot.sink = 0;
     slot.born = clock;
   };
 
+  const spawn = (at?: THREE.Vector3): void => {
+    // A free slot, or the oldest grounded leaf
+    const slot =
+      oak.find((l) => l.state === 'off') ??
+      oak.reduce((a, b) => (a.state === 'ground' && (b.state !== 'ground' || a.born < b.born) ? a : b));
+    if (slot.state !== 'air') release(slot, at);
+  };
+
+  const flowering = () => flowers.length > 0 && ENV_UNIFORMS.uSeason.value.y < 0.5;
+  const spawnPetal = (): void => {
+    if (!flowering() || petal.state === 'air' || petal.pin > 0) return;
+    const flower = flowers[Math.floor(random() * flowers.length)];
+    release(petal, flower);
+    // The shrub is behind the camera. Let the cupped petal glide in over its drift of
+    // fallen flowers; the gusts and flutter will carry it off that line as it descends.
+    const spot = PETAL_DRIFT[Math.floor(random() * PETAL_DRIFT.length)];
+    glide.set(spot.x - flower.x, spot.z - flower.z).multiplyScalar(petal.fall / flower.y);
+    petal.vel.set(glide.x, 0, glide.y);
+  };
+
   return {
     mesh,
+    petalMesh,
     current() {
       let best: Leaf | null = null;
       for (const l of leaves) {
         if (l.state === 'off' || l.sink > 0) continue;
+        // Too small to catch his eye until it's clear of the shrub and down near the lawn.
+        if (l === petal && l.pos.y > 2.1) continue;
         const lively = l.state === 'air' || l.rest < 2.5 || l.pin > 0;
         if (lively && (!best || l.born > best.born)) best = l;
       }
@@ -147,46 +185,61 @@ export function createBlowingLeaves(geometry: THREE.BufferGeometry, material: TH
       l.pin = seconds;
       if (l.state === 'air') {
         l.state = 'ground';
-        l.pos.y = getYardSurface(l.pos.x, l.pos.z).y + 0.004;
+        l.pos.y = getYardSurface(l.pos.x, l.pos.z).y + (l === petal ? TURF_REST_Y : 0.004);
       }
       l.vel.set(0, 0, 0);
       l.rest = 0;
     },
     spawn,
+    spawnPetal,
     enabled: true,
     update(dt: number, elapsed: number, doors: DoorState) {
+      if (!flowering()) {
+        petal.state = 'off';
+        petal.pin = 0;
+        petalMesh.visible = false;
+      }
       if (dt <= 0) return;
       clock += dt;
       if (this.enabled) nextSpawn -= dt;
       if (nextSpawn <= 0) {
-        // Wait for a gust to tear one loose
-        if (windAt(-6.5, 3, elapsed) > 0.3) {
-          spawn();
-          nextSpawn = 20 + Math.random() * 40;
+        // One release per gust, more often a petal at the end of the flowering season.
+        const fromShrub = flowering() && windAt(-4, 10, elapsed) > 0.3 && random() < 0.45 + 0.3 * ENV_UNIFORMS.uSeason.value.x;
+        if (fromShrub || windAt(-6.5, 3, elapsed) > 0.3) {
+          if (fromShrub) spawnPetal();
+          else spawn();
+          nextSpawn = 20 + random() * 40;
         } else {
           nextSpawn = 1.5;
         }
       }
       let any = false;
-      for (let i = 0; i < SLOTS; i++) {
+      for (let i = 0; i < leaves.length; i++) {
         const l = leaves[i];
         if (l.state === 'off') continue;
-        any = true;
+        const isPetal = l === petal;
+        const bed = isPetal ? TURF_REST_Y : 0.004;
         const wind = windAt(l.pos.x, l.pos.z, elapsed);
-        l.phase += dt * 2.6;
+        l.phase += dt * (isPetal ? 4.1 : 2.6);
         if (l.state === 'air') {
           // Drift on the wind, swinging side to side as it falls (falling-leaf flutter)
           const sway = Math.sin(l.phase) * 0.55;
-          const tx = WIND_DIR.x * (0.35 + 2.6 * wind) - WIND_DIR.y * sway;
-          const tz = WIND_DIR.y * (0.35 + 2.6 * wind) + WIND_DIR.x * sway;
+          const drift = isPetal ? wind * 0.5 : 0.35 + 2.6 * wind;
+          const tx = WIND_DIR.x * drift - WIND_DIR.y * sway + (isPetal ? glide.x : 0);
+          const tz = WIND_DIR.y * drift + WIND_DIR.x * sway + (isPetal ? glide.y : 0);
           const a = 1 - Math.exp(-1.6 * dt);
           l.vel.x += (tx - l.vel.x) * a;
           l.vel.z += (tz - l.vel.z) * a;
           l.vel.y = -l.fall * (0.6 + 0.8 * Math.pow(Math.sin(l.phase * 0.5), 2));
           l.pos.addScaledVector(l.vel, dt);
-          l.rot.x += l.spin.x * dt;
           l.rot.y += l.spin.y * dt;
-          l.rot.z += l.spin.z * dt;
+          if (isPetal) {
+            l.rot.x = 0.7 * Math.cos(l.phase);
+            l.rot.z = 0.4 * Math.sin(l.phase * 1.6);
+          } else {
+            l.rot.x += l.spin.x * dt;
+            l.rot.z += l.spin.z * dt;
+          }
           // Over the shed it lands on the roof: let it slide off the eaves instead (just keep it
           // falling outside the footprint)
           if (Math.abs(l.pos.x) < SHED.halfW + 0.4 && Math.abs(l.pos.z) < SHED.halfD + 0.4 && l.pos.y < SHED.gablePeakY + 0.2) {
@@ -195,11 +248,11 @@ export function createBlowingLeaves(geometry: THREE.BufferGeometry, material: TH
             l.pos.z = r.z;
           }
           const g = getYardSurface(l.pos.x, l.pos.z).y;
-          if (l.pos.y <= g + 0.005) {
+          if (l.pos.y <= g + bed + 0.001) {
             l.state = 'ground';
-            l.pos.y = g + 0.004;
+            l.pos.y = g + bed;
             l.vel.set(l.vel.x * 0.4, 0, l.vel.z * 0.4);
-            l.rot.set((Math.random() - 0.5) * 0.3, l.rot.y, (Math.random() - 0.5) * 0.3);
+            l.rot.set((random() - 0.5) * 0.3, l.rot.y, (random() - 0.5) * 0.3);
           }
         } else {
           const g = getYardSurface(l.pos.x, l.pos.z).y;
@@ -229,18 +282,26 @@ export function createBlowingLeaves(geometry: THREE.BufferGeometry, material: TH
           // Tumbling end over end a little as it skips along
           l.rot.y += sp * dt * 3;
           l.rot.x = Math.sin(l.phase * 3.1) * 0.5 * Math.min(1, sp);
-          l.pos.y = g + 0.004 + 0.018 * Math.abs(Math.sin(l.phase * 2.7)) * Math.min(1, sp) - l.sink * 0.03;
+          l.pos.y = g + bed + 0.018 * Math.abs(Math.sin(l.phase * 2.7)) * Math.min(1, sp) - l.sink * 0.03;
           l.rest = sp < 0.05 ? l.rest + dt : 0;
-          // Long settled: sink out of sight into the grass (the slot can then be reused)
-          if (l.rest > 45 || l.sink > 0) {
+          // The smaller petal slips between the blades sooner than the oak litter.
+          if (l.rest > (isPetal ? 6 : 45) || l.sink > 0) {
             l.sink = Math.min(1, l.sink + dt / 1.5);
             if (l.sink >= 1) l.state = 'off';
           }
+        }
+        if (isPetal) {
+          petalMesh.visible = l.state !== 'off';
+          petalMesh.position.copy(l.pos);
+          petalMesh.rotation.copy(l.rot);
+          petalMesh.scale.setScalar(l.scale);
+          continue;
         }
         if (l.state === 'off') {
           mesh.setMatrixAt(i, zero);
           continue;
         }
+        any = true;
         q.setFromEuler(l.rot);
         s.setScalar(l.scale);
         m.compose(l.pos, q, s);

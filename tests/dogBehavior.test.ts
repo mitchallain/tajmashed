@@ -6,6 +6,7 @@ import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep, underRoo
 import { createDogGaitEngine, type JumpSpec } from '../src/scene/dogGait.ts';
 import { createDogSkeleton, BONE, BALL_SOCKET, LEG_CHAINS, BODY_BONES } from '../src/scene/dogSkeleton.ts';
 import { SHED } from '../src/scene/dimensions.ts';
+import { createBlowingLeaves } from '../src/scene/blowingLeaves.ts';
 
 function makeRng(seed = 777): () => number {
   let s = seed;
@@ -740,6 +741,41 @@ describe('stochastic fetch AI state machine', () => {
     assert.ok(maxSniff === 1, 'nose to the ground');
     assert.ok(sniffBursts >= 2, `sniff bursts ${sniffBursts}`);
     assert.ok(maxSpeed < 0.9, `an amble, not a run (${maxSpeed.toFixed(2)} m/s)`);
+  });
+
+  it('notices a drifting camellia petal, pins it under a paw, then goes home', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(12), { idleAfter: [1000, 1000] });
+    const material = new THREE.MeshStandardMaterial();
+    const leaves = createBlowingLeaves(new THREE.BufferGeometry(), material, material, [new THREE.Vector3(-3.44, 4.83, 9.9)], makeRng(5));
+    leaves.enabled = false;
+    leaves.spawnPetal();
+    let t = 0;
+    let pinnedAt = -Infinity;
+    const paw = new THREE.Vector3();
+    const r = run(beh, ball, cam, 30, 0, {
+      onFrame: () => {
+        t += 1 / 60;
+        leaves.update(1 / 60, t, false);
+        const petal = leaves.current();
+        if (t - pinnedAt < 2.5) {
+          assert.ok(petal && !petal.airborne && petal.vel.lengthSq() === 0);
+          assert.equal(petal.pos.x, paw.x);
+          assert.equal(petal.pos.z, paw.z);
+        }
+        beh.setLeaf(petal);
+      },
+      onPounce: (id) => {
+        const petal = leaves.current()!;
+        assert.equal(petal.id, id);
+        paw.copy(petal.pos);
+        pinnedAt = t;
+        leaves.pin(id, 2.5);
+      },
+    });
+    assert.ok(r.states.includes('LEAF_CHASE') && pinnedAt > 0, r.states.join(' > '));
+    assert.equal(beh.state, 'IDLE_STOOP', r.states.join(' > '));
   });
 
   it('chases a leaf blowing past, pounces on it, then goes home', () => {

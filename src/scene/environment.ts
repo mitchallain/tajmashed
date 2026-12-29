@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SHED } from './dimensions';
 import type { TextureBundle } from './textures';
 import { createBall, type BallBlocker, type BallController } from './ball';
-import { FALLEN_BLOOMS, setBloomsOnLawn, underRoof, type DoorState } from './yard';
+import { FALLEN_BLOOMS, YARD_BOUNDS, setBloomsOnLawn, underRoof, type DoorState } from './yard';
 import { pickDripSites, type DripSite } from './canopyDrips';
 import { ENV_UNIFORMS, GLSL_NOISE, mulberry32 } from './noise';
 import { createSeasonState, type Season } from './season';
@@ -270,6 +270,7 @@ export async function createEnvironment(
   springBlooms.name = 'SpringFallenCamellias';
   treesGroup.add(springBlooms);
   const shrubBlooms = new THREE.Group();
+  const petalSources: THREE.Vector3[] = [];
   let setSpringBlooms: (spring: number) => void;
   treesGroup.add(shrubBlooms);
   {
@@ -297,8 +298,11 @@ export async function createEnvironment(
       out.normalize();
       q.setFromUnitVectors(up, out).multiply(q2.setFromAxisAngle(up, rngB() * 6.28));
       const s = 0.85 + rngB() * 0.3;
-      m.compose(out.multiplyScalar(0.56).add(t.pos), q, new THREE.Vector3(s, s, s));
+      const centerOfBloom = out.multiplyScalar(0.56).add(t.pos);
+      m.compose(centerOfBloom, q, new THREE.Vector3(s, s, s));
       blooms.setMatrixAt(i, m);
+      // Only yard-facing flowers present in both winter and spring can shed a petal.
+      if (i < N && centerOfBloom.z <= YARD_BOUNDS.maxZ) petalSources.push(centerOfBloom.clone());
     }
     blooms.instanceMatrix.needsUpdate = true;
     blooms.computeBoundingSphere();
@@ -575,9 +579,8 @@ export async function createEnvironment(
     mesh.name = 'LeafLitter';
     group.add(mesh);
 
-    // The odd leaf still coming down off the live oak (same look as the litter)
-    leaves = createBlowingLeaves(createLitterGeometry(), litterMat);
-    group.add(leaves.mesh);
+    leaves = createBlowingLeaves(createLitterGeometry(), litterMat, bloomMat, petalSources);
+    group.add(leaves.mesh, leaves.petalMesh);
   }
   // What lies there in spring and fall only
   const seasonGround = createSeasonGround(EXCLUSIONS);

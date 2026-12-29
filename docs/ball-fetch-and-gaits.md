@@ -33,7 +33,7 @@ steps, draw-call regressions or static T-pose shadows.
 | `src/scene/dogSkeleton.ts` | 25 body + 2 head/jaw bones, rest landmarks, analytic skin weights, FK + bone matrices, two-bone leg IK (`solveLeg`), sit / stand / play-bow poses, head landmarks (`EYE_CENTER`, `NOSE_CENTER`, `BALL_SOCKET`, `JAW_HINGE`) |
 | `src/scene/dogGait.ts` | Gait oscillator (walk/trot/canter/rotary gallop), stance foot locking + swing arcs, jumps, tippy-taps, tail/ear/tag springs, jaw/pant |
 | `src/scene/dogBehavior.ts` | Fetch AI state machine with injectable RNG; petting, pointer attention, fetching by itself, idle activities (strolls, naps, zoomies, leaf chases, snowflake play & shake-off), sheltering and shaking off in the rain |
-| `src/scene/blowingLeaves.ts` | Dead leaves falling off the live oak now and then and skittering across the lawn in the gusts (the pup may chase them) |
+| `src/scene/blowingLeaves.ts` | Dead oak leaves and loose camellia petals that the pup may chase and pounce on |
 | `src/scene/trample.ts` | Interactive grass and snow footprints: a top-down field of where the lawn is pressed flat or snow is dented, read by the grass and snow shaders |
 | `src/scene/santaHat.ts` | Christmas-mode Santa hat mounted on `dog.headAttachment` with a damped-pendulum floppy tip |
 | `src/scene/dog.ts` | Standing SDF dog → marching cubes, GPU-skinned skin / fur shells / tufts / harness, skinned `customDepthMaterial`, wiring behavior → gait → skeleton |
@@ -402,7 +402,7 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     `tired` builds up while running faster than 2.5 m/s (0.045/s) and wears off (0.004/s).
   - *Zoomies for the fun of it* (weight 1, not when tired): the usual zoomies maneuvers for 4–8 s
     without the ball, then a puffed-out gallop home (`tired` + 0.35, panting).
-  - *Chasing a leaf* (`LEAF_CHASE`, event-driven): `setLeaf(leaf)` every frame with the leaf
+  - *Chasing a leaf or petal* (`LEAF_CHASE`, event-driven): `setLeaf(leaf)` every frame with the target
     blowing about (`blowingLeaves.ts`). A new leaf within 8 m, inside the yard, is decided on once
     (chased with p = 0.65 at rest, 0.8 strolling, 0.35 lying awake): it watches for 0.35–0.85 s,
     then runs at it (1.3–3.4 m/s, leading its drift), pounces when the mouth is within 0.5 m and
@@ -534,8 +534,14 @@ view as for self-fetch, falling back to the apron from inside the shed or a poin
   frame), falls at 0.55–0.85 m/s with a sideways flutter, drifts with `windAt()` (the grass
   shader's gust field) and tumbles; on the ground it skitters in gusts stronger than 0.4, slides
   along obstacles, and after 45 s still sinks out of sight so the slot can be reused.
-  `leaves.current()` is the newest falling / moving leaf; `pin(id, s)` holds it under a paw.
-  Spawning follows the idle activities switch (`leaves.enabled`).
+- **Camellia petals**: In winter and spring a gust at the shrub can release a loose petal instead
+  (more often in spring). It rocks and spins from a yard-facing flower toward the far edge of
+  `FALLEN_BLOOMS`, drifting off course in the wind. One mesh using the flowers' material, hidden
+  between petals and when the blooms disappear in fall. The pup can notice it below 2.1 m. It
+  skitters like an oak leaf but slips into the grass after just 6 s still.
+- `leaves.current()` is the newest chaseable leaf or petal; `pin(id, s)` holds it under a paw.
+  Both share a timer and `leaves.enabled`. Turning off idle activities or turning on rain or
+  Christmas mode stops automatic releases without interrupting a fall already in progress.
 
 ## Debug & verification
 
@@ -547,7 +553,7 @@ view as for self-fetch, falling back to the apron from inside the shed or a poin
   `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`
   (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
   `startActivity(kind)` (`'wander' | 'nap' | 'zoomies' | 'snow' | 'shake'`), `express(kind)`
-  (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`), `dropLeaf(x?, y?, z?)`,
+  (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`), `dropLeaf(x?, y?, z?)`, `dropPetal()`,
   `setIdle(on)`; `getState()` includes `activity` and `expression`. `dog.setDebugCommand(fields)` holds
   extra gait fields in a debug pose (`doglab.html?cmd={...}`).
 - Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460

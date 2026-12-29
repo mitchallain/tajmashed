@@ -257,6 +257,31 @@ export function buildCamelliaBloom(o: BloomOptions): THREE.BufferGeometry {
   return buildBloom(o).geometry();
 }
 
+/** A loose outer petal, centred so it can rock and spin on the way down. */
+export function buildDriftingPetal(): THREE.BufferGeometry {
+  const petal = new Builder();
+  addPetal(
+    petal,
+    {
+      length: 0.05,
+      halfWidth: 0.028,
+      rise: -0.22,
+      tipRise: 0.32,
+      cup: 0.32,
+      ruffle: 0.0016,
+      bruise: 0,
+      around: 0,
+      twist: 0.08,
+      baseRadius: 0,
+      baseY: 0,
+    },
+    mulberry32(1217),
+    8,
+    8
+  );
+  return petal.geometry().center();
+}
+
 export interface FallenSpot {
   x: number;
   z: number;

@@ -1736,6 +1736,7 @@ async function boot(): Promise<void> {
       /** Show an expression now: 'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'. */
       express: (kind: Parameters<typeof dog.express>[0]) => dog.express(kind),
       dropLeaf: (x?: number, y?: number, z?: number) => environment.leaves.spawn(x === undefined ? undefined : new THREE.Vector3(x, y ?? 3, z ?? 4)),
+      dropPetal: () => environment.leaves.spawnPetal(),
       setIdle: (on: boolean) => {
         idleOn = on;
         dog.setIdleActivities(on);
