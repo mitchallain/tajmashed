@@ -10,10 +10,10 @@ import { ASIDE_POS, STEP_POS, canWalkInShed, getShedSurface } from '../src/scene
 const CAM = new THREE.Vector3(-0.3, 1.55, 11.8);
 
 /** Behaviour + gait, at rest beside the steps with the doors fully open. */
-function rig(seed = 11, dt = 1 / 60) {
+function rig(seed = 11, dt = 1 / 60, idleAfter: [number, number] = [1e6, 1e6]) {
   let s = seed;
   const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const beh = createDogBehavior(rng, { expressive: true, idleAfter: [1e6, 1e6] });
+  const beh = createDogBehavior(rng, { expressive: true, idleAfter, napSpot: () => ({ x: 1.6, z: 5.2 }) });
   const gait = createDogGaitEngine();
   const skel = createDogSkeleton();
   const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-1.35, 0.068, 4.33), vel: new THREE.Vector3() };
@@ -58,7 +58,7 @@ function rig(seed = 11, dt = 1 / 60) {
   return { beh, ball, phases, run, cmd: () => last!, pose: () => gait.poseWeight, time: () => t };
 }
 
-describe('A visit to the shed (started by hand only)', () => {
+describe('A visit to the shed', () => {
   it('climbs in, sits on the mat, and comes back out to his spot by the steps', () => {
     for (const [seed, dt] of [[1, 1 / 120], [2, 1 / 60], [3, 1 / 60], [4, 1 / 20]]) {
       const { beh, phases, run } = rig(seed, dt);
@@ -66,7 +66,7 @@ describe('A visit to the shed (started by hand only)', () => {
       assert.ok(run(25, () => beh.activity === 'shed:rest'), phases.join());
       assert.ok(run(5, () => beh.canPet) && run(3) === false);
       assert.ok(Math.hypot(beh.position.x - DOOR_MAT.x, beh.position.z - DOOR_MAT.z) < 0.01);
-      assert.ok(run(60, () => beh.state === 'IDLE_STOOP'), phases.join());
+      assert.ok(run(90, () => beh.state === 'IDLE_STOOP'), phases.join());
       assert.equal(phases.join(), 'go,climb,up,face,in,rest,turn,out,off');
       assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.1);
       assert.ok(!beh.holdsDoors);
@@ -183,8 +183,116 @@ describe('A visit to the shed (started by hand only)', () => {
       run(2, () => ((low = Math.min(low, pose())), false));
       assert.ok(low > 0.45, `half standing on the way down: ${low}`);
       assert.ok(beh.canPet);
-      assert.ok(run(60, () => beh.state === 'IDLE_STOOP'));
+      assert.ok(run(90, () => beh.state === 'IDLE_STOOP'));
     }
     assert.ok(lay >= 2 && lay < 8, `${lay}/8 visits lying down`);
+  });
+});
+
+describe('Going into the shed by himself', () => {
+  const inside = (beh: { shedFooting: boolean }): boolean => beh.shedFooting;
+
+  it('goes in soon after the rain starts, sleeps, and only pops out between long stays', () => {
+    for (const seed of [1, 2, 3, 4]) {
+      const { beh, run, cmd } = rig(seed, 1 / 60, [10, 25]);
+      beh.setRaining(true);
+      assert.ok(run(25, () => beh.activity === 'shed:rest'), beh.state);
+      assert.ok(run(60, () => (cmd().sleepWeight ?? 0) === 1), 'never slept');
+      let n = 0;
+      let inN = 0;
+      let trips = 0;
+      let was = true;
+      run(900, () => {
+        n++;
+        if (inside(beh)) inN++;
+        if (was && !inside(beh)) trips++;
+        was = inside(beh);
+        return false;
+      });
+      assert.ok(inN / n > 0.55, `inside ${((100 * inN) / n).toFixed(0)} % of the time`);
+      assert.ok(trips >= 3, `${trips} trips out`);
+    }
+  });
+
+  it('goes straight back in after a fetch in the rain or the snow', () => {
+    for (const weather of ['rain', 'snow'] as const) {
+      const { beh, ball, run } = rig(5);
+      if (weather === 'rain') beh.setRaining(true);
+      else {
+        beh.setSnowing(true);
+        beh.startActivity('shed');
+      }
+      assert.ok(run(30, () => beh.activity === 'shed:rest'));
+      ball.pos.set(2, 0.068, 6);
+      beh.onBallReleased(ball.pos);
+      assert.ok(run(20, () => beh.carryingBall), beh.state);
+      assert.ok(run(30, () => !beh.carryingBall));
+      let sat = false;
+      assert.ok(run(30, () => ((sat ||= beh.state === 'IDLE_STOOP'), beh.activity === 'shed:rest')), beh.state);
+      assert.ok(!sat, `${weather}: sat beside the steps first`);
+    }
+  });
+
+  it('comes out before long once the rain is over', () => {
+    const { beh, run } = rig(6);
+    beh.setRaining(true);
+    assert.ok(run(30, () => beh.activity === 'shed:rest'));
+    beh.setRaining(false);
+    assert.ok(run(35, () => beh.state === 'IDLE_STOOP'), beh.activity);
+  });
+
+  it('calls in now and then on a dry day, among other things', () => {
+    let visits = 0;
+    let other = 0;
+    for (let seed = 1; seed <= 4; seed++) {
+      const { beh, run } = rig(seed, 1 / 60, [5, 10]);
+      let was = beh.state;
+      run(600, () => {
+        if (beh.state !== was) {
+          if (beh.state === 'SHED_VISIT') visits++;
+          else if (['WANDERING', 'NAPPING', 'ZOOMIES'].includes(beh.state)) other++;
+          was = beh.state;
+        }
+        return false;
+      });
+    }
+    assert.ok(visits >= 3, `${visits} visits`);
+    assert.ok(other > 2 * visits, `${visits} visits, ${other} other outings`);
+  });
+
+  it('stays out with the doors shut or part open, and with idle activities off', () => {
+    for (const how of ['shut', 'part', 'off'] as const) {
+      const { beh, run } = rig(7, 1 / 60, [3, 6]);
+      if (how === 'shut') beh.setDoorsOpen(false);
+      if (how === 'part') beh.setDoorSwing(0.9);
+      if (how === 'off') beh.setIdleActivities(false);
+      beh.setRaining(true);
+      assert.ok(!run(200, () => beh.state === 'SHED_VISIT'), how);
+    }
+  });
+
+  it('is up and after a thrown ball within 3 s even fast asleep', () => {
+    for (const seed of [1, 2, 3]) {
+      const { beh, ball, run, cmd, time } = rig(seed);
+      beh.setRaining(true);
+      assert.ok(run(90, () => (cmd().sleepWeight ?? 0) === 1));
+      run(4);
+      ball.pos.set(2, 0.068, 6);
+      beh.onBallReleased(ball.pos);
+      const t0 = time();
+      assert.ok(run(5, () => beh.state === 'CHASING'), beh.activity);
+      assert.ok(time() - t0 < 3, `took ${(time() - t0).toFixed(2)} s`);
+    }
+  });
+
+  it('leaves the shed for closing doors while asleep', () => {
+    const { beh, run, cmd } = rig(8);
+    beh.setRaining(true);
+    assert.ok(run(90, () => (cmd().sleepWeight ?? 0) === 1));
+    beh.setDoorsOpen(false);
+    assert.ok(run(15, () => !beh.holdsDoors));
+    beh.setDoorSwing(0);
+    assert.ok(run(25, () => beh.state === 'IDLE_STOOP'));
+    assert.ok(Math.hypot(beh.position.x - STEP_POS.x, beh.position.z - STEP_POS.z) < 0.15);
   });
 });
