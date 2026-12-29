@@ -55,7 +55,14 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
   const header = el('div', 'qp-header');
   const title = el('h2', 'qp-title', 'Quality');
   const presetNote = el('span', 'qp-note');
-  header.append(title, presetNote);
+  const close = el('button', 'qp-close', '×');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => {
+    setOpen(false);
+    button.focus();
+  });
+  header.append(title, presetNote, close);
   panel.append(header);
 
   // ---- Presets ----
@@ -177,6 +184,7 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     const input = el('input');
     const r = row(labelText, hint, input);
     const wrap = el('div', 'qp-slider');
+    input.className = 'range';
     input.type = 'range';
     input.min = String(min);
     input.max = String(max);

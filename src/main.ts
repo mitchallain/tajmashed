@@ -20,6 +20,8 @@ import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibl
 import { createSoundscape } from './audio/soundscape';
 import { createAttractMode } from './attract';
 import { createPupFollowCam } from './pupFollowCam';
+import { stepBack, walkFov, type Fit } from './cameraFraming';
+import { createHud } from './ui/hud';
 import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
 import { createPhotoMode } from './ui/photoMode';
@@ -143,11 +145,9 @@ async function boot(): Promise<void> {
   if (urlPreset) settings = settingsFromPreset(urlPreset, settings.showStats);
 
   const scene = new THREE.Scene();
-  /** The walk-around lens (portraits use a longer one, see pupPortrait.ts). */
-  const BASE_FOV = 42;
   scene.environmentIntensity = 0.9;
 
-  const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.06, 160);
+  const camera = new THREE.PerspectiveCamera(walkFov(window.innerWidth / window.innerHeight), window.innerWidth / window.innerHeight, 0.06, 160);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -288,6 +288,8 @@ async function boot(): Promise<void> {
   interface CameraPreset {
     pos: THREE.Vector3;
     target: THREE.Vector3;
+    /** Kept in frame on narrow screens (cameraFraming.ts). */
+    fit?: Fit;
   }
 
   const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
@@ -295,11 +297,13 @@ async function boot(): Promise<void> {
     front: {
       pos: new THREE.Vector3(-0.3, 1.55, 11.8),
       target: new THREE.Vector3(0.0, 2.55, 0.0),
+      fit: { halfWidth: SHED.halfW + SHED.sideOverhang + 0.12, depth: SHED.halfD + SHED.frontOverhang },
     },
     // Architectural 3/4 showcase highlighting depth, standing-seam roof & yard
     quarter: {
       pos: new THREE.Vector3(-5.4, 2.55, 6.8),
       target: new THREE.Vector3(0.15, 1.45, 0.2),
+      fit: { halfWidth: 2.9, depth: 0 },
     },
     // Glides inside the doorway to showcase sheetrock, click-vinyl floor, workbench & exposed rafters
     interior: {
@@ -315,7 +319,17 @@ async function boot(): Promise<void> {
     },
   };
 
-  camera.position.copy(CAMERA_PRESETS.front.pos);
+  /** Where a preset puts the camera in this window: narrow ones step back to hold the subject. */
+  function presetPos(id: CameraPresetId): THREE.Vector3 {
+    const { pos, target, fit } = CAMERA_PRESETS[id];
+    if (!fit) return pos.clone();
+    const back = stepBack(pos.distanceTo(target), fit, camera.aspect);
+    return pos.clone().sub(target).multiplyScalar(back).add(target).setY(pos.y);
+  }
+  /** The last preset asked for and where it put the camera (to tell whether the user has moved since). */
+  let framed: { id: CameraPresetId; pos: THREE.Vector3 } = { id: 'front', pos: presetPos('front') };
+
+  camera.position.copy(presetPos('front'));
   controls.target.copy(CAMERA_PRESETS.front.target);
   controls.update();
 
@@ -371,7 +385,7 @@ async function boot(): Promise<void> {
   function goToPreset(id: CameraPresetId): void {
     const preset = CAMERA_PRESETS[id];
     const endTarget = preset.target.clone();
-    const endPos = preset.pos.clone();
+    const endPos = presetPos(id);
     if (id === 'pup') {
       // Framed on wherever the pup is now (the preset is its portrait on the top step)
       pupCam.anchor(endTarget);
@@ -381,6 +395,7 @@ async function boot(): Promise<void> {
       pupCam.stop();
     }
     moveCamera(endPos, endTarget);
+    framed = { id, pos: endPos.clone() };
 
     if (id === 'interior' && !doorsWanted) {
       setDoorsState(true);
@@ -434,7 +449,10 @@ async function boot(): Promise<void> {
   const btnFireflies = document.getElementById('btn-fireflies') as HTMLButtonElement;
   const appEl = document.getElementById('app') as HTMLDivElement;
   const hudPanelEl = document.getElementById('hud-panel') as HTMLElement;
+  const hudCornerEl = document.getElementById('hud-corner') as HTMLElement;
   const qualityPanelEl = document.getElementById('quality-panel') as HTMLElement;
+
+  createHud(appEl);
 
   // --- Day cycle: the time slider sweeps afternoon -> night -> afternoon on its own ---
   /** Seconds for a full afternoon -> night -> afternoon round trip. */
@@ -472,7 +490,6 @@ async function boot(): Promise<void> {
       soundWanted = false;
       showToast('Sound is not available in this browser.');
     }
-    btnSound.textContent = soundWanted ? 'Sound on' : 'Sound off';
     setPressed(btnSound, soundWanted);
     try {
       localStorage.setItem(SOUND_KEY, soundWanted ? 'on' : 'off');
@@ -480,7 +497,6 @@ async function boot(): Promise<void> {
       // not persisted
     }
   }
-  btnSound.textContent = soundWanted ? 'Sound on' : 'Sound off';
   setPressed(btnSound, soundWanted);
   btnSound.addEventListener('click', () => setSound(!soundWanted));
   // Browsers only start audio from a user gesture: a remembered "on" waits for the first one
@@ -623,7 +639,7 @@ async function boot(): Promise<void> {
     }
     const cut = !clearFlight(camera.position, pos, dog.group.position, shed.doorSwing);
     moveCamera(pos, target, PORTRAIT_FLIGHT, cut);
-    moveFov(BASE_FOV, PORTRAIT_FLIGHT, cut);
+    moveFov(walkFov(camera.aspect), PORTRAIT_FLIGHT, cut);
   }
 
   // --- Photo mode (P): depth of field, pause, high-resolution save ---
@@ -650,10 +666,12 @@ async function boot(): Promise<void> {
       panel.toggle(false);
       appEl.classList.add('photo-mode');
       hudPanelEl.inert = true;
+      hudCornerEl.inert = true;
     },
     onExit: () => {
       leavePortrait();
       appEl.classList.remove('photo-mode');
+      hudCornerEl.inert = false;
       hudPanelEl.inert = appEl.classList.contains('hud-hidden');
     },
   });
@@ -695,7 +713,7 @@ async function boot(): Promise<void> {
     const activePreset = document.querySelector<HTMLButtonElement>('[data-time][aria-pressed="true"]');
     timeSlider.setAttribute(
       'aria-valuetext',
-      activePreset?.textContent?.trim() || `${Math.round(currentTimeVal * 100)}% through the day`
+      activePreset?.title || `${Math.round(currentTimeVal * 100)}% through the day`
     );
   }
 
@@ -706,7 +724,7 @@ async function boot(): Promise<void> {
     // it has hopped aside (see renderFrame)
     doorOpenWait = open && !shed.doorsOpen && dog.inDoorSweep() ? 0 : -1;
     if (doorOpenWait < 0) shed.setDoorsOpen(open);
-    btnDoors.textContent = open ? 'Close Doors' : 'Open Doors';
+    btnDoors.textContent = open ? 'Close doors' : 'Open doors';
     btnDoors.classList.toggle('active', open);
   }
 
@@ -751,7 +769,9 @@ async function boot(): Promise<void> {
 
   function toggleHud(): void {
     const hidden = appEl.classList.toggle('hud-hidden');
-    btnToggleHud.textContent = hidden ? 'Show UI' : 'Hide UI';
+    const label = hidden ? 'Show the controls' : 'Hide the controls';
+    btnToggleHud.setAttribute('aria-label', label);
+    btnToggleHud.title = `${label} (H)`;
     hudPanelEl.inert = hidden || photo.active;
     if (hidden) panel.toggle(false);
   }
@@ -796,9 +816,9 @@ async function boot(): Promise<void> {
 
   const initCam = urlParams.get('cam') as CameraPresetId | null;
   if (initCam && initCam in CAMERA_PRESETS) {
-    const p = CAMERA_PRESETS[initCam];
-    camera.position.copy(p.pos);
-    controls.target.copy(p.target);
+    camera.position.copy(presetPos(initCam));
+    controls.target.copy(CAMERA_PRESETS[initCam].target);
+    framed = { id: initCam, pos: camera.position.clone() };
     controls.update();
     document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
       setPressed(btn, btn.dataset.cam === initCam);
@@ -1383,7 +1403,18 @@ async function boot(): Promise<void> {
   unprewarm();
   console.debug(`[tajmashed] shaders compiled in ${(performance.now() - compileStart).toFixed(0)} ms`);
 
-  window.addEventListener('resize', () => quality.resize());
+  window.addEventListener('resize', () => {
+    quality.resize();
+    // (a portrait keeps its lens; leaving it picks the one for the window as it is then)
+    if (portrait) return;
+    moveFov(walkFov(camera.aspect), 0, true);
+    // Turning a phone re-frames the shed, unless the user has moved the view
+    const { id } = framed;
+    if (!CAMERA_PRESETS[id].fit || attract.active) return;
+    if ((camTween?.endPos ?? camera.position).distanceTo(framed.pos) > 0.05) return;
+    framed = { id, pos: presetPos(id) };
+    moveCamera(framed.pos.clone(), CAMERA_PRESETS[id].target.clone(), 0, true);
+  });
   // Moving the window to a monitor with a different pixel ratio doesn't always fire 'resize'
   // (and resolution media-query 'change' events aren't reliable either), so compare every frame.
   let lastDevicePixelRatio = window.devicePixelRatio;
@@ -1676,4 +1707,16 @@ async function boot(): Promise<void> {
     });
   }
   await loader.finish();
+
+  // Small windows have no room for the hints under the title: say it once instead
+  const HINT_KEY = 'tajmashed.hint.v1';
+  if (appEl.classList.contains('compact') && !appEl.classList.contains('hud-hidden') && !photo.active) {
+    try {
+      if (localStorage.getItem(HINT_KEY)) return;
+      localStorage.setItem(HINT_KEY, 'seen');
+    } catch {
+      // storage unavailable: show it every time
+    }
+    showToast('Tap the doors to open them, stroke the pup, or drag the ball to play fetch. Drag anywhere else to look around.');
+  }
 }

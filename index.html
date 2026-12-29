@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>Taj Ma-Shed — 3D Interactive Showcase</title>
     <link rel="icon" href="data:," />
@@ -193,86 +193,104 @@
         <p class="subtitle"><span class="hint">Click doors to open</span><span class="sep"> &middot; </span><span class="hint">Click or stroke the pup</span><span class="sep"> &middot; </span><span class="hint">Drag the ball to play fetch</span><span class="sep"> &middot; </span><span class="hint">Drag to orbit</span></p>
       </header>
 
-      <div class="hud-corner">
-        <button class="hud-toggle-btn" id="btn-season" aria-label="Season: Winter" title="Change the season (S)"><span aria-hidden="true">❧</span> <span id="season-name">Winter</span></button>
-        <button class="hud-toggle-btn" id="btn-rain" aria-pressed="false" aria-label="Rain" title="Rain (R)"><span aria-hidden="true">☂</span> Rain</button>
-        <button class="hud-toggle-btn" id="btn-xmas" aria-pressed="false" aria-label="Christmas mode" title="Christmas mode (C)"><span aria-hidden="true">❄</span> Christmas</button>
-        <button class="hud-toggle-btn" id="btn-fireflies" aria-pressed="false" aria-label="Fireflies" title="Fireflies after dusk (F)"><span aria-hidden="true">✦</span> Fireflies</button>
-        <button class="hud-toggle-btn" id="btn-sound" aria-pressed="false" title="Sound (M)">Sound off</button>
-        <button class="hud-toggle-btn" id="btn-photo" aria-pressed="false" title="Photo mode (P)">Photo</button>
-        <button class="hud-toggle-btn" id="btn-quality" aria-expanded="false" aria-controls="quality-panel" title="Quality settings (Q)">
-          Quality
-        </button>
-        <button class="hud-toggle-btn" id="btn-toggle-hud" title="Toggle UI (H)">Hide UI</button>
+      <div class="hud-corner" id="hud-corner">
+        <!-- (moves into the dock below in small windows, see src/ui/hud.ts) -->
+        <div class="control-group" id="grp-scene" role="group" aria-label="Season and weather">
+          <span class="group-label">Scene</span>
+          <div class="group-body">
+            <div class="btn-row">
+              <button class="pill-btn" id="btn-season" aria-label="Season: Winter" title="Change the season (S)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19C4 10 10 4 20 4c0 10-6 16-15 15Z" /><path d="M4 21c2-5 5-8 9-10" /></svg><span id="season-name">Winter</span></button>
+              <button class="pill-btn" id="btn-rain" aria-pressed="false" title="Rain (R)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 14.5a4 4 0 0 1-.2-8 5.4 5.4 0 0 1 10.3 1.4 3.4 3.4 0 0 1-.4 6.6Z" /><path d="M8.5 17.5l-1 3M13 17.5l-1 3M17.5 17.5l-1 3" /></svg>Rain</button>
+              <button class="pill-btn" id="btn-xmas" aria-pressed="false" aria-label="Christmas mode" title="Christmas mode (C)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.5 4.2l2.5 2.5 2.5-2.5M9.5 19.8l2.5-2.5 2.5 2.5" /></svg>Christmas</button>
+              <button class="pill-btn" id="btn-fireflies" aria-pressed="false" title="Fireflies after dusk (F)"><svg class="ic ic-solid" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l1.9 6.6 6.6 1.9-6.6 1.9-1.9 6.6-1.9-6.6-6.6-1.9 6.6-1.9Z" /></svg>Fireflies</button>
+            </div>
+          </div>
+        </div>
+        <div class="hud-tools" role="group" aria-label="App">
+          <button class="tool-btn" id="btn-sound" aria-pressed="false" aria-label="Sound" title="Sound (M)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z" /><path class="ic-on" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" /><path class="ic-off" d="M16 9.5l5 5M21 9.5l-5 5" /></svg></button>
+          <button class="tool-btn" id="btn-photo" aria-pressed="false" aria-label="Photo mode" title="Photo mode (P)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 8h3.7l1.6-2.5h6.4L16.8 8h3.7v11h-17Z" /><circle cx="12" cy="13.2" r="3.2" /></svg></button>
+          <button class="tool-btn" id="btn-quality" aria-expanded="false" aria-controls="quality-panel" aria-label="Quality settings" title="Quality settings (Q)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h8.5M17.5 7H20M4 17h2.5M11.5 17H20" /><circle cx="15" cy="7" r="2.5" /><circle cx="9" cy="17" r="2.5" /></svg></button>
+          <button class="tool-btn" id="btn-toggle-hud" aria-label="Hide the controls" title="Hide the controls (H)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" /><circle cx="12" cy="12" r="2.8" /><path class="ic-off" d="M4.5 4.5l15 15" /></svg></button>
+        </div>
       </div>
 
       <aside class="quality-panel" id="quality-panel" hidden aria-label="Quality settings"></aside>
 
-      <aside class="hud-panel" id="hud-panel">
-        <div class="control-group">
+      <aside class="hud-panel" id="hud-panel" aria-label="Controls">
+        <div class="control-group" id="grp-view" role="group" aria-label="Camera">
           <span class="group-label">Camera</span>
-          <div class="btn-row">
-            <button class="pill-btn active" data-cam="front" aria-pressed="true">Front</button>
-            <button class="pill-btn" data-cam="quarter" aria-pressed="false">3/4 View</button>
-            <button class="pill-btn" data-cam="interior" aria-pressed="false">Interior</button>
-            <button class="pill-btn" data-cam="pup" aria-pressed="false">Pup</button>
+          <div class="group-body">
+            <div class="btn-row">
+              <button class="pill-btn active" data-cam="front" aria-pressed="true">Front</button>
+              <button class="pill-btn" data-cam="quarter" aria-pressed="false">3/4 view</button>
+              <button class="pill-btn" data-cam="interior" aria-pressed="false">Interior</button>
+              <button class="pill-btn" data-cam="pup" aria-pressed="false">Pup</button>
+            </div>
           </div>
         </div>
 
-        <div class="control-group">
-          <span class="group-label">Time of Day</span>
-          <div class="btn-row">
-            <button class="pill-btn active" data-time="afternoon" aria-pressed="true">Afternoon</button>
-            <button class="pill-btn" data-time="golden" aria-pressed="false">Golden Hr</button>
-            <button class="pill-btn" data-time="night" aria-pressed="false">Night</button>
-          </div>
-          <div class="slider-row">
-            <button class="cycle-btn" id="btn-cycle" aria-pressed="false" aria-label="Play the day cycle" title="Play the day cycle">
-              <svg viewBox="0 0 12 12" aria-hidden="true"><path class="ic-play" d="M3 1.8 L10.2 6 L3 10.2 Z" /><path class="ic-pause" d="M2.6 1.8 H5 V10.2 H2.6 Z M7 1.8 H9.4 V10.2 H7 Z" /></svg>
-            </button>
-            <input
-              type="range"
-              id="time-slider"
-              min="0"
-              max="1"
-              step="0.005"
-              value="0.18"
-              aria-label="Time of day"
-            />
+        <div class="control-group" id="grp-time" role="group" aria-label="Time of day">
+          <span class="group-label">Time of day</span>
+          <div class="group-body">
+            <div class="btn-row">
+              <button class="pill-btn active" data-time="afternoon" aria-pressed="true" title="Afternoon">Day</button>
+              <button class="pill-btn" data-time="golden" aria-pressed="false" title="Golden hour">Golden</button>
+              <button class="pill-btn" data-time="night" aria-pressed="false" title="Night">Night</button>
+            </div>
+            <div class="slider-row">
+              <button class="cycle-btn" id="btn-cycle" aria-pressed="false" aria-label="Play the day cycle" title="Play the day cycle">
+                <svg viewBox="0 0 12 12" aria-hidden="true"><path class="ic-play" d="M3 1.8 L10.2 6 L3 10.2 Z" /><path class="ic-pause" d="M2.6 1.8 H5 V10.2 H2.6 Z M7 1.8 H9.4 V10.2 H7 Z" /></svg>
+              </button>
+              <input type="range" class="range" id="time-slider" min="0" max="1" step="0.005" value="0.18" aria-label="Time of day" />
+            </div>
           </div>
         </div>
 
-        <div class="control-group">
-          <span class="group-label">Interact</span>
-          <div class="btn-row">
-            <button class="pill-btn" id="btn-doors">Open Doors</button>
-            <button class="pill-btn" id="btn-soffit" aria-pressed="false">Soffit Lights</button>
-            <button class="pill-btn" id="btn-interior-light" aria-pressed="false">Interior Light</button>
+        <div class="control-group" id="grp-shed" role="group" aria-label="Shed">
+          <span class="group-label">Shed</span>
+          <div class="group-body">
+            <div class="btn-row">
+              <button class="pill-btn" id="btn-doors">Open doors</button>
+              <button class="pill-btn" id="btn-soffit" aria-pressed="false">Soffit lights</button>
+              <button class="pill-btn" id="btn-interior-light" aria-pressed="false">Interior light</button>
+            </div>
           </div>
+        </div>
+
+        <!-- Small windows only: one group at a time -->
+        <div class="dock-tabs" role="group" aria-label="Control groups">
+          <button class="dock-tab" aria-controls="grp-view" aria-expanded="true">View</button>
+          <button class="dock-tab" aria-controls="grp-time" aria-expanded="false">Time</button>
+          <button class="dock-tab" aria-controls="grp-scene" aria-expanded="false">Scene</button>
+          <button class="dock-tab" aria-controls="grp-shed" aria-expanded="false">Shed</button>
         </div>
       </aside>
 
       <aside class="hud-panel photo-bar" id="photo-bar" hidden aria-label="Photo mode">
-        <div class="control-group">
+        <div class="control-group ph-focus" role="group" aria-label="Focus">
           <span class="group-label">Focus</span>
-          <div class="btn-row">
-            <button class="pill-btn active" id="ph-focus-pup" aria-pressed="true">On the pup</button>
-            <button class="pill-btn" id="ph-focus-tap" aria-pressed="false">Tap to focus</button>
+          <div class="group-body">
+            <div class="btn-row">
+              <button class="pill-btn active" id="ph-focus-pup" aria-pressed="true">On the pup</button>
+              <button class="pill-btn" id="ph-focus-tap" aria-pressed="false">Tap to focus</button>
+            </div>
           </div>
         </div>
-        <div class="control-group">
-          <span class="group-label">Background blur</span>
-          <div class="slider-row">
-            <input type="range" class="photo-slider" id="ph-aperture" min="0" max="1" step="0.01" value="0.45" aria-label="Background blur" />
+        <div class="control-group ph-blur">
+          <span class="group-label"><span class="wide-only">Background </span>blur</span>
+          <div class="group-body">
+            <input type="range" class="range" id="ph-aperture" min="0" max="1" step="0.01" value="0.45" aria-label="Background blur" />
           </div>
         </div>
-        <div class="control-group">
+        <div class="control-group ph-actions" role="group" aria-label="Photo">
           <span class="group-label">Photo</span>
-          <div class="btn-row">
-            <button class="pill-btn" id="ph-portrait" title="Freeze the pup and frame it; again for another angle (G)">Portrait</button>
-            <button class="pill-btn" id="ph-pause" aria-pressed="false">Pause</button>
-            <button class="pill-btn primary" id="ph-save">Save photo</button>
-            <button class="pill-btn" id="ph-done">Done</button>
+          <div class="group-body">
+            <div class="btn-row">
+              <button class="pill-btn" id="ph-portrait" title="Freeze the pup and frame it; again for another angle (G)">Portrait</button>
+              <button class="pill-btn" id="ph-pause" aria-pressed="false">Pause</button>
+              <button class="pill-btn primary" id="ph-save">Save photo</button>
+              <button class="pill-btn" id="ph-done">Done</button>
+            </div>
           </div>
         </div>
       </aside>
