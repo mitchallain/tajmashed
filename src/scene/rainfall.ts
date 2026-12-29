@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mulberry32 } from './noise';
 import { ROOF_COVER, SHED, roofYAtX } from './dimensions';
 import { getYardSurface } from './yard';
+import type { DripSite } from './canopyDrips';
 
 // Rain mode's falling rain, the drips off the eaves, the splashes and the water the pup flings off.
 //
@@ -11,7 +12,9 @@ import { getYardSurface } from './yard';
 //   in the vertex shader. Drops under the shed's roof are hidden (they've landed on it). Sub-pixel
 //   streaks are drawn a pixel wide and faded instead, so they never shimmer.
 // - Drips: a bead of water swells at the edge of each side eave (the roof sheds its water to the
-//   sides), falls and splashes on the ground below. Same draw call style, timed in the shader.
+//   sides), falls and splashes on the ground below, and out of the trees over the yard bigger,
+//   slower drops do the same (canopyDrips.ts). Same draw call style, timed in the shader. They
+//   have their own amount (setDrip): the roof and the leaves keep dripping after the rain stops.
 // - Splashes: one Points draw: a little crown of water wherever a drop lands near the camera (the
 //   lawn, the bricks, the roof), and under every drip in step with it.
 // - Spray: a small CPU pool of droplets (the pup's shake-off, paws at speed), one Points draw,
@@ -27,6 +30,8 @@ export interface Rainfall {
   spray: THREE.Points;
   /** 0..1: how hard it's raining (0 hides it all but the spray). */
   setAmount(amount: number): void;
+  /** 0..1: how fast the eaves and the trees drip (they go on for a while after the rain). */
+  setDrip(amount: number): void;
   /** Fraction of the streaks and splashes drawn (quality). */
   setDetail(fraction: number): void;
   /** Ambient light on the water (linear RGB) and how bright the soffit lights are 0..1. */
@@ -66,6 +71,7 @@ const COMMON = /* glsl */ `
 uniform float uTime;
 uniform float uScale;
 uniform float uAmount;
+uniform float uDrip;
 uniform vec3 uLight;
 uniform float uSoffit;
 float tjHash( float n ) { return fract( sin( n ) * 43758.5453123 ); }
@@ -159,34 +165,35 @@ const DRIP_VERT = /* glsl */ `
 ${COMMON}
 ${STREAK_GLSL}
 attribute vec4 aDrip; // x, z, ground y, seed
+attribute vec3 aFrom; // the height it falls from, seconds between drops, width
 void main() {
   float seed = aDrip.w;
-  float P = 0.9 + 1.2 * tjHash( seed * 7.13 );
+  float P = aFrom.y;
   float cyc = uTime / P + seed;
   float k = floor( cyc );
   float u = ( cyc - k ) * P;
-  float H = ${f(DRIP_Y)} - aDrip.z;
+  float H = aFrom.x - aDrip.z;
   float tf = sqrt( 2.0 * H / 9.81 );
   float t0 = P - tf - 0.06;
-  float on = step( tjHash( k * 1.37 + seed * 3.1 ), 0.15 + 0.85 * uAmount ) * step( 0.02, uAmount );
+  float on = step( tjHash( k * 1.37 + seed * 3.1 ), uDrip ) * step( 0.02, uDrip );
   vec3 head;
   float len;
   float a;
   if ( u < t0 ) {
     // A bead swelling on the edge
     float s = u / t0;
-    head = vec3( aDrip.x, ${f(DRIP_Y)} - 0.004 - 0.008 * s, aDrip.y );
+    head = vec3( aDrip.x, aFrom.x - 0.004 - 0.008 * s, aDrip.y );
     len = 0.004 + 0.008 * s;
     a = 0.4 + 0.5 * s;
   } else {
     float t = u - t0;
-    head = vec3( aDrip.x, ${f(DRIP_Y)} - 4.905 * t * t, aDrip.y );
+    head = vec3( aDrip.x, aFrom.x - 4.905 * t * t, aDrip.y );
     len = clamp( 9.81 * t * 0.03, 0.012, 0.2 );
     a = head.y > aDrip.z ? 0.95 : 0.0;
   }
   float cover;
   vec3 q;
-  gl_Position = tjStreak( head, vec3( 0.0, -1.0, 0.0 ), len, 0.0035, cover, q );
+  gl_Position = tjStreak( head, vec3( 0.0, -1.0, 0.0 ), len, aFrom.z, cover, q );
   a *= on * min( 1.0, cover * 1.6 ) * smoothstep( 0.3, 1.0, distance( q, cameraPosition ) );
   float glow;
   vColor = tjWaterLight( q, glow ) * 1.15;
@@ -213,7 +220,7 @@ ${COMMON}
 uniform vec2 uCentre;
 uniform float uRadius;
 attribute vec4 aSite; // random sites: (seed, 0, 0, 0); drip sites: (x, z, ground y, seed)
-attribute float aKind; // 0: random, 1: under a drip
+attribute float aKind; // 0: random, else under a drip: the seconds between its drops
 varying float vAlpha;
 varying float vAge;
 varying vec3 vColor;
@@ -223,7 +230,7 @@ void main() {
   float life;
   float size;
   float on;
-  if ( aKind < 0.5 ) {
+  if ( aKind < 0.1 ) {
     float seed = aSite.x;
     float P = 0.3 + 0.5 * tjHash( seed * 3.7 );
     float cyc = uTime / P + seed * 13.0;
@@ -239,7 +246,7 @@ void main() {
     if ( tjSheltered( p + vec3( 0.0, 0.01, 0.0 ) ) && p.y < 1.0 ) on = 0.0;
   } else {
     float seed = aSite.w;
-    float P = 0.9 + 1.2 * tjHash( seed * 7.13 );
+    float P = aKind;
     float cyc = uTime / P + seed;
     float k = floor( cyc );
     // time since this drip's drop landed (at P - 0.06 into its cycle, see DRIP_VERT)
@@ -251,7 +258,7 @@ void main() {
     life = 0.2;
     p = vec3( aSite.x, aSite.z + 0.005, aSite.y );
     size = 0.06;
-    on = step( tjHash( k * 1.37 + seed * 3.1 ), 0.15 + 0.85 * uAmount ) * step( 0.02, uAmount );
+    on = step( tjHash( k * 1.37 + seed * 3.1 ), uDrip ) * step( 0.02, uDrip );
   }
   float age = u / life;
   vec4 mv = viewMatrix * vec4( p, 1.0 );
@@ -336,14 +343,16 @@ function hideFromEverythingElse(o: THREE.Object3D, name: string): void {
   o.visible = false;
 }
 
-export function createRainfall(): Rainfall {
+/** `canopy`: where the trees drip (see canopyDrips.ts). */
+export function createRainfall(canopy: readonly DripSite[] = []): Rainfall {
   const rng = mulberry32(4207);
   const time = { value: 0 };
   const scale = { value: 1000 };
   const amountU = { value: 0 };
+  const dripU = { value: 0 };
   const light = { value: new THREE.Color(0.5, 0.52, 0.55) };
   const soffit = { value: 0 };
-  const common = { uTime: time, uScale: scale, uAmount: amountU, uLight: light, uSoffit: soffit };
+  const common = { uTime: time, uScale: scale, uAmount: amountU, uDrip: dripU, uLight: light, uSoffit: soffit };
 
   // ---------- Streaks ----------
   const streakGeo = quadGeometry(MAX_STREAKS);
@@ -373,18 +382,26 @@ export function createRainfall(): Rainfall {
   const streaks = new THREE.Mesh(streakGeo, streakMat);
   hideFromEverythingElse(streaks, 'Rain');
 
-  // ---------- Drips off the side eaves ----------
+  // ---------- Drips off the side eaves and out of the trees ----------
   const dripSites: number[] = [];
+  const dripFrom: number[] = [];
   for (const side of [-1, 1]) {
     for (let z = ROOF_COVER.minZ + 0.06; z < ROOF_COVER.maxZ - 0.04; z += DRIP_SPACING) {
       const x = side * DRIP_X;
       const jz = z + (rng() - 0.5) * 0.05;
       dripSites.push(x, jz, getYardSurface(x, jz).y + 0.004, rng() * 100);
+      dripFrom.push(DRIP_Y, 0.9 + 1.2 * rng(), 0.0035);
     }
+  }
+  for (const s of canopy) {
+    dripSites.push(s.x, s.z, getYardSurface(s.x, s.z).y + 0.004, rng() * 100);
+    // (leaves gather fatter drops than the metal edge)
+    dripFrom.push(s.top, s.period, 0.0045);
   }
   const dripCount = dripSites.length / 4;
   const dripGeo = quadGeometry(dripCount);
   dripGeo.setAttribute('aDrip', new THREE.InstancedBufferAttribute(new Float32Array(dripSites), 4));
+  dripGeo.setAttribute('aFrom', new THREE.InstancedBufferAttribute(new Float32Array(dripFrom), 3));
   const dripMat = new THREE.ShaderMaterial({
     vertexShader: DRIP_VERT,
     fragmentShader: STREAK_FRAG,
@@ -402,7 +419,7 @@ export function createRainfall(): Rainfall {
   const sKind = new Float32Array(nSplash);
   for (let i = 0; i < dripCount; i++) {
     sSite.set(dripSites.slice(i * 4, i * 4 + 4), i * 4);
-    sKind[i] = 1;
+    sKind[i] = dripFrom[i * 3 + 1];
   }
   for (let i = dripCount; i < nSplash; i++) sSite[i * 4] = rng() * 100;
   const splashGeo = new THREE.BufferGeometry();
@@ -488,8 +505,13 @@ export function createRainfall(): Rainfall {
     setAmount(a: number) {
       amount = THREE.MathUtils.clamp(Number.isFinite(a) ? a : 0, 0, 1);
       amountU.value = amount;
-      const show = amount > 0.002;
-      streaks.visible = drips.visible = splashes.visible = show;
+      streaks.visible = amount > 0.002;
+      splashes.visible = streaks.visible || drips.visible;
+    },
+    setDrip(a: number) {
+      dripU.value = THREE.MathUtils.clamp(Number.isFinite(a) ? a : 0, 0, 1);
+      drips.visible = dripU.value > 0.02;
+      splashes.visible = streaks.visible || drips.visible;
     },
     setDetail(fraction: number) {
       detail = THREE.MathUtils.clamp(fraction, 0.1, 1);

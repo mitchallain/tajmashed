@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { SHED } from './dimensions';
 import type { TextureBundle } from './textures';
 import { createBall, type BallBlocker, type BallController } from './ball';
-import { FALLEN_BLOOMS, type DoorState } from './yard';
+import { FALLEN_BLOOMS, underRoof, type DoorState } from './yard';
+import { pickDripSites, type DripSite } from './canopyDrips';
 import { ENV_UNIFORMS, mulberry32 } from './noise';
 import { createLawn, type GroundRect } from './grass';
 import { buildCamelliaBloom, buildFallenCamellias } from './camellia';
@@ -28,6 +29,8 @@ export interface EnvironmentController {
   leaves: BlowingLeaves;
   /** `doors`: open/closed or the eased door swing; `ballBlockers`: moving bodies the ball bounces off. */
   update: (dt: number, elapsed: number, doors?: DoorState, ballBlockers?: readonly BallBlocker[]) => void;
+  /** Where the trees over the yard drip in the rain. */
+  canopyDrips: DripSite[];
   /** Materials that show footprints in the snow (the ground). */
   snowPrintMaterials: THREE.Material[];
   /** Christmas mode's snow cover 0..1: the grass sinks into it, the distant tree line whitens. */
@@ -309,6 +312,14 @@ export async function createEnvironment(
   });
   treesGroup.add(rightTree.group);
 
+  const canopyDrips = pickDripSites(
+    [liveOak, camellia, rightTree].flatMap((t) => t.terminals.map((e) => e.pos)),
+    220,
+    { minX: -10, maxX: 10, minZ: -6, maxZ: 14 },
+    mulberry32(6120),
+    (x, z) => !underRoof(x, z)
+  );
+
   await yieldTo('Planting the tree line');
 
   // E. Background: distant broadleaf masses + tall loblolly pines
@@ -557,6 +568,7 @@ export async function createEnvironment(
     },
     trample,
     leaves,
+    canopyDrips,
     snowPrintMaterials: [lawn.groundMaterial],
     setSnowCover(amount: number) {
       const a = THREE.MathUtils.clamp(amount, 0, 1);

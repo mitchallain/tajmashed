@@ -208,7 +208,7 @@ async function boot(): Promise<void> {
     }
   });
   const xmas = createChristmasMode({ scene, lighting, environment, shed, dog, compile: () => compileForComposer(renderer, scene, camera) });
-  const rain = createRainMode({ scene, lighting, dog, compile: () => compileForComposer(renderer, scene, camera) });
+  const rain = createRainMode({ scene, lighting, dog, canopy: environment.canopyDrips, compile: () => compileForComposer(renderer, scene, camera) });
 
   // ===========================================================================
   // 2b. QUALITY: post-processing chain, resolution, shadows, LOD knobs
@@ -1412,7 +1412,7 @@ async function boot(): Promise<void> {
 
     if (sound.enabled) {
       sound.setSnow(xmas.cover);
-      sound.setRain(rain.fall);
+      sound.setRain(rain.fall, rain.drip);
       soundFrame.elapsed = elapsed;
       soundFrame.day = 1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.74);
       soundFrame.night = THREE.MathUtils.smoothstep(currentTimeVal, 0.6, 0.85);

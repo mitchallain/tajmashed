@@ -3,6 +3,7 @@ import { SHED } from '../scene/dimensions';
 import type { SurfaceKind } from '../scene/yard';
 import type { BallImpactSurface } from '../scene/ball';
 import { barkPlay, growlPlay, yawnPlay, type VocalPlay } from './vocalClips';
+import { FIRST_ROLL, ROLL_GAP, thunderRoll } from './thunder';
 import { sampleWind } from './wind';
 
 /** The pup's recorded voice (barks, yawn, growl; see vocalClips.ts), fetched on the first enable. */
@@ -52,8 +53,8 @@ export interface Soundscape {
   /** `snow`: the paw went into snow (a crunch); `wet`: onto wet ground (a splash). */
   footfall(pos: THREE.Vector3, surface: SurfaceKind, hind: boolean, speed: number, snow?: boolean, wet?: boolean): void;
   land(pos: THREE.Vector3, surface: SurfaceKind, snow?: boolean, wet?: boolean): void;
-  /** How hard it's raining 0..1 (rain mode). */
-  setRain(amount: number): void;
+  /** How hard it's raining 0..1 (rain mode), and how fast the eaves drip (also after the rain). */
+  setRain(amount: number, drip?: number): void;
   /** Snow cover 0..1 (Christmas mode). */
   setSnow(amount: number): void;
   /** The jaws snapping shut on (or just missing) a snowflake. */
@@ -101,6 +102,8 @@ const MASTER_LEVEL = 1.4;
 const EVENT_REF = 3;
 /** Peak level of a full-intensity bark at EVENT_REF (it's the loudest thing in the yard). */
 const BARK_LEVEL = 0.4;
+/** Peak gain of a roll of thunder: just over the rain. */
+const THUNDER_LEVEL = 0.3;
 /** Peak levels of the yawn and the play growl at EVENT_REF. */
 const YAWN_LEVEL = 0.12;
 const GROWL_LEVEL = 0.2;
@@ -166,6 +169,7 @@ export function createSoundscape(): Soundscape {
   let outdoor: GainNode;
   let muffle: BiquadFilterNode;
   let white: AudioBuffer;
+  let pink: AudioBuffer;
   let creak: AudioBuffer;
   let windGain: GainNode;
   let windFilter: BiquadFilterNode;
@@ -198,7 +202,10 @@ export function createSoundscape(): Soundscape {
   let stepBudget = 0;
   let snow = 0;
   let rain = 0;
+  let drip = 0;
   let dripAt = 0;
+  /** When the next roll of thunder starts (0: not raining). */
+  let thunderAt = 0;
 
   const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 
@@ -384,7 +391,7 @@ export function createSoundscape(): Soundscape {
 
     // Noise: 3 s of white noise (stereo, decorrelated channels) and a 6 s pink copy for the breeze
     white = c.createBuffer(2, rate * 3, rate);
-    const pink = c.createBuffer(2, rate * 6, rate);
+    pink = c.createBuffer(2, rate * 6, rate);
     for (let ch = 0; ch < 2; ch++) {
       const w = white.getChannelData(ch);
       for (let i = 0; i < w.length; i++) w[i] = Math.random() * 2 - 1;
@@ -655,6 +662,30 @@ export function createSoundscape(): Soundscape {
     src.start(t, v.clip.at, v.dur);
   }
 
+  /** A soft roll of thunder a long way off (see thunder.ts). */
+  function thunder(): void {
+    const c = ctx!;
+    const r = thunderRoll();
+    const t = c.currentTime + 0.05;
+    const src = c.createBufferSource();
+    src.buffer = pink;
+    src.loop = true;
+    // (slowed down: more of the noise down low)
+    src.playbackRate.value = rand(0.5, 0.7);
+    const f = c.createBiquadFilter();
+    f.type = 'lowpass';
+    f.Q.value = 0.5;
+    f.frequency.setValueAtTime(r.cutoff[0], t);
+    f.frequency.exponentialRampToValueAtTime(r.cutoff[1], t + r.dur);
+    const g = c.createGain();
+    g.gain.value = 0;
+    g.gain.setValueCurveAtTime(r.env.map((v) => v * r.level * THUNDER_LEVEL), t, r.dur);
+    // (the panner only gives it a direction: at 60 m of an 80 m reference it plays at full level)
+    src.connect(f).connect(g).connect(at([Math.cos(r.azimuth) * 60, 12, Math.sin(r.azimuth) * 60], 80));
+    src.start(t, Math.random() * 5);
+    src.stop(t + r.dur + 0.05);
+  }
+
   function tagJingle(pos: THREE.Vector3, amount: number): void {
     const t = ctx!.currentTime + 0.005;
     const dest = at(pos, EVENT_REF);
@@ -734,8 +765,8 @@ export function createSoundscape(): Soundscape {
       patterGain.gain.setTargetAtTime(rain * 0.05, now, 0.4);
       roofGain.gain.setTargetAtTime(rain * 0.07 * roofNear, now, 0.4);
       // Drips off the eaves, now and then, where they'd be heard
-      if (rain > 0.1 && now >= dripAt) {
-        dripAt = now + rand(0.08, 0.3) / rain;
+      if (drip > 0.05 && now >= dripAt) {
+        dripAt = now + rand(0.08, 0.3) / drip;
         const side = Math.random() < 0.5 ? -1 : 1;
         const dz = rand(DRIP_Z[0], DRIP_Z[1]);
         if (Math.hypot(side * DRIP_X - camPos.x, dz - camPos.z) < 12) {
@@ -746,6 +777,14 @@ export function createSoundscape(): Soundscape {
           tone(d, t, f0, f0 * rand(1.5, 2.2), rand(0.012, 0.03), 0.001, 0.04);
           noiseBurst(d, t, 'bandpass', rand(2500, 4500), 1.5, rand(0.006, 0.015), 0.001, 0.02);
         }
+      }
+
+      // Thunder: soft, far off, once in a while
+      if (rain < 0.3) thunderAt = 0;
+      else if (rain > 0.6 && thunderAt === 0) thunderAt = now + rand(FIRST_ROLL[0], FIRST_ROLL[1]);
+      else if (thunderAt > 0 && now >= thunderAt) {
+        thunder();
+        thunderAt = now + rand(ROLL_GAP[0], ROLL_GAP[1]);
       }
 
       // Birds by day (a few, in the snow; none in the rain)
@@ -886,8 +925,9 @@ export function createSoundscape(): Soundscape {
     setSnow(amount: number) {
       snow = Math.min(1, Math.max(0, Number.isFinite(amount) ? amount : 0));
     },
-    setRain(amount: number) {
+    setRain(amount: number, drips = amount) {
       rain = Math.min(1, Math.max(0, Number.isFinite(amount) ? amount : 0));
+      drip = Math.min(1, Math.max(0, Number.isFinite(drips) ? drips : 0));
     },
     snap(pos: THREE.Vector3, caught: boolean) {
       if (!ctx || !enabled || ctx.state !== 'running') return;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { DogController } from './scene/dog';
 import type { LightingController } from './scene/lighting';
+import type { DripSite } from './scene/canopyDrips';
 import { createRainfall, type Rainfall } from './scene/rainfall';
 import { POOL_LEVEL, poolDepth, rainOpenness, setRainShaders, setRainState } from './scene/rainShader';
 
@@ -12,7 +13,8 @@ import { POOL_LEVEL, poolDepth, rainOpenness, setRainShaders, setRainState } fro
 //
 // Switching on: the clouds gather over a few seconds and the rain starts once they're in; the
 // surfaces soak through in about 15 s and the puddles take a minute. Switching off: the rain stops
-// at once, the sky clears, and the yard dries over the next minute or so.
+// at once, the sky clears, the eaves and the trees drip on, and the yard dries over the next minute
+// or so.
 //
 // Like Christmas mode, the wet look lives in a variant of every lit shader (rainShader.ts), so the
 // mode costs nothing while it's off; switching compiles the variant in the background and holds
@@ -22,6 +24,8 @@ export interface RainModeDeps {
   scene: THREE.Scene;
   lighting: LightingController;
   dog: DogController;
+  /** Where the trees drip. */
+  canopy: readonly DripSite[];
   /** Compile the scene's programs in the background (see compileForComposer in main.ts). */
   compile: () => Promise<unknown>;
 }
@@ -40,6 +44,8 @@ export interface RainMode {
   readonly wet: number;
   /** How hard it's raining 0..1. */
   readonly fall: number;
+  /** How fast the eaves and the trees drip 0..1 (they go on for a minute after the rain). */
+  readonly drip: number;
   /** The rainy sky 0..1. */
   readonly weather: number;
   /** How wet the pup is 0..1. */
@@ -77,7 +83,7 @@ const SHAKE_SHEDS = 0.7;
 
 export function createRainMode(deps: RainModeDeps): RainMode {
   const { scene, lighting, dog } = deps;
-  const rainfall = createRainfall();
+  const rainfall = createRainfall(deps.canopy);
   scene.add(rainfall.streaks, rainfall.drips, rainfall.splashes, rainfall.spray);
 
   let on = false;
@@ -137,6 +143,10 @@ export function createRainMode(deps: RainModeDeps): RainMode {
     get fall() {
       return amt.fall;
     },
+    get drip() {
+      // (squared: brisk at first, then a drop here and there)
+      return Math.max(smooth(amt.fall), amt.wet * amt.wet);
+    },
     get weather() {
       return amt.weather;
     },
@@ -191,6 +201,7 @@ export function createRainMode(deps: RainModeDeps): RainMode {
       setRainState(smooth(amt.wet), smooth(amt.puddles), elapsed % 600, amt.fall, amt.coat);
 
       rainfall.setAmount(smooth(amt.fall));
+      rainfall.setDrip(mode.drip);
       if (active || on) {
         lighting.getAmbientEstimate(ambient);
         rainfall.setLight(ambient.multiplyScalar(0.8), soffit);

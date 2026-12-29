@@ -216,6 +216,12 @@ function makeGrassMaterial(exclusions: GroundRect[], lodUniforms: GrassUniforms,
         mat3 gInstT = transpose(mat3(gInst));
         vec2 windL = (gInstT * vec3(windW.x, 0.0, windW.y)).xz;
         vec2 bend = fdir * aAngle.y * 0.7 + windL * windAmt;
+        // Rain mode: wet blades hang over under the weight of the water, and stir less
+        #ifdef TJ_RAIN
+        float gWet = tjRain.x * (0.55 + 0.45 * aRoot.w);
+        bend += fdir * 0.55 * gWet - windL * windAmt * 0.4 * gWet;
+        gH *= 1.0 - 0.14 * gWet;
+        #endif
         float bt = gT * gT;
 
         vec3 gPos = vec3(gRoot.x, 0.0, gRoot.y);
