@@ -16,6 +16,7 @@
   - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off
   - [x] Warm light from the doorway and window on the snow, and on the lawn on any night; the doors shade it as they swing (`54950d4`)
+  - [x] Tuck, the ball and the snowman cast shadows in that light (`121135a`)
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)
   - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)

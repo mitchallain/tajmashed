@@ -3,6 +3,60 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 2, session 8/10 (session 38) — 2026-12-29 — the lit shed shines into the yard
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
+`foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts` or this file whole, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
+
+**Commits this session:** `54950d4` room light in the yard, plus this docs commit. Earlier in this loop: `c8decca`,
+`3f46011` seasons, `ddb75b2` portraits, `a5c0881` small-screen UI, `db4c8c8` shed acoustics, `e007f00` door leak,
+`f925863` refined stills. (`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done:** the interior bulb used to stop at its 4.4 m cutoff, so almost nothing reached the lawn. Now, on any night (not
+only in the snow), all in `src/scene/interiorLightMask.ts`:
+- The bulb carries on outside (`tjBulbThrough`, fading out at 9–14 m) as crisp patches through the doorway, the four
+  window panes and the closed doors' top lites. Each door leaf casts its real shadow, so the beam widens as the doors swing.
+- The lit room is a soft area light in the doorway and window (`tjRoomGlow`), less what the open leaves hide. Knob:
+  `ROOM_RADIANCE`.
+- Snowflakes and kicked-up snow light up in it (`roomSpillGlsl`, `tjRoomSpill` in `snowfall.ts`). Raindrops don't yet.
+- `maskState[2]` is the room's radiance (`setInteriorLightGlow`, set with the bulb's intensity); below 0.03, as by day, the
+  soft part is skipped. The bulb's colour, place and falloff are `INTERIOR_LIGHT`; **the shed's light must keep using it**.
+
+**Checked:** 136/136 tests (new: `tests/interiorLight.test.ts`, which fails if a three update moves a shader hook), `tsc`,
+build. In headless Chrome on High, before / after: day and dusk unchanged (mean difference under 0.5 of 255); night, rain,
+from inside, doors shut. After only: five fixed door positions, Christmas night. No GL errors on High or Low.
+**Not checked:** GPU cost (the timer swung between 3.3 and 5.4 ms with the change, 4.8 and 14 ms without, so it only rules
+out a big jump); the Low pictures weren't looked at; a real laptop; the user's opinion of the brightness.
+**Seen, not fixed:** only the door leaves block this light, so the ball, the pup and the snowman cast no shadow in it.
+
+**Next, in the recommended order:**
+1. Shadows in the room light: a few spheres (ball, pup, snowman) tested against the ray to the bulb in `tjBulbThrough`,
+   through a second shared uniform next to `maskState`.
+2. A butterfly / dragonfly on sunny afternoons, as its own module like `fireflies.ts` (off in rain, snow and at night;
+   avoid the shed). The pup watching it touches the dog modules, so leave that for item 6.
+3. Refined stills from inside the shed, and with the CPU / GPU throttled to exercise the time limit.
+4. AO polish: session 23 in the archive (the baseboard and mat edges still show small dark teeth in close-ups).
+5. The user needs to listen to session 35's audio: `M`, Interior view, doors open and shut, rain on. Knobs:
+   `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`. Same time: the bark item and thunder (session 24).
+6. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
+   breath vapour, snow on his back). When he can walk inside, give the floor its own paw-step sound (`footfall`).
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart.
+
+**Scratch tooling:** `/tmp/tj38/`: `gen.py` writes `b.json` (day, night, side, inside, rain, doors, dusk), `gen3.py`
+`m.json` (fixed door positions), `sheet.py` compares `base/` and `new/`. Run with
+`OUT=/tmp/tj38/new PORT=96xx LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`.
+5180 was serving. **5181 is taken by another program**: use another port (5197 worked) for the A/B worktree, and check
+that it serves the page first. Importing a module in the page can give a second copy: change shared uniforms through
+`__tj.renderer.properties.get(material).uniforms`.
+
 ### Loop 2, session 7/10 (session 37) — 2026-12-29 — refined stills in photo mode
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
