@@ -86,10 +86,11 @@ at `e17e1c8`; "Proposal" marks my suggestions, which the user hasn't seen.
   also lets the ball roll back there.
 - The grass-press / snow-print field (`trample.ts`) covers x −7.6…8.4, z −5.0…11.0. Beyond it stamps are dropped, so
   **no paw prints in snow at the fence** unless it's enlarged (`SIZE` 16 at 512 / 1024 texels: bigger = blurrier prints).
-- **Tree trunks out there aren't in the collision model** (nobody could reach them): Trunk A of the hero pecan stands right
-  in the back strip at (−0.25, −5.25), radius 0.34 (`createHeroPecan`, `trees.ts`), leaving ~0.8 m to the fence; the live oak at
-  (−8.6, −5.4), radius 0.5, is outside x −6.8. Add the pecan as a circle in `yard.ts` (collision *and*
-  `routerObstacles`) before he walks there.
+- **Tree trunks out there aren't in the collision model** (nobody could reach them): the hero pecan's two trunks stand right
+  in the back strip (`createHeroPecan`, `trees.ts`): A at (−0.25, −5.25), radius 0.34, and B at (0.85, −5.4), radius 0.31. That
+  leaves ~0.8 m and ~0.7 m to the fence, and ~0.45 m between them, about his body's width (`DOG_RADIUS` 0.22): treat them as
+  one obstacle. The live oak at (−8.6, −5.4), radius 0.5, is outside x −6.8. Add the pecan in `yard.ts` (collision
+  *and* `routerObstacles`) before he walks there; the simplest patrols keep to x > 1.6 or x < −1.
 - Routes from his spot by the steps, doors open: 8.7 m to (3, −4.38), 13.5 m to (−4, −4.38), 10.3 m to (3, −6.0). A stroll walks
   0.5–0.8 m/s and **`WANDERING` cuts each leg at `legTime > 14`** and starts sniffing wherever he is, so long legs need
   via-points, a faster pace or a limit scaled to the distance.
