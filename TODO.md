@@ -2,6 +2,8 @@
 
 - [ ] need barking sound effects timed with bark animation
 - [ ] need to refine the interior slightly
+  - Done: daylight falls off from the doorway and windows, floor plank seams fixed, camera lowered to show the floor, brown pegboard, cozy props (below)
+  - Left: the older furnishings are still plain boxes (toolbox, tote, shelf bins, hand tools, ladder); grainy AO along the room's corners and window casings
 
 ## Feature Ideas
 
@@ -11,9 +13,10 @@
   - Fetch and door handoff: dart out for a thrown ball and return inside; doors wait for him to trot back out before closing
   - Update `pupFollowCam.ts` to frame him cleanly through the open doorway when indoors
 - [ ] Cozy / lived-in interior refinements
-  - Woven mat or dog bed just inside the doorway (plus optional water bowl or toy basket)
+  - [x] Woven mat inside the doorway, dog bed in the afternoon sun patch, water bowl (`src/scene/interiorProps.ts`)
   - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
-  - Small lived-in workbench details (e.g. coiled cord, garden gloves) and cleaner inner window/door shading
+  - [x] Coiled cord and work gloves
+  - Cleaner inner window/door shading (grainy half-res AO)
 - [ ] Golden-hour light shafts through the open doorway and windows, dusty interior (High / Ultra only)
 - [ ] Path-traced stills in photo mode (progressive refinement, e.g. `three-gpu-pathtracer`; needs the procedural materials mapped)
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed

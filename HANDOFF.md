@@ -5,7 +5,56 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 1/10 (session 21) — 2026-12-28 — camellia blooms
+### Loop session 2/10 (session 22) — 2026-12-28 — shed interior, first half
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits so far:** `7c112f0` camellias, `8c1c554` session 20's dog work (movement **still not
+reviewed by the user**; revertible on its own), `4db1860` docs, `c01a5ea` interior (this session).
+
+**Done (`c01a5ea`):**
+- `src/scene/interiorProps.ts` (pure, `tests/interiorProps.test.ts`): dog bed, doormat, water bowl,
+  coiled extension cord, leather gloves. World-space parts with vertex colours and two finishes
+  (`matte`, `satin`), merged by `mergeStaticMeshes` into one draw each. Add new props there: every
+  part needs exactly position / normal / uv / color plus an index. `DOG_BED` (with `padY`) and
+  `DOOR_MAT` are exported for the pup's indoor visits; the bed sits where the afternoon sun lands.
+- `interiorLightMask.ts`: `tjIndoorSky` now returns a **vec3** and varies across the room: an even,
+  slightly warm bounce (`INDOOR_BOUNCE` 0.78) plus a form-factor term from the doorway, window and
+  transom (`INDOOR_DIRECT` 2.6). It used to be one flat value. Both scale with the door opening as
+  before. The room test now also runs with the doors open.
+- Floor texture: planks changed tone mid-board at the tile edge; each row now has two joints and
+  the plank crossing the edge matches on both sides.
+- Pegboard is brown hardboard (it read as a black hole), the right-wall shelves moved 30 cm forward
+  to clear the ladder, and the interior camera aims lower (target y 1.78 → 1.24).
+
+**Checked:** 92/92 tests, `tsc` clean, build clean; headless captures at High (day, night, inside
+looking out, front view with the doors shut) and Low; rain and Christmas shader variants compile with
+no GL errors. GPU at High against `4db1860` (two runs each): front 1.165 / 1.153 → 1.135 / 1.140 ms,
+interior 0.811 / 0.811 → 0.841 / 0.829 ms. Not looked at: Medium / Ultra, and rain or Christmas
+pictures of the interior.
+
+**Next, in the recommended order:**
+1. Second half of the interior: rebuild the box-shaped furnishings in section 9 of `shed.ts` as parts
+   in `interiorProps.ts` (toolbox with lid and latches, tapered bins with lids and labels, real
+   outlines for the hammer / wrenches / saw, pegboard holes, shelf brackets, a properly splayed
+   ladder). The empty left wall could take a broom, rake and Tuck's leash on a peg rail.
+   Vertex colours would also cut the draws (toolbox, tote, bins and screwdrivers are separate
+   materials now).
+2. Grainy AO at the room's corners and window casings: `createBilateralBlendMaterial` in
+   `quality.ts` weights by depth only, so two walls meeting at a corner blend together. Weighting by
+   normal too is the idea to try (untested). Compare against `ambientOcclusion: 'full'` first.
+3. Rain, the rest: drops on the window glass, canopy drips, soft distant thunder.
+4. Golden-hour light shafts (High / Ultra).
+5. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item needs the user
+   to listen.
+
+**Scratch tooling:** `/tmp/tj22/` (`int.json`, `v1.json` interior step files for `/tmp/tjnew/run.mjs`,
+`grid.py` contact sheets, `base/` captures from before this session).
+
+### Loop session 1/10 (session 21) — 2026-12-28 — camellia blooms (superseded "Next" list above)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
@@ -1584,6 +1633,7 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
   lights.
 - `src/scene/interiorLightMask.ts`: keeps the interior light inside the shell and dims skylight
   indoors with the doors shut.
+- `src/scene/interiorProps.ts`: dog bed, doormat, bowl, cord and gloves (pure geometry, vertex colours).
 - `src/scene/merge.ts`: static mesh merging.
 - `src/scene/textures.ts`: procedural canvas textures.
 - `src/scene/lighting.ts`: sky, PMREM IBL, sun / moon / dusk.
@@ -1629,6 +1679,8 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## 8. History (newest first)
 
+- **2026-12-28, session 22 (loop 2/10, `c01a5ea`):** cozy interior props, daylight falloff indoors, floor
+  seam fix. See §1.
 - **2026-12-28, session 21 (loop 1/10):** camellia blooms rebuilt from the December photo
   (`src/scene/camellia.ts`). See §1.
 - **2026-12-28, session 20 (`8c1c554`, movement not yet reviewed):** Tuck's likeness, guard hairs and GTAO mask; revised
@@ -1771,4 +1823,4 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## Next Session Prompt
 
-In the loop: read §1 "Loop session 1/10", check `git status -sb`, and take the next item in its list. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, (`8c1c554`).
+In the loop: read §1 "Loop session 2/10", check `git status -sb`, and take the next item in its list. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, (`8c1c554`).
