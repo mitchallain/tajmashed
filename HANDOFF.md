@@ -11,15 +11,12 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
 `75933e5d9cf52cd89de6e404bb718e42b402cd8f`.
 
-**Session 20's dog work is still uncommitted and awaiting the user's review.** The loop left it
-alone and didn't commit it. Files: `docs/ball-fetch-and-gaits.md`, `src/quality.ts`,
-`src/scene/{dog,dogBehavior,dogGait,yard}.ts`, `tests/{dogBehavior,dogGait}.test.ts`, untracked
-`src/scene/dogHair.ts` and `tests/dogHair.test.ts`. Until the user approves it:
-- Pick TODO items that don't touch those files, and stage files by name (never `git add -A` or
-  `commit -a`). `LOOP.md` is untracked too; leave it.
-- This file and `TODO.md` are committed whole, so the session 20 notes below describe code that
-  is not on `origin/master` yet.
-- Check the committed state on its own in a temporary worktree (§5 "A/B against a commit").
+**Session 20's dog work is committed as `8c1c554`, but the user has not reviewed the revised
+movement.** The loop's post-session check asked for it to be committed. It is a separate commit, so
+`git revert 8c1c554` undoes it without touching the camellias (`7c112f0`). Not deployed. The session
+20 notes below that call it local or uncommitted, or say to ask before committing, predate this.
+- The dog files are no longer held, but keep new dog work in separate commits so the review and
+  any revert stay simple. Stage by name; `LOOP.md` is untracked, leave it.
 
 **Done:** the yard's flowers (`src/scene/camellia.ts`, pure and tested in `tests/camellia.test.ts`).
 - The full-size IMG_3781 shows crimson, crumpled *Camellia japonica* blooms low in the turf with
@@ -34,12 +31,12 @@ alone and didn't commit it. Files: `docs/ball-fetch-and-gaits.md`, `src/quality.
 - Checked: 89/89 tests in the working tree, `tsc` clean, headless captures at High (ten close-ups, the shrub,
   rain, snow, front view), clean console. Low / Medium and GPU cost were not compared.
 
-**Next, in the recommended order (none needs the held files):**
+**Next, in the recommended order:**
 1. "Refine the interior slightly" with the cozy interior details: mat or dog bed, coiled cord,
    gloves, inner window / door shading (`shed.ts`; keep the pup's indoor visits for later).
 2. Rain, the rest: drops on the window glass, canopy drips, soft distant thunder.
-3. Golden-hour light shafts (High / Ultra). This may need `quality.ts`, which is held.
-4. Blocked on the session 20 review: sheltering inside, whistle, tug, breath vapour, snow on his
+3. Golden-hour light shafts (High / Ultra).
+4. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug, breath vapour, snow on his
    back, and anything else in the dog modules. The bark item needs the user to listen.
 
 ### Session 20 — 2026-12-28 — Tuck's coat and movement (local, awaiting review)
@@ -1634,7 +1631,7 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 - **2026-12-28, session 21 (loop 1/10):** camellia blooms rebuilt from the December photo
   (`src/scene/camellia.ts`). See §1.
-- **2026-12-28, session 20 (uncommitted):** Tuck's likeness, guard hairs and GTAO mask; revised
+- **2026-12-28, session 20 (`8c1c554`, movement not yet reviewed):** Tuck's likeness, guard hairs and GTAO mask; revised
   movement after user feedback (variable stair approaches, no random hops, slower sprint). See §1
   for state and pending review; §5 for captures and simulations.
 - **2026-12-28, before session 20 (`75933e5`, on `origin/master`):** calmer wind and canopy
@@ -1774,4 +1771,4 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## Next Session Prompt
 
-In the loop: read §1 "Loop session 1/10", check `git status -sb`, and take the next item in its list without touching the held session 20 files. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, and whether to commit that work.
+In the loop: read §1 "Loop session 1/10", check `git status -sb`, and take the next item in its list. With the user present: first ask how session 20's slower runs, removal of random hops and new stair approaches look in the local front view, (`8c1c554`).
