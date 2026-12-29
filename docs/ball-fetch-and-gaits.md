@@ -81,7 +81,7 @@ Paw sounds use `getPawSurface(x, z, shed.doorSwing)` for both pad contacts and h
 The projecting sill wins over the tread only at full swing. The sill has a short bright tap,
 the click-vinyl a lower hollow knock and claw ticks, the woven mat a soft scuff. All use the
 usual position-based room acoustics; the roof keeps the contacts dry even in rain or snow.
-Checked with staged contacts; not yet listened to on a live shed visit.
+Listened to on a live shed visit (user, session 53): good.
 
 `gait.setShedFooting(true)` lets the paws land on that footing (off by default,
 when the gait is unchanged; `dog.ts` turns it on during a shed visit). `placePawInShed` keeps each landing spot out of the
@@ -106,9 +106,20 @@ flared leaves even where there's no tread. Closed or moving doors keep the shot 
 planner prefers the usual 28° lens but can go wider to fit a profile between walls on a tall
 screen. These shots have been checked with staged positions, not a live crossing.
 
-### Shed visit (`SHED_VISIT`, started by hand only)
+### Shed visit (`SHED_VISIT`)
 
-`startActivity('shed')`, from rest with the doors fully open; the idle scheduler never picks it.
+Needs the doors fully open. He goes by himself when the idle activities are on (or by hand:
+`startActivity('shed')`, from rest):
+
+- Dry: one of the idle choices (weight 1.2 against 3 for a stroll), 14-24 s, longer lying down or napping.
+- Rain: 2.5 s after coming to rest, and at the end of any walk home (`headIn`, set in `beginReturn`),
+  so also straight after a fetch, without the shake and sit beside the steps. Stays 70-120 s and sleeps
+  (`visitSleepAfter`), then a short outing (`startIdleActivity(ball, true)`), and in again.
+- Snow: after a fetch, after half his other outings, and a likelier idle choice; stays 45-95 s.
+- The weather turning while he's inside lengthens or shortens the stay (`weatherTurned`). A walk to the
+  steps that fails sets `shedWait`, 20 s before he tries again.
+- Coats dry in 60 s inside against 180 s under the eaves (`wetCoat.ts`), snow melts in 50 s against 150 s.
+
 Phases: `go` (round to the gap between the leaves) → `climb` / `up` (hop to the low step, then the
 top one) → `face` → `in` (straight to `DOOR_MAT` at 0.3 m/s) → `rest` (sits looking out, can be petted)
 → `turn` → `out` → `off` (hops down between the leaves). `shedFooting` is on from `face` to `out`;

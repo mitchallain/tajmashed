@@ -1,23 +1,5 @@
-## Open Todos
-
-- [ ] need barking sound effects timed with bark animation
-
 ## Feature Ideas
 
-- [ ] Tuck sheltering *inside* the shed during rain or snow when the doors are open
-  - [x] Walkable floor and open doorway in `yard.ts`, with sill and mat heights and clearance around the workbench, ladder, bed and bowl (`99851e3`; geometry only)
-  - [x] Paw placement over the sill, planks and mat (`9fc32d7`; `setShedFooting`, opt-in, scripted walks only, not used by the AI yet)
-  - [x] Climb the steps, walk in, sit on the mat looking out, and come back out; doors wait for him (`SHED_VISIT`, started from `?debug` only until the movement review)
-  - [x] Shake off on the mat when wet, and lie down there on longer stays
-  - Dry faster indoors, curl up asleep inside, and go in by himself in rain or snow
-  - [x] Dart out for a thrown ball: he springs over the sill, off the mat in ~1.5 s
-  - Return inside after the fetch
-  - [x] Pup follow camera frames him through the fully open doorway from outside (`8d8ec58`; tested with staged positions)
-- [ ] Cozy / lived-in interior refinements
-  - [x] Woven mat inside the doorway, dog bed in the afternoon sun patch, water bowl (`src/scene/interiorProps.ts`)
-  - Occasional sunny-day indoor visits when doors are open (quick sniff or nap in a doorway sunbeam)
-  - [x] Coiled cord and work gloves
-  - [x] Cleaner shading in the corners and round the props (`c476363`)
 - [ ] More dog behaviours & interactions
   - [x] Whistle for Tuck (`W` or the toolbar whistle): ears perk, head tilt, bark, trots over for pets or brings the ball (`f0825d5`)
   - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
@@ -26,15 +8,32 @@
   - Peeking around the doorframe when the doors crack open
   - [x] Chasing falling camellia petals in winter and spring (`259e5df`)
   - Sniffing along the fence
-- [ ] Audio pass & indoor acoustics — tune recorded barks, rain/snow ambience, paw steps, and door creak; muffle/warm the soundscape when `cam=interior` or when Tuck barks/shakes inside the shed
-  - [x] Yard muffled and warmer from inside, opening up towards the doorway; a small-room echo; doors and roof clear from inside (`db4c8c8`)
-  - [x] Quieter birds and rain, louder door creak, softer claw ticks (`db4c8c8`)
-  - [ ] Listen to it all (levels were only measured), including the barks
-  - [x] Paw and landing sounds for vinyl, mat and sill (`8785438`; staged contacts only)
-  - [ ] Check the sounds on the actual crossing once he can walk inside
 
 ## Closed Todos
 
+- [x] Cozy / lived-in interior refinements
+  - [x] Woven mat inside the doorway, dog bed in the afternoon sun patch, water bowl (`src/scene/interiorProps.ts`)
+  - [x] Occasional visits on dry days when the doors are open, sometimes with a nap on the mat (`87cf608`)
+  - [x] Coiled cord and work gloves
+  - [x] Cleaner shading in the corners and round the props (`c476363`)
+- [x] Tuck sheltering *inside* the shed during rain or snow when the doors are open
+  - [x] Walkable floor and open doorway in `yard.ts`, with sill and mat heights and clearance around the workbench, ladder, bed and bowl (`99851e3`; geometry only)
+  - [x] Paw placement over the sill, planks and mat (`9fc32d7`; `setShedFooting`, shed visits only)
+  - [x] Climb the steps, walk in, sit on the mat looking out, and come back out; doors wait for him (`SHED_VISIT`)
+  - [x] Shake off on the mat when wet, and lie down there on longer stays
+  - [x] Goes in by himself in rain or snow and falls asleep on the mat (`87cf608`); dries faster indoors (`52ae523`)
+  - [x] Dart out for a thrown ball: he springs over the sill, off the mat in ~1.5 s
+  - [x] Goes straight back in after a fetch in the rain or snow (`87cf608`)
+  - [x] Pup follow camera frames him through the fully open doorway from outside (`8d8ec58`; tested with staged positions)
+- [x] Audio pass & indoor acoustics — tune recorded barks, rain/snow ambience, paw steps, and door creak; muffle/warm the soundscape when `cam=interior` or when Tuck barks/shakes inside the shed
+  - [x] Yard muffled and warmer from inside, opening up towards the doorway; a small-room echo; doors and roof clear from inside (`db4c8c8`)
+  - [x] Quieter birds and rain, louder door creak, softer claw ticks (`db4c8c8`)
+  - [x] Listened to it all, including the barks: all good
+  - [x] Paw and landing sounds for vinyl, mat and sill (`8785438`)
+  - [x] Sounds checked on the actual crossing: good
+- [x] need barking sound effects timed with bark animation
+  - Recorded barks (`9634205`, then real clips); confirmed by ear
+- [x] Tuck's hind paws re-stepping forever when he stands facing the doors on the top step (`5c25b56`)
 - [x] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off
   - [x] Breath vapor in Christmas mode: slow at rest, quick after a run, a burst with each bark (`6241456`)
   - [x] Snow gathers on his back while he's out in it, and flies off when he shakes at home (`adc34fd`)

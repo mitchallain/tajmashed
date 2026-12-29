@@ -3,6 +3,69 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 3, session 12/20 (session 52) — 2026-12-29 — quicker way out, shaking off and lying down in the shed
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens),
+`main.ts`, `environment.ts`, `trees.ts`, `dog.ts`, `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`,
+`TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
+
+**Commits:** started session 12 at `52f9721`; `601faaa` (behaviour, tests, docs) plus this handoff / TODO commit.
+Earlier this loop: `9836a5f` shed visit, `9fc32d7` shed footing, `6241456` breath, `13cb854` hat fix,
+`adc34fd` snowy coat, `f0825d5` whistle, `259e5df` petals, `ac6aad6` watching a butterfly, `99851e3` indoor walk
+geometry, `8d8ec58` doorway camera, `8785438` paw sounds, `4c26506` indoor portraits. No deploy.
+The loop's time budget ran out in this session.
+
+**Done, all inside `SHED_VISIT` (still started by hand only: `__tj.fetch.startActivity('shed')`, `?debug`, doors
+fully open).** Details in `docs/ball-fetch-and-gaits.md`, "Shed visit".
+- Phase `leap`: a ball or whistle sets `visitRush`; from the mat he springs to the top step, then hops off.
+  Chasing 1.5 s after a throw, sitting or lying (was ~5 s). Doors closing and an ordinary end still walk out.
+- Phase `shake`: once per visit on the mat, if the coat is over `WET_SHAKE`; a ball breaks it off.
+- Lying down on ~60 % of visits. `cmd.sitWeight` is led by `0.52 * exp(-2.4 t)` so sit + lie stay near 1 in the
+  gait; if the easing rates in `dogGait.ts` change (5/s, 2.4/s), change it too.
+- Shed footing must stay off for `leap` as for the other hops: its eased ground height would lag the body.
+
+**Checked:** 203/203 tests (5 new in `tests/shedVisit.test.ts`), strict `tsc`, `npm run build` (usual chunk warning).
+Chrome, High, stills: a whole visit through the Pup camera in the afternoon and on a rainy night, framed well
+throughout; the shake in rain with drops flying; sit to lie; the leap from crouch to above the sill, clear of
+the sill and leaf.
+**Not checked:** motion (stills only); the leap's touchdown on the step (the stills stop just before it);
+snow flying off in the shed (his coat only held 0.07, too little to shake); sounds by ear; Low quality; phones.
+
+**Known limits:** called while still walking in, he goes on to the mat first, then turns and leaps. While the
+doors wait for him the button already says "Open doors".
+
+**Next recommended unit:** stills of the touchdown on the step (`/tmp/tj52/mk.py` writes the steps files; its
+`__slow(f)` slows the page clock, which makes fast moves easy to catch; use more shots than 8) and a snowy shake
+(`setInterval(()=>__tj.dog.setCoatSnow(1),50)` before he goes in). Then drying faster indoors, and going back
+in after a fetch. Independent fallback: close-up AO teeth on mat and baseboard (archive session 23).
+
+**Still outstanding:**
+1. User review of session 20's dog movement (`8c1c554`), and listening to session 35's audio
+   (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`),
+   the barks timed with the animation, and thunder (session 24). Don't mark these reviewed.
+2. After that review: let the AI choose the visit (rain, snow, sunny days: add `'shed'` to
+   `startIdleActivity`), tug, fence sniffing, optionally stalking. Keep movement changes in separate commits.
+   Fence runs at z −6.4, x 11.5 are beyond `YARD_BOUNDS`.
+3. Live, older: standing on the top step facing the doors, his hind paws re-step forever (session 50 in the
+   archive has the cause and a one-line fix; it changes live movement, so it waits for the review).
+4. Session 42's snowy coat: shake and build-up not judged in motion; `COAT_FILL` in `snowCoat.ts` may be low.
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart.
+
+**Scratch tooling:** run step files with
+`OUT=/tmp/tj53 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=interior&hud=hidden&attract=off&quality=high" <steps>`
+(make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
+`nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. `cam=interior` opens the doors by itself. The tool call
+times out at 120 s: run longer step files with `setsid nohup … &` and poll the log. **5181 is taken by another program.** Don't read a picture in the
+same batch of tool calls that makes it.
+
 ### Loop 3, session 11/20 (session 51) — 2026-12-29 — a scripted visit to the shed
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
