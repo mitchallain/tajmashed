@@ -3,6 +3,67 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 3, session 4/20 (session 44) — 2026-12-29 — falling camellia petals
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45k tokens),
+`main.ts`, `environment.ts`, `trees.ts`, `dog.ts`, `foliage.ts`, `lighting.ts`, `snowfall.ts`, `interiorLightMask.ts`,
+`TODO.md` (grep `- [ ]`) or this file whole, don't grep "bark" in `src`, and don't `ls /tmp/tj*`.
+**Reading §1 is enough to start** (§1b–§5 are long; grep them when needed).
+
+**Commits:** started session 4 at `c34b80e`; `259e5df` petals + tests, plus this docs commit. Earlier in this loop:
+`6241456` breath, `13cb854` hat fix, `adc34fd` snow on his back, `f0825d5` whistle. No deploy.
+(`8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done: falling camellia petals** (TODO, More dog behaviours). In winter and especially spring, a gust
+can dislodge a loose outer petal instead of a dead oak leaf. `environment.ts` saves the positions of four
+yard-facing flowers. A petal (`camellia.ts`) glides from one toward the far edge of `FALLEN_BLOOMS`.
+The shrub is behind the camera; earlier tests aiming for the whole drift lost the chase off the bottom
+of the frame. The petal only becomes a target below 2.1 m. Same snapshot, gusts, pounce / pin and
+automatic spawn switch as oak leaves (`blowingLeaves.ts`), no gait or behaviour changes. As with
+leaves, rain and Christmas stop new releases but don't remove one in flight; fall hides it with the flowers.
+
+**Checked:** 165/165 tests (3 new, including a real petal through `LEAF_CHASE`), strict unused checks
+(`npx tsc --noEmit --noUnusedLocals --noUnusedParameters`), build (usual chunk warning), diff check.
+Headless Chrome High front, `?debug&idle=on&season=spring`, `__tj.fetch.dropPetal()`: notice → chase →
+inspect on screen, tiny red petal (about 5 px) pinned at x −1.96, z 5.64. Also season / rain / Christmas
+switches, GL error 0. Debug drops work even with idle off but he won't chase then; use
+`__tj.fetch.setIdle(true)`. Steps / shots in `/tmp/tj44` (front.json, f6.png, f8.png, f10.png, switch.json).
+Not checked on a phone.
+
+**Next unit: Tuck watching a butterfly** (TODO, More dog behaviours). Do just the watching, no
+stalking / locomotion changes before the movement review. Use the existing head-look / ears while
+resting, yield to the ball, pointer, petting and the whistle, and don't interrupt naps. See
+`src/scene/butterflies.ts` (`flight.flyers`), `main.ts` (`butterflies.update`, `dog.setLeaf`), and
+grep the attention / gaze priorities in `dogBehavior.ts`. Test a nearby flyer and the priorities;
+check seasons, time of day, weather, idle off. No human gate on reusing the existing expressions.
+
+**After that:**
+1. **The user's review:** session 20's dog movement (`8c1c554`), and listening to session 35's audio
+   (`M`, Interior view, doors open and shut, rain on; knobs `roomWet`, `YARD_WET`, `BIRD_LEVEL`, `RAIN_*`),
+   the barks timed with the animation, and thunder (session 24).
+2. After the movement review: sheltering inside, tug, stalking, fence sniffing. Fence runs are at
+   z −6.4, x 11.5 (`environment.ts`), beyond `YARD_BOUNDS` (minZ −4.6, maxX 7.6), so don't just add
+   sniff spots there. When he can walk inside, give the floor its own paw-step sound (`footfall`).
+3. Also without the user: refined stills from inside the shed, and with the CPU / GPU throttled to
+   exercise the time limit; AO teeth on the baseboard and mat edges (session 23); a dragonfly in spring and fall.
+
+**Open from session 42 (snow on his back):** the shake and the build-up weren't judged by eye in motion, nor GPU time measured. How often
+ordinary play gets the coat past 0.6 (where he shakes at home) is unknown; if too rarely, lower `COAT_FILL` in `snowCoat.ts`.
+
+**Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
+`scenery` string in `main.ts`, or the still won't restart.
+
+**Scratch tooling:** run step files with
+`OUT=/tmp/tj45 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=front&hud=hidden&attract=off&quality=high" <steps>`
+(make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
+`nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. **5181 is taken by another program.** Don't read a picture in the
+same batch of tool calls that makes it.
+
 ### Loop 3, session 3/20 (session 43) — 2026-12-29 — whistle for Tuck
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
