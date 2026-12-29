@@ -57,6 +57,24 @@ describe('canine gait biomechanics and analytical IK', () => {
     assert.ok(mid.z < (root.z + end.z) * 0.5); // elbow bends backward
   });
 
+  it('stands still on the top step whichever way he faces', () => {
+    for (let k = 0; k < 8; k++) {
+      const yaw = (k * Math.PI) / 4;
+      const skel = createDogSkeleton();
+      const engine = createDogGaitEngine();
+      const root = new THREE.Vector3(STEP_POS.x, STEP_POS.y, STEP_POS.z);
+      engine.resetFeetToWorld(root, 0);
+      let lifted = 0;
+      for (let i = 0; i < 360; i++) {
+        // Turn on the spot for a second, then stand for five
+        const turn = Math.min(i / 60, 1);
+        const diag = engine.update(1 / 60, i / 60, root, yaw * turn, baseCmd({ yawRate: turn < 1 ? yaw : 0 }), skel);
+        if (i >= 180 && diag.groundedFeet.some((g) => !g)) lifted++;
+      }
+      assert.equal(lifted, 0, `still stepping, facing ${yaw.toFixed(2)}`);
+    }
+  });
+
   it('locks planted paws during walk stance (minimal foot sliding) and lands jumps accurately', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();

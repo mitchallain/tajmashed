@@ -1514,7 +1514,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             swingS = stepIdleSwing(leg, dt);
           } else if (poseW < 0.05) {
             toWorld(neutral[c], tmp);
-            if (shedFooting) groundStep(tmp); // (don't keep stepping toward a spot off the tread)
+            groundStep(tmp); // (where the step would land: don't keep stepping toward a spot off the tread)
             const stretched = Math.hypot(tmp.x - leg.plant.x, tmp.z - leg.plant.z) > 0.045;
             // One leg at a time, or a diagonal pair ([LH, LF, RH, RF]: 0+3, 1+2)
             let blocked = false;
