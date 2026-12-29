@@ -48,7 +48,8 @@ function subtractInterval(intervals: Interval[], cutA: number, cutB: number): In
 function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
   obj.traverse((child) => {
     if (child instanceof THREE.Mesh) {
-      child.castShadow = cast;
+      // Sunlight passes through window glass (the sashes and muntins around it still cast)
+      child.castShadow = cast && !(child.material as THREE.Material).transparent;
       child.receiveShadow = receive;
     }
   });
@@ -1854,23 +1855,6 @@ export function createShed(textures: TextureBundle): ShedController {
 
   group.add(interiorGroup);
 
-  // Interior props get interior-only material clones, which identify the merged interior meshes
-  // below. (The sky IBL is dimmed indoors by the shader patch in interiorLightMask.ts: a
-  // per-material envMapIntensity is overridden by scene.environmentIntensity.)
-  const interiorMatCache = new Map<THREE.Material, THREE.Material>();
-  interiorGroup.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    const src = o.material as THREE.Material;
-    // The bulb's emissive is animated through interiorBulbMat, so it must stay the same instance
-    if (src === interiorBulbMat) return;
-    let m = interiorMatCache.get(src);
-    if (!m) {
-      m = src.clone();
-      interiorMatCache.set(src, m);
-    }
-    o.material = m;
-  });
-
   // =========================================================================
   // 9b. DRAW-CALL REDUCTION: collapse the ~430 static boards/trims/hardware meshes into one
   //     mesh per material. Each door leaf is merged inside its own swinging pivot.
@@ -1880,24 +1864,6 @@ export function createShed(textures: TextureBundle): ShedController {
   mergeStaticMeshes(group, { skip: [leftDoorPivot, rightDoorPivot] });
   // Merged door meshes keep userData.interactive = 'door'; raycast the pivots recursively.
   doorHitTargets.push(leftDoorPivot, rightDoorPivot);
-
-  // Interior props only receive sun through the doorway (walls, roof and window glass all cast
-  // shadows), so they only need to be in the shadow pass while the doors are (partly) open.
-  // Interior materials are interior-only clones, so they also identify the merged interior meshes.
-  const interiorMats = new Set<THREE.Material>([...interiorMatCache.values(), interiorBulbMat]);
-  const interiorCasters: THREE.Mesh[] = [];
-  group.traverse((o) => {
-    if (o instanceof THREE.Mesh && o.castShadow && interiorMats.has(o.material as THREE.Material)) {
-      interiorCasters.push(o);
-    }
-  });
-  let interiorCastShadow = true;
-  const setInteriorCastShadow = (cast: boolean): void => {
-    if (cast === interiorCastShadow) return;
-    interiorCastShadow = cast;
-    for (const mesh of interiorCasters) mesh.castShadow = cast;
-  };
-  setInteriorCastShadow(false);
 
   // =========================================================================
   // 10. INTERACTION & ANIMATION CONTROLLER
@@ -1945,7 +1911,6 @@ export function createShed(textures: TextureBundle): ShedController {
       leftDoorPivot.rotation.y = -eased * DOOR_MAX_ANGLE;
       rightDoorPivot.rotation.y = eased * DOOR_MAX_ANGLE;
       setInteriorLightDoorOpening(eased);
-      setInteriorCastShadow(doorsOpen || doorOpenProgress > 0);
     },
   };
 
