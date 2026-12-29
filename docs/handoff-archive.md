@@ -3,6 +3,55 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 2, session 3/10 (session 33) — 2026-12-29 — seasons checked and closed, portrait shortcut
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
+
+**Older session logs are now in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
+`foliage.ts` whole, and don't `ls /tmp/tj*`.
+
+**Commits this session:** `ddb75b2` portrait shortcut, plus this docs commit. Earlier in this loop: `c8decca`
+pecan leaves, `3f46011` seasons on the ground. (`8c1c554`, the dog movement, is **still not reviewed by the
+user**.)
+
+**Done:**
+- **Seasons closed.** Spring and fall looked right at golden hour and night (High) and in the afternoon at
+  Low / Medium / Ultra; falling leaves move between stills. Winter from the front matches `c21f6d0` (before seasons)
+  apart from the new button and faint AO noise. Loading time against `c21f6d0`, six runs each: mean 1.80 vs 1.74 s.
+- **Portrait (`ddb75b2`)**: `G` anywhere, or the button in the photo toolbar, freezes the pup and frames it. Again
+  while frozen: the next of three angles (three-quarter, face, profile; a running pup starts in profile).
+  - `src/pupPortrait.ts` is pure: `planPortrait` picks the angle, testing the view line against the yard model
+    (`resolveYardCollision`), preferring the camera's side and the sunny side. `null` = no clear view (toast).
+  - `main.ts`: `framePortrait` / `leavePortrait`, `moveCamera` (now also used by `goToPreset`), `moveFov`. The lens
+    goes from 42° to 28° on its own tween, so grabbing the view mid-flight can't leave it half-way. The camera jumps
+    instead of flying when the shed or the pup is in the path (`clearFlight`).
+  - Leaving photo mode goes back to the earlier view and lens. The pup camera is stopped during portraits and
+    restarted after.
+  - Letter keys now also work while a slider has focus. In photo mode, toasts show at the top.
+
+**Checked:** 118/118 tests, `tsc` and build clean. Headless at High: on the step, mid-run (twice, once with the pup
+camera on), asleep, at night with the doors open, saving from a portrait, resume then `G`, grabbing the view during
+the flight in and out; Low at 560 and 1440 px wide. No GL errors or exceptions. **Not checked:** a real touch screen,
+reduced motion, rain and Christmas (hat) portraits, a pup behind the shed on screen (unit test only), the flight in
+motion (stills only), carrying the ball.
+
+**Known limits:** night portraits are dark when the pup is away from the shed's lights. A freeze can catch a blink.
+When the pup can go inside the shed, `planPortrait` needs the yard model to know the interior, or it finds no view.
+
+**Next, in the recommended order:**
+1. "Mobile optimized UI, along with general desktop UI optimizations" (`TODO.md`, the user's own open item). Start with
+   390 px and landscape phone stills of the HUD, photo toolbar and Quality panel, then decide what to change.
+2. The dotted sunlit line on the open left door leaf, and AO polish: sessions 28 and 23 in the archive.
+3. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
+   breath vapour, snow on his back). The bark item and the thunder level (session 24) need the user to listen.
+
+**Scratch tooling:** `/tmp/tj33/`: `g.json`, `n.json` (portraits) for `/tmp/tjnew/run.mjs` (one at a time: it uses a
+fixed debug port); `det.js` as `PRE=` makes a page render the same 90 frames every time (fake clock, seeded random), so
+two builds can be compared pixel by pixel; `sheet.py out.png cols width files…` for contact sheets. 5180 was serving.
+
 ### Loop 2, session 2/10 (session 32) — 2026-12-29 — seasons, slice 3 (the ground)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to

@@ -5,54 +5,56 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 2, session 3/10 (session 33) — 2026-12-29 — seasons checked and closed, portrait shortcut
+### Loop 2, session 4/10 (session 34) — 2026-12-29 — small-screen dock, tidier desktop HUD, upright-phone framing
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
 `c7c6169334015467ae89f64561c8f65590251e54`. `LOOP.md` is untracked, leave it.
 
-**Older session logs are now in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
+**Older session logs are in `docs/handoff-archive.md`** (unedited; grep it, don't print it). "Session N"
 anywhere in this file means that archive. Also don't print `main.ts`, `environment.ts`, `trees.ts`,
-`foliage.ts` whole, and don't `ls /tmp/tj*`.
+`foliage.ts` or this file whole, and don't `ls /tmp/tj*`.
 
-**Commits this session:** `ddb75b2` portrait shortcut, plus this docs commit. Earlier in this loop: `c8decca`
-pecan leaves, `3f46011` seasons on the ground. (`8c1c554`, the dog movement, is **still not reviewed by the
+**Commits this session:** `a5c0881` the UI, plus this docs commit. Earlier in this loop:
+`c8decca`, `3f46011` seasons, `ddb75b2` portraits. (`8c1c554`, the dog movement, is **still not reviewed by the
 user**.)
 
-**Done:**
-- **Seasons closed.** Spring and fall looked right at golden hour and night (High) and in the afternoon at
-  Low / Medium / Ultra; falling leaves move between stills. Winter from the front matches `c21f6d0` (before seasons)
-  apart from the new button and faint AO noise. Loading time against `c21f6d0`, six runs each: mean 1.80 vs 1.74 s.
-- **Portrait (`ddb75b2`)**: `G` anywhere, or the button in the photo toolbar, freezes the pup and frames it. Again
-  while frozen: the next of three angles (three-quarter, face, profile; a running pup starts in profile).
-  - `src/pupPortrait.ts` is pure: `planPortrait` picks the angle, testing the view line against the yard model
-    (`resolveYardCollision`), preferring the camera's side and the sunny side. `null` = no clear view (toast).
-  - `main.ts`: `framePortrait` / `leavePortrait`, `moveCamera` (now also used by `goToPreset`), `moveFov`. The lens
-    goes from 42° to 28° on its own tween, so grabbing the view mid-flight can't leave it half-way. The camera jumps
-    instead of flying when the shed or the pup is in the path (`clearFlight`).
-  - Leaving photo mode goes back to the earlier view and lens. The pup camera is stopped during portraits and
-    restarted after.
-  - Letter keys now also work while a slider has focus. In photo mode, toasts show at the top.
+**Done (the user's "mobile optimized UI, along with general desktop UI optimizations"):**
+- **Compact layout** (≤ 1080 px wide or ≤ 520 px high). The breakpoint lives only in `src/ui/hud.ts`, which sets
+  `compact` on `#app`; the CSS keys on that class. The bottom bar becomes a dock with View / Time / Scene / Shed
+  tabs and one open group (the open tab again folds it). Tabs sit beside the group, or under it at ≤ 640 px.
+  Buttons are 40 px high. Quality is a bottom sheet on upright phones and a side panel in short windows.
+- **`#grp-scene` (season, rain, Christmas, fireflies) moves in the DOM**: top corner in roomy windows, the dock in
+  compact ones. Sound / photo / quality / hide are icon buttons (`.tool-btn`, inline SVG; no more ☂ ❄ glyphs).
+- **Desktop:** the time slider is in line with its buttons, so the bar is lower and no longer covers the ball.
+- **Shared CSS:** all sliders are `.range`; edges use `--edge-*` (include the notch, `viewport-fit=cover`);
+  `--dock-h` is measured by `hud.ts` and keeps toasts and the Quality panel off the dock; `:hover` styles only
+  under `(hover: hover)`.
+- **Framing (`src/cameraFraming.ts`, pure):** below aspect 0.75 the lens widens from 42° up to 56° (`walkFov`), and
+  presets with a `fit` step back (`stepBack`), so an upright phone shows the whole shed. Landscape is unchanged.
+  Turning the phone re-frames front / 3/4 unless the user has moved the view.
+- Small windows get the hints once as a toast (`tajmashed.hint.v1`); touch screens read "Tap", not "Click".
 
-**Checked:** 118/118 tests, `tsc` and build clean. Headless at High: on the step, mid-run (twice, once with the pup
-camera on), asleep, at night with the doors open, saving from a portrait, resume then `G`, grabbing the view during
-the flight in and out; Low at 560 and 1440 px wide. No GL errors or exceptions. **Not checked:** a real touch screen,
-reduced motion, rain and Christmas (hat) portraits, a pup behind the shed on screen (unit test only), the flight in
-motion (stills only), carrying the ball.
+**Checked:** 121/121 tests, `tsc` and build clean. Headless with touch emulation: 320×568, 390×844, 667×375, 844×390,
+700×900, 768×1024 (every tab, folded, photo toolbar) and mouse sizes 1100, 1280, 1920: no control in the HUD or dock
+outside the screen or its panel. By emulated taps at 390: all four cameras, doors, season, time slider, sound,
+Quality open / close, hide / show, portrait, turning the screen. No GL errors. **Not checked:** a real phone (notch
+insets, Safari's collapsing toolbar, dragging the ball by touch), Firefox's slider styles, frame rate on a phone.
 
-**Known limits:** night portraits are dark when the pup is away from the shed's lights. A freeze can catch a blink.
-When the pup can go inside the shed, `planPortrait` needs the yard model to know the interior, or it finds no view.
+**Known limits:** the interior view on an upright phone shows only the end of the workbench. Leaving a portrait after
+turning the phone goes back to the camera position for the old orientation.
 
 **Next, in the recommended order:**
-1. "Mobile optimized UI, along with general desktop UI optimizations" (`TODO.md`, the user's own open item). Start with
-   390 px and landscape phone stills of the HUD, photo toolbar and Quality panel, then decide what to change.
-2. The dotted sunlit line on the open left door leaf, and AO polish: sessions 28 and 23 in the archive.
+1. The dotted sunlit line on the open left door leaf, and AO polish: sessions 28 and 23 in the archive.
+2. "Audio pass & indoor acoustics" or "Path-traced stills" in `TODO.md` can be started without the user; the bark
+   item and the thunder level (session 24) need the user to listen.
 3. After the user has reviewed session 20's movement: anything in the dog modules (sheltering inside, whistle, tug,
-   breath vapour, snow on his back). The bark item and the thunder level (session 24) need the user to listen.
+   breath vapour, snow on his back).
 
-**Scratch tooling:** `/tmp/tj33/`: `g.json`, `n.json` (portraits) for `/tmp/tjnew/run.mjs` (one at a time: it uses a
-fixed debug port); `det.js` as `PRE=` makes a page render the same 90 frames every time (fake clock, seeded random), so
-two builds can be compared pixel by pixel; `sheet.py out.png cols width files…` for contact sheets. 5180 was serving.
+**Scratch tooling:** `/tmp/tj34/`: `run.mjs` is `/tmp/tjnew/run.mjs` plus `DEV=w,h,dpr` (phone emulation) and the steps
+`{tap: selector | [x, y]}` and `{size: [w, h, dpr, mobile]}`; `go.sh <outdir> <steps>`; steps `tabs` (all layouts, with an
+overflow check; made by `mk.py`) and `act` (interactions). `/tmp/tj33/sheet.py out.png cols width files…` makes contact
+sheets. `/tmp/tj33/det.js` as `PRE=` renders the same 90 frames every time. 5180 was serving.
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 
@@ -586,10 +588,7 @@ prey-shake, muffled dream barks, a yawn among the rest actions, the scratch soun
 - **Buried blooms (`environment.ts`):** `setSnowCover` lowers the fallen-bloom instances (indices
   from `fallenBloomsFrom`) by `smoothstep(cover, 0.3, 0.85) × 12 cm`, rewriting only their
   matrices' y when the sink changes.
-- **Narrow HUD (`style.css`):** `#hud-panel` only (the photo bar keeps its layout): each
-  `.control-group` is a 3-column grid at ≤ 900 px (the day slider beside the time buttons, below
-  them at ≤ 560 px). The subtitle's hints are `.hint` spans with `.sep` dots; ≤ 1060 px stacks
-  them.
+- **Narrow HUD:** replaced by the compact layout, see `src/ui/hud.ts` (session 34).
 
 **Session 11: rain mode (`src/rain.ts`)**
 - **Switch:** `R` or `#btn-rain`; `localStorage` `tajmashed.rain.v1`; `?rain=on|off` for one visit.
@@ -958,6 +957,8 @@ leave it); `C` toggles Christmas mode; `R` toggles rain; `F` toggles the firefli
   handoff, the dog ↔ ball ↔ doors frame sync, the `?debug` API.
 - `src/quality.ts`, `src/settings.ts`, `src/ui/settingsPanel.ts`, `src/ui/loader.ts`: render
   pipeline, presets and persistence, Quality panel, loading screen.
+- `src/ui/hud.ts`: the compact layout (dock tabs, where the scene toggles live).
+- `src/cameraFraming.ts`: lens and distance of the camera presets on narrow screens (pure).
 - `src/pupPortrait.ts`: where the camera goes for photo mode's portraits (pure).
 - `src/dofPass.ts`, `src/ui/photoMode.ts`: photo-mode depth of field, toolbar, pause and capture.
 - `src/lightShafts.ts`: sunbeams in the shed (half-resolution march through the sun shadow map).

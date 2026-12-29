@@ -1,7 +1,6 @@
 ## Open Todos
 
 - [ ] need barking sound effects timed with bark animation
-- [ ] mobile optimized UI, alonf with general desktop UI optimizations
 
 ## Feature Ideas
 
@@ -26,6 +25,8 @@
 
 ## Closed Todos
 
+- [x] mobile optimized UI, along with general desktop UI optimizations
+  - Phones and tablets: a tabbed dock (View / Time / Scene / Shed) with finger-sized buttons, Quality as a bottom sheet, the whole shed in frame on an upright phone. Desktop: scene toggles and app tools grouped, lower bottom bar. Still to be tried on a real phone
 - [x] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or asleep
   - `G` or Portrait in the photo toolbar: freezes him and frames him, three angles (`ddb75b2`). Inside the shed will need the walkable interior (first feature idea above)
 - [x] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
