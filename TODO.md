@@ -19,7 +19,9 @@
 - [ ] Photo-mode polish — quick "freeze action" / portrait framing shortcut that works mid-run or curled up inside the shed
 - [ ] Seasons — fall oak leaves on the lawn, spring camellia bloom, and South Louisiana seasonal flower accuracy
   - Snow with paw prints is done as Christmas mode (`C`)
-- [ ] Rain, the rest — raindrops/streaks on the window glass, drips from the tree canopy, wet-grass droop, occasional soft distant thunder
+- [ ] Rain, the rest
+  - Raindrops / streaks on the window glass
+  - [x] Drips from the tree canopy, wet-grass droop, occasional soft distant thunder (`2e7a2f1`)
 - [ ] Cold-weather / Christmas touches — subtle breath vapor puffs from Tuck, snow dusting on his back that clears when he shakes off, warm doorway glow spilling onto the snow
 - [ ] More dog behaviours & interactions
   - Whistle / call Tuck button or key (ears perk, head tilt, bark, trots toward the camera or doorway)

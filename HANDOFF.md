@@ -5,7 +5,50 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop session 3/10 (session 23) — 2026-12-28 — shed interior finished, AO grain fixed
+### Loop session 4/10 (session 24) — 2026-12-28 — rain: tree drips, thunder, wet grass
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. Loop starting SHA for rollback:
+`75933e5d9cf52cd89de6e404bb718e42b402cd8f`. `LOOP.md` is untracked, leave it.
+
+**Commits this session:** `cc64e9c` interior camera, `2e7a2f1` rain, plus this docs commit. (Earlier in
+the loop: see session 23 below. `8c1c554`, the dog movement, is **still not reviewed by the user**.)
+
+**Done:**
+- Interior camera moved from z 2.12 to 1.6, just inside the doorway: the jamb no longer covers the
+  right edge at 1440×757. Don't put it at z 1.8–1.9: the leaf tips pass about 1 cm from it there.
+- Tree drips: `src/scene/canopyDrips.ts` (pure) picks the lowest twig per 40 cm patch from the live
+  oak, camellia and right tree (220 sites, `environment.canopyDrips`). They share the eave drips'
+  draw: attribute `aFrom` = fall height, period, width; a splash's `aKind` is its drip's period.
+- `rain.drip` / `rainfall.setDrip`: eaves and trees keep dripping after the rain stops, thinning out
+  as the yard dries (`wet²`); the eave plips follow it (`sound.setRain(fall, drip)`).
+- Wet grass hangs over, a little shorter and calmer in the wind (`grass.ts`, inside `TJ_RAIN`).
+- Thunder: `src/audio/thunder.ts` (pure) shapes each roll; first 14–35 s into the rain, then every
+  45–130 s. Audio only, no lightning. `THUNDER_LEVEL` 0.3 was set by calculation (RMS about 2–4× the
+  rain's own low band). **Nobody has listened to it yet.**
+
+**Checked:** 97/97 tests, `tsc` and build clean; headless pictures at High (rain by day, close-ups,
+18 s after the rain) and Low (rainy night), no console errors. **Not done:** GPU cost was not
+measured (220 more small instanced quads, a few more grass vertex instructions), no Medium / Ultra
+pictures.
+
+**Next, in the recommended order:**
+1. Drops on the glass. Plan: a `TJ_RAIN_GLASS` define on `glassMat` (`shed.ts`), drawn in the
+   `rainShader.ts` patch. Set `defines.USE_UV` and rewrite each pane's `uv` in metres plus a random
+   offset, so drops stay put on swinging doors. Make drops part of `diffuseColor` (rgb and alpha,
+   bright lower half, dark upper rim) and tilt the normal, so the existing lights work on them day
+   and night. Static beads plus a few stick-slip runners gated by `tjRain.w`; fade out when a drop
+   is under a pixel (`fwidth`). Glass is under the roof, so `tjOpen` is 0 there: use its own amount.
+2. Golden-hour light shafts (High / Ultra).
+3. Optional AO polish: see session 23.
+4. Better after the user has reviewed session 20's movement: sheltering inside, whistle, tug,
+   breath vapour, snow on his back, anything else in the dog modules. The bark item needs the user
+   to listen.
+
+**Scratch tooling:** `/tmp/tj23/r24.json` (rain views for `/tmp/tjnew/run.mjs`), `/tmp/tj23/lvl.mts`
+(thunder and rain levels, run with node), pictures in `/tmp/tj24/`.
+
+### Loop session 3/10 (session 23) — 2026-12-28 — shed interior finished, AO grain fixed (superseded "Next" list)
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. Loop starting SHA for rollback:
