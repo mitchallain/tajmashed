@@ -77,6 +77,14 @@ furniture use conservative box clearances; the bed is an obstacle, not a nap tar
 (including its 15 mm overlap with the tread), plank floor 0.342 m, mat 0.354 m, `null` off this
 footprint. The heights and furniture positions are shared with the meshes via `interiorLayout.ts`.
 
+The **Pup** follow camera (`pupFollowCam.ts`) uses the actual leaf swing. At full swing, selecting
+Pup while he's between the leaves or inside leaves the doors open. From the top step inward the
+lens stays in the yard, beyond the leaves, looking through the opening. It projects the jambs
+and leaf tips from Tuck onto the camera plane to limit an orbit, including a preset flight's
+endpoint. The original offset returns when he comes out. This covers the mat and nearby floor;
+not every spot around the corner inside the room is visible from outside. The separate photo-mode
+portrait planner doesn't use this view.
+
 ## Ball
 
 - **Grab:** decided in a window capture-phase `pointerdown` (so `controls.enabled = false` is set

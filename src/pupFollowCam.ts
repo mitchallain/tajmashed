@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { SHED } from './scene/dimensions.ts';
-import { resolveYardCollision } from './scene/yard.ts';
+import { SILL } from './scene/interiorLayout.ts';
+import { clamp } from './scene/mathUtil.ts';
+import { resolveYardCollision, STEP_POS, YARD_BOUNDS, type XZ } from './scene/yard.ts';
 
 // Pup camera follow: while the pup preset is selected, the camera and its look target ride along
 // with the pup. The look target eases after it quickly and the camera more lazily toward the
@@ -23,12 +25,49 @@ const SWING_RATE = 2.4;
 /** The shed's walls, a little grown (the view line may graze a corner). */
 const SHED_VIEW_BOX = { minX: -SHED.halfW - 0.05, maxX: SHED.halfW + 0.05, minZ: -SHED.halfD - 0.05, maxZ: SHED.halfD + 0.05 };
 
+// Beyond even the tips of the leaves. At full swing they flare out, so a straight
+// tunnel the width of the opening is a conservative view through both leaves.
+const DOOR_FRONT = SHED.halfD + SHED.door.width / 2;
+const DOOR_LIMITS = [[SILL.backZ, 0.26], [DOOR_FRONT, 0.1]] as const;
+
+/** The open doorway, from the approach to the steps through to the room. */
+export function throughDoorway(pup: XZ, swing: number): boolean {
+  if (swing !== 1) return false;
+  if (pup.z <= SHED.halfD) return pup.z >= -SHED.halfD && Math.abs(pup.x) <= SHED.halfW;
+  return pup.z <= DOOR_FRONT && pup.x >= SHED.door.leftX && pup.x <= SHED.door.rightX;
+}
+
+/** Constrain even a high, side-on or backwards orbit without changing the preferred offset. */
+function frameThroughDoor(cam: THREE.Vector3, tgt: THREE.Vector3, pup: THREE.Vector3): void {
+  // Stay outside the leaves, high enough to see over the sill but below the lintel.
+  const nearZ = Math.max(DOOR_FRONT + CAMERA_RADIUS, Math.max(tgt.z, pup.z) + MIN_DIST);
+  cam.z = clamp(cam.z, nearZ, YARD_BOUNDS.maxZ - CAMERA_RADIUS);
+  cam.y = clamp(cam.y, SILL.topY + 0.28, SHED.door.topY - 0.15);
+
+  // Project the edges of both ends of the tunnel from the pup onto the camera's
+  // plane. Allow room for the pup at the jambs, less at the flared leaf tips.
+  // Deep off to the side not every spot is visible; favour clearing the leaves.
+  const span = cam.z - pup.z;
+  for (const [z, margin] of DOOR_LIMITS) {
+    if (z <= pup.z) continue;
+    const scale = span / (z - pup.z);
+    const left = pup.x + (SHED.door.leftX + margin - pup.x) * scale;
+    const right = pup.x + (SHED.door.rightX - margin - pup.x) * scale;
+    cam.x = clamp(cam.x, left, right);
+  }
+  // The broad swing circles overlap the opening; the lens already clears both
+  // leaves by CAMERA_RADIUS. Keep the other yard obstacles and fence limits.
+  const c = resolveYardCollision(cam.x, cam.z, CAMERA_RADIUS, 0);
+  cam.x = c.x;
+  cam.z = c.z;
+}
+
 export interface PupFollowHost {
   camera: THREE.Camera;
   target: THREE.Vector3;
   /** The pup's root position (feet), world space. */
   getPupPosition(out: THREE.Vector3): THREE.Vector3;
-  doorsOpen(): boolean;
+  doorSwing(): number;
 }
 
 /** A camera move in progress whose end points should ride along with the pup too. */
@@ -76,8 +115,6 @@ export function createPupFollowCam(host: PupFollowHost): PupFollowCam {
   let valid = false;
   /** Seconds the user's own camera moves keep counting as theirs (OrbitControls coasts). */
   let userHold = 0;
-  /** A tween ran last frame: take its end view as the preferred one when it finishes. */
-  let tweening = false;
   /** Swing round the pup (rad, plan view) while the shed is in the way. */
   let swingYaw = 0;
   const raw = new THREE.Vector3();
@@ -119,7 +156,7 @@ export function createPupFollowCam(host: PupFollowHost): PupFollowCam {
     }
   };
 
-  const keepClear = (cam: THREE.Vector3, tgt: THREE.Vector3): void => {
+  const keepClear = (cam: THREE.Vector3, tgt: THREE.Vector3, swing: number): void => {
     // Not on top of the pup (nor of the look target, which trails it a little): push back
     for (const p of [raw, tgt]) {
       let dx = cam.x - p.x;
@@ -137,7 +174,7 @@ export function createPupFollowCam(host: PupFollowHost): PupFollowCam {
       cam.z = p.z + (dz / d) * MIN_DIST;
     }
     // Out of the shed walls, the fences and the snowman
-    const c = resolveYardCollision(cam.x, cam.z, CAMERA_RADIUS, host.doorsOpen());
+    const c = resolveYardCollision(cam.x, cam.z, CAMERA_RADIUS, swing);
     cam.x = c.x;
     cam.z = c.z;
   };
@@ -162,36 +199,57 @@ export function createPupFollowCam(host: PupFollowHost): PupFollowCam {
       anchor(raw);
       const cam = host.camera.position;
       const tgt = host.target;
+      const swing = host.doorSwing();
+      const doorway = throughDoorway(raw, swing);
       if (!valid) {
         smoothTarget.copy(raw);
         offset.subVectors(tween ? tween.endPos : cam, tween ? tween.endTarget : tgt);
         swingYaw = 0;
+        userHold = 0;
         valid = true;
+        if (doorway) frameThroughDoor(tween?.endPos ?? cam, tween?.endTarget ?? tgt, raw);
         return;
       }
       prevTarget.copy(smoothTarget);
       smoothTarget.lerp(raw, 1 - Math.exp(-TARGET_RATE * dt));
       prevTarget.subVectors(smoothTarget, prevTarget);
       if (tween) {
-        // The tween writes the camera: move where it is heading instead
+        // Rebuild from the original offset so constraints at one point in the
+        // flight don't become the preferred view for the rest of the walk.
         tween.endTarget.add(prevTarget);
-        tween.endPos.add(prevTarget);
-        tweening = true;
+        tween.endPos.addVectors(tween.endTarget, offset);
+        if (doorway) frameThroughDoor(tween.endPos, tween.endTarget, raw);
         return;
-      }
-      if (tweening) {
-        tweening = false;
-        offset.subVectors(cam, tgt);
-        swingYaw = 0;
       }
       tgt.add(prevTarget);
       userHold = userOrbiting ? 1.5 : Math.max(0, userHold - dt);
       if (userHold > 0) {
         // The user is moving the view (or it is still coasting): ride along, remember their view
         cam.add(prevTarget);
-        keepClear(cam, tgt);
-        offset.subVectors(cam, tgt);
+        if (doorway) {
+          // Don't record the mandatory pull-back for a pup moving indoors as a zoom out.
+          if (userOrbiting) offset.subVectors(cam, tgt);
+          frameThroughDoor(cam, tgt, raw);
+        } else {
+          keepClear(cam, tgt, swing);
+          offset.subVectors(cam, tgt);
+        }
         swingYaw = 0;
+        return;
+      }
+      if (doorway) {
+        swingYaw = 0;
+        desired.addVectors(tgt, offset);
+        frameThroughDoor(desired, tgt, raw);
+        // Ease into the shot on the climb, rather than snapping a low lawn
+        // camera up to sill height as soon as the pup reaches the steps.
+        if (raw.z > STEP_POS.z) {
+          cam.lerp(desired, 1 - Math.exp(-CAMERA_RATE * 3 * dt));
+          keepClear(cam, tgt, swing);
+        } else {
+          cam.lerp(desired, 1 - Math.exp(-CAMERA_RATE * dt));
+          frameThroughDoor(cam, tgt, raw);
+        }
         return;
       }
       updateSwing(tgt, dt);
@@ -201,7 +259,7 @@ export function createPupFollowCam(host: PupFollowHost): PupFollowCam {
       // Catch up faster while the shed is between the camera (still trailing) and the pup
       const hidden = segmentInBox(cam.x, cam.z, tgt.x, tgt.z, SHED_VIEW_BOX) > 0;
       cam.lerp(desired, 1 - Math.exp(-(hidden ? CAMERA_RATE * 3 : CAMERA_RATE) * dt));
-      keepClear(cam, tgt);
+      keepClear(cam, tgt, swing);
     },
   };
 }

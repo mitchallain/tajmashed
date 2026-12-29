@@ -22,7 +22,7 @@ import { VISIBLE_YARD_BOUNDS, getYardSurface, resolveYardCollision, sampleVisibl
 import { createSoundscape } from './audio/soundscape';
 import { insideShed } from './audio/acoustics';
 import { createAttractMode } from './attract';
-import { createPupFollowCam } from './pupFollowCam';
+import { createPupFollowCam, throughDoorway } from './pupFollowCam';
 import { stepBack, walkFov, type Fit } from './cameraFraming';
 import { createHud } from './ui/hud';
 import { createLoader, nextPaint } from './ui/loader';
@@ -360,7 +360,7 @@ async function boot(): Promise<void> {
     camera,
     target: controls.target,
     getPupPosition: (out) => out.copy(dog.group.position),
-    doorsOpen: () => doorsWanted,
+    doorSwing: () => shed.doorSwing,
   });
   let userOrbiting = false;
 
@@ -413,7 +413,8 @@ async function boot(): Promise<void> {
     if (id === 'interior' && !doorsWanted) {
       setDoorsState(true);
     }
-    if (id === 'pup' && doorsWanted) {
+    // Don't close the doors on the subject of the shot.
+    if (id === 'pup' && doorsWanted && !throughDoorway(dog.group.position, shed.doorSwing)) {
       setDoorsState(false);
     }
 
