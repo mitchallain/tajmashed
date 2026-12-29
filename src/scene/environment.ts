@@ -6,6 +6,7 @@ import { FALLEN_BLOOMS, setBloomsOnLawn, underRoof, type DoorState } from './yar
 import { pickDripSites, type DripSite } from './canopyDrips';
 import { ENV_UNIFORMS, GLSL_NOISE, mulberry32 } from './noise';
 import { createSeasonState, type Season } from './season';
+import { createSeasonGround } from './seasonGround';
 import { createLawn, type GroundRect } from './grass';
 import { buildCamelliaBloom, buildFallenCamellias } from './camellia';
 import { createFence } from './fence';
@@ -56,8 +57,8 @@ const EXCLUSIONS: GroundRect[] = [
 ];
 
 /** `n` spots scattered in a disc, denser toward the middle (what a shrub drops around itself). */
-function scatterUnder(cx: number, cz: number, radius: number, n: number): { x: number; z: number }[] {
-  const rng = mulberry32(77);
+function scatterUnder(cx: number, cz: number, radius: number, n: number, seed = 77): { x: number; z: number }[] {
+  const rng = mulberry32(seed);
   return Array.from({ length: n }, () => {
     const a = rng() * Math.PI * 2;
     const r = radius * Math.pow(rng(), 0.7);
@@ -261,7 +262,15 @@ export async function createEnvironment(
   fallenBlooms.receiveShadow = true;
   fallenBlooms.name = 'FallenCamellias';
   treesGroup.add(fallenBlooms);
+  // Spring is the end of the camellia season: a deeper drift under the shrub, sunk out of sight
+  // (like the snowed-in ones) the rest of the year
+  const springBlooms = new THREE.Mesh(buildFallenCamellias(scatterUnder(-6.6, 11.8, 2.6, 22, 78), 412), bloomMat);
+  springBlooms.castShadow = true;
+  springBlooms.receiveShadow = true;
+  springBlooms.name = 'SpringFallenCamellias';
+  treesGroup.add(springBlooms);
   const shrubBlooms = new THREE.Group();
+  let setSpringBlooms: (spring: number) => void;
   treesGroup.add(shrubBlooms);
   {
     const rngB = mulberry32(1217);
@@ -275,12 +284,14 @@ export async function createEnvironment(
       .sort((a, b) => b.r - a.r);
     const pool = shoots.slice(0, Math.ceil(shoots.length * 0.4));
     const N = Math.min(46, pool.length);
-    const blooms = new THREE.InstancedMesh(buildCamelliaBloom({ seed: 5, wilt: 0.05, nu: 3, nv: 4, stamens: 16 }), bloomMat, N);
+    const EXTRA = 44; // more of them open in spring
+    const blooms = new THREE.InstancedMesh(buildCamelliaBloom({ seed: 5, wilt: 0.05, nu: 3, nv: 4, stamens: 16 }), bloomMat, N + EXTRA);
     const q = new THREE.Quaternion();
     const q2 = new THREE.Quaternion();
     const m = new THREE.Matrix4();
-    for (let i = 0; i < N; i++) {
-      const { t } = pool[Math.floor(((i + rngB() * 0.9) / N) * pool.length)];
+    for (let i = 0; i < N + EXTRA; i++) {
+      const at = i < N ? (i + rngB() * 0.9) / N : (i - N + rngB() * 0.9) / EXTRA;
+      const { t } = pool[Math.floor(at * pool.length)];
       out.copy(t.pos).sub(center).normalize().addScaledVector(t.dir, 0.5);
       out.y += 0.15;
       out.normalize();
@@ -294,6 +305,9 @@ export async function createEnvironment(
     blooms.castShadow = true;
     blooms.receiveShadow = true;
     blooms.name = 'CamelliaBlooms';
+    setSpringBlooms = (spring) => {
+      blooms.count = N + Math.round(EXTRA * spring);
+    };
     shrubBlooms.add(blooms);
   }
 
@@ -565,6 +579,9 @@ export async function createEnvironment(
     leaves = createBlowingLeaves(createLitterGeometry(), litterMat);
     group.add(leaves.mesh);
   }
+  // What lies there in spring and fall only
+  const seasonGround = createSeasonGround(EXCLUSIONS);
+  group.add(seasonGround.group);
 
   // =========================================================================
   // 6. BRIGHT YELLOW-GREEN TEXTURED DOG BALL ON THE FOREGROUND LAWN (IMG_3781!)
@@ -578,6 +595,7 @@ export async function createEnvironment(
     ball,
     setGrassDensity(density: number) {
       lawn.setDensity(density);
+      seasonGround.setDensity(density);
     },
     updateLod(camera: THREE.Camera) {
       lawn.updateLod(camera);
@@ -619,6 +637,10 @@ export async function createEnvironment(
       // Camellia japonica flowers from winter into spring: none in fall
       pecanLeaves.visible = season.spring + season.fall > 0;
       fallenBlooms.visible = shrubBlooms.visible = season.fall < 0.5;
+      springBlooms.visible = season.spring > 0;
+      setSpringBlooms(season.spring);
+      springBlooms.position.y = (season.spring - 1) * 0.12;
+      seasonGround.update(season.spring, season.fall);
       ball.update(dt, doors, ballBlockers);
       leaves.update(dt, elapsed, doors);
       // A ball rolling through the lawn leaves a faint track
