@@ -1,15 +1,17 @@
 ## Feature Ideas
 
-- [ ] More dog behaviours & interactions
-  - [x] Whistle for Tuck (`W` or the toolbar whistle): ears perk, head tilt, bark, trots over for pets or brings the ball (`f0825d5`)
-  - Tug / teasing play when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)
-  - [x] Butterflies on sunny afternoons: a yellow sulphur in winter, a tiger swallowtail and sulphurs in spring, gulf fritillaries in fall. They settle on the camellias and the liriope, and fly off when Tuck or the ball comes near (`a1f8a86`)
-  - [x] Tuck watches a passing butterfly from his seat, ears perked (`ac6aad6`)
-  - Peeking around the doorframe when the doors crack open
-  - [x] Chasing falling camellia petals in winter and spring (`259e5df`)
-  - Sniffing along the fence
+(All feature ideas completed — see Closed Todos below.)
 
 ## Closed Todos
+
+- [x] More dog behaviours & interactions
+  - [x] Whistle for Tuck (`W` or the toolbar whistle): ears perk, head tilt, bark, trots over for pets or brings the ball (`f0825d5`)
+  - [x] Tug / teasing play when holding the ball just above the ground near him: ball dips lower near him on the ground; crouches and jump-snaps with jaw clack / snatch, or grips for a brief tug-of-war with growls, head shakes and bracing steps (`7aa5d2d`)
+  - [x] Butterflies on sunny afternoons: a yellow sulphur in winter, a tiger swallowtail and sulphurs in spring, gulf fritillaries in fall. They settle on the camellias and the liriope, and fly off when Tuck or the ball comes near (`a1f8a86`)
+  - [x] Tuck watches a passing butterfly from his seat, ears perked (`ac6aad6`)
+  - [x] Peeking around the doorframe when the doors open (leans in on the top step, looks left/right with ears perked and a head tilt, then enters or hops off; matching look-out before leaving into rain or snow) (`c75aef8`)
+  - [x] Chasing falling camellia petals in winter and spring (`259e5df`)
+  - [x] Sniffing along the fence: dog-only bounds out to the back and right cedar runs (clearing pecan and right tree trunks), nose-down patrols with Pup-camera framing and snow/grass trample coverage (`1a29a92`)
 
 - [x] Cozy / lived-in interior refinements
   - [x] Woven mat inside the doorway, dog bed in the afternoon sun patch, water bowl (`src/scene/interiorProps.ts`)

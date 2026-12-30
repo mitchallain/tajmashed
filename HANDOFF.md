@@ -5,7 +5,7 @@ with a procedural, GPU-skinned dog (the user's pup) that plays fetch with a yard
 
 ## 1. Start Here
 
-### Loop 3, session 13/20 (session 53) — 2026-12-29 — Tuck uses the shed by himself
+### Loop 3, session 14/20 (session 54) — 2026-12-29 — Fence patrols, doorframe peeking, and jump-snap / tug play
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
 `master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
@@ -18,162 +18,63 @@ anywhere in this file means that archive. Also don't print `dogBehavior.ts` (~45
 **Reading §1 and §1a is enough to start** (§1b–§5 are long; grep them when needed).
 
 **The user has reviewed (all good):** session 20's dog movement (`8c1c554`), all the audio including the
-barks, and a hand-started shed visit (walk in, leap, sounds on the crossing). Nothing waits on a review
-except this session's work below.
+barks, and a hand-started shed visit (walk in, leap, sounds on the crossing). Waiting on user review:
+session 53's automatic shed pacing and session 54's three new dog behaviours below.
 
-**Git:** `master`, level with `origin/master`; only `LOOP.md` is untracked (on purpose).
+**Git:** `master`, pushed to `origin/master`; only `LOOP.md` is untracked (on purpose).
 
-**Commits:** started at `81e7399`. `5c25b56` hind paws no longer re-step on the top step; `52ae523` coats dry
-and shed snow faster indoors (`wetCoat.ts`, `insideShed`); `87cf608` he goes in by himself, back in after a
-fetch, and sleeps on the mat; `e17e1c8` docs; then this handoff. No deploy.
+**Commits (this session):** started at `ec1fa23`.
+- `1a29a92` **Fence sniffing (`startActivity('fence')`):** `DOG_YARD_BOUNDS` (`yard.ts`, leaving `YARD_BOUNDS` and ball
+  physics untouched) reaches ~0.35 m off the back (`z = -6.4`) and right (`x = 11.5`) cedar fences; blocks the hero
+  pecan's twin trunks (bridged as one obstacle) and the right tree at `(8.4, -4.2)` in collision and router; widens
+  `trample.ts` (`MIN_X -7.6, MIN_Z -6.8, SIZE 19.6`) so grass presses and snow prints reach both fences; updates
+  `pupFollowCam.ts` to follow Tuck on the yard side of both fences; adds nose-down fence patrols weighted higher when
+  the Pup camera is active (skipped in rain); fixes a `shedFooting` pelvis-support edge case in `dogGait.ts` so a
+  trailing hind paw on the top step never hovers 2 cm off the tread while its partner swings over the sill.
+- `c75aef8` **Doorframe peeking (`startActivity('peek')`):** adds `peek` (on the top step at the sill: low lean, perked
+  ears, looks left then right round the jamb with a curious tilt, sniffs, then enters or hops off) triggered 1.4 s after
+  the doors first open from shut on a dry day (idle on) and on ~40 % of dry idle visits, plus a matching `peekOut` from
+  just inside the sill before an unhurried rainy/snowy exit. Interruptions break both off immediately.
+- `7aa5d2d` **Jump-snap & tug-of-war (`TUGGING`):** smoothly dips a dragged ball toward 0.36 m when held close to Tuck
+  on the ground (`ball.setTeaseDip`); holding close and slow triggers either a playful jump-snap (`snap:crouch` →
+  `snap:hop`, jaw wide, `onSnap` clack at apex, occasional snatch/tug latch, rate-limited) or a brief tug-of-war
+  (`TUGGING`, `ball.setTugging(true)`, low brace, rhythmic head shakes, play growls, non-skating idle-step pull-backs).
+  Pulling hard or waiting 2–4 s returns the ball to normal dragging; releasing mid-tug lets Tuck win it into zoomies.
+  Disabled on the steps, in the shed, in attract mode, and when paused; quick taps, normal flicks and cancels stay clean.
+- Docs & handoff commit after `7aa5d2d`. No deploy.
 
-**How it behaves** (details: `docs/ball-fetch-and-gaits.md`, "Shed visit"). Node simulation, 20 min, one
-seed, doors open: inside 88 % of the time in rain, 48 % in snow, 15 % on a dry day. Only with the idle activities on,
-which `?debug` turns off: use `?debug&idle=on`, or `__tj.fetch.setIdle(true)`.
-
-**Checked:** 213/213 tests (10 new), strict `tsc`, `npm run build` (usual chunk warning). Chrome, High, stills:
-the leap's touchdown on the step (clean, fore paws first), a snowy shake on the mat (snow flies off), going in
-by himself in the rain and sleeping on the mat, a fetch in the rain and back in (on the mat, shaking, 7.8 s after
-dropping the ball).
-**Not checked:** the new pacing by the user; the waking yawn and dream twitches on the mat by eye; Low
-quality; phones.
-
-**Next: the user's goal is the fence, the doorframe, then tugging.** See §1a. The user hasn't commented on the
-shed pacing above; the knobs are in `startVisit` and `startIdleActivity` if they ask for less.
-Not part of that goal, still open: close-up AO teeth on mat and baseboard (archive session 23); session 42's
-snowy coat build-up (`COAT_FILL` in `snowCoat.ts` may be low); `TODO.md`'s "Still to be tried on a real phone".
+**Checked:** 228/228 tests (15 new across `tests/{fencePatrol,doorPeek,tugPlay}.test.ts`), strict `tsc`, `npm run build`
+(usual chunk warning). Chrome, High, stills (`/tmp/tj54/`):
+- Fence: right-fence sniff, nose-down patrol, post-base sniff, back-fence sniff and patrol with Pup camera framing
+  (`fence-pup-{sniff,patrol,sniff2}.png`, `fence-back-{sniff,patrol}.png`).
+- Doorframe peek: looking left, looking right with head tilt from inside the shed, and leaning in on the top step from
+  outside (`peek-{in-left,in-right-tilt,outside}.png`).
+- Jump-snap & tug (real mouse events via `run.mjs`): mid-air jump-snap with jaws open (`tug-jump-snap.png`), low-braced
+  tug grip and directional pull-back (`tug-grip.png`, `tug-pull.png`), verified release back to normal drag, snatch
+  carry, and `controls.enabled === true` after pointer-up.
+**Not checked:** user feel of tug pull threshold and shed/fence pacing; audio of growls/clacks by ear; Low quality;
+real phone.
 
 **Refined stills (session 37), still true:** anything new that can change the picture while paused must go into the
 `scenery` string in `main.ts`, or the still won't restart.
 
 **Scratch tooling:** run step files with
-`OUT=/tmp/tj54 PORT=96xx WIN=900,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=interior&hud=hidden&attract=off&quality=high" <steps>`
-(make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{key}`; `/tmp/tj42/d.json` is an example). Contact sheets:
-`nix shell nixpkgs#imagemagick -c magick montage`. 5180 was serving. `cam=interior` opens the doors by itself. The tool call
-times out at 120 s: run longer step files with `setsid nohup … &` and poll the log. **5181 is taken by another program.** Don't read a picture in the
-same batch of tool calls that makes it.
+`OUT=/tmp/tj54 PORT=96xx WIN=960,600 LOGS=1 node /tmp/tjnew/run.mjs "http://localhost:5180/?debug&cam=pup&hud=hidden&attract=off&quality=high" <steps>`
+(make the `OUT` folder first; steps are `{js}`, `{wait}`, `{shot}`, `{downJs}`, `{moveJs}`, `{upJs}`, `{key}`).
+5180 was serving. `cam=interior` opens the doors by itself. **5181 is taken by another program.** Don't read a picture
+in the same batch of tool calls that makes it.
 
-## 1a. Next Steps — fence, doorframe, tugging (in that order)
+## 1a. Next Steps — open polish & backlog
 
-Three open items under "More dog behaviours & interactions" in `TODO.md`. One feature = one commit with tests, then
-stills, then docs (`docs/ball-fetch-and-gaits.md`, `TODO.md`). All numbers below were read or computed from the code
-at `e17e1c8`; "Proposal" marks my suggestions, which the user hasn't seen.
-
-**Shared facts**
-- All the behaviour is in `src/scene/dogBehavior.ts` (`createDogBehavior`): a `switch (state)` in `update()`. To find a
-  state: `grep -n "case 'WANDERING': {"`, then read ~120 lines. `enter(s)` resets the transient fields.
-- `startIdleActivity(ball, leavingShed)` holds the weighted choices: wander 3 (rain 1), nap 1.2 + 4 × tired (rain 3 + 4 ×
-  tired), zoomies 1 if tired < 0.5 (rain 0.4), snow play 3.5, shed 1.2 (4 in rain or snow), self-fetch 3.
-- Random draws: `rng()` for behaviour, `xr()` for expressions (only when `expressive`). An added draw shifts every
-  seeded test after it: draw behind a condition, or last.
-- Any new controller method or path that calls `enter()` must check `visiting()` first, or the yard's collision throws
-  him out through the shed wall.
-- A new state or phase must be considered in: `atRest()` (petting), `onItsOwn()`, `answerCall()` (whistle),
-  `triggerHappy()`, `setDoorsOpen()`, `setIdleActivities()`, `onBallDragStart` / `onBallReleased` /
-  `onBallDragCancelled`, the leaf check near the top of `update()`, the `activity` getter, and the final
-  `cmd.sitWeight = state === … ? … : 0` line, which zeroes the sit for any state not listed.
-- Idle activities are off with `?debug`. Use `?debug&idle=on`, `__tj.fetch.setIdle(true)`, or
-  `__tj.fetch.startActivity(kind)`: add the new kinds to `IdleActivityKind`.
-
-### 1. Sniffing along the fence
-- Fence runs (`environment.ts`, `createFence`): back `z = -6.4`, x −11 → 11.5; right `x = 11.5`, z −6.4 → 3.5. Rails and
-  posts are on the yard side (~5–10 cm). **No left run**, by the user's choice.
-- **He can't reach it today.** `YARD_BOUNDS` is x −6.8…7.6, z −4.6…10.5, and `resolveYardCollision` clamps him to
-  z ≥ −4.38 and x ≤ 7.38: 2.0 m short of the back run and 4.1 m short of the right one. `sniffStance({x:3, z:-6.4}, …)`
-  returns (2.94, −4.38). So just adding fence points to `SNIFF_SPOTS` leaves him sniffing at nothing on the lawn.
-- `YARD_BOUNDS` is shared: ball drag / roll clamp (`ball.ts`), `nextWaypointAroundShed`, the leaf chase, blowing leaves,
-  petals (`environment.ts`), the Pup camera (`pupFollowCam.ts`), and `tests/{ball,yard,dogBehavior}.test.ts`. Widening it
-  also lets the ball roll back there.
-- The grass-press / snow-print field (`trample.ts`) covers x −7.6…8.4, z −5.0…11.0. Beyond it stamps are dropped, so
-  **no paw prints in snow at the fence** unless it's enlarged (`SIZE` 16 at 512 / 1024 texels: bigger = blurrier prints).
-- **Tree trunks out there aren't in the collision model** (nobody could reach them): the hero pecan's two trunks stand right
-  in the back strip (`createHeroPecan`, `trees.ts`): A at (−0.25, −5.25), radius 0.34, and B at (0.85, −5.4), radius 0.31. That
-  leaves ~0.8 m and ~0.7 m to the fence, and ~0.45 m between them, about his body's width (`DOG_RADIUS` 0.22): treat them as
-  one obstacle. The live oak at (−8.6, −5.4), radius 0.5, is outside x −6.8. Add the pecan in `yard.ts` (collision
-  *and* `routerObstacles`) before he walks there; the simplest patrols keep to x > 1.6 or x < −1.
-- Routes from his spot by the steps, doors open: 8.7 m to (3, −4.38), 13.5 m to (−4, −4.38), 10.3 m to (3, −6.0). A stroll walks
-  0.5–0.8 m/s and **`WANDERING` cuts each leg at `legTime > 14`** and starts sniffing wherever he is, so long legs need
-  via-points, a faster pace or a limit scaled to the distance.
-- Cameras: the fence is out of view of the Front and 3/4 presets (backlog §2), and the shed hides the back run. Only the
-  Pup camera would show it, and that camera is itself clamped to `YARD_BOUNDS` (`CAMERA_RADIUS`). Check its framing with
-  him against the fence, especially which side it ends up on.
-- **Proposal:** a separate dog-only bound (e.g. a `bounds` argument or a `DOG_BOUNDS`) reaching ~0.3 m off the pickets, leaving
-  the ball's alone; a patrol as its own wander variant: walk to one end of a stretch, then follow the fence 2–4 m with
-  the nose down (`cmd.sniffWeight`, `sniffBursts`), 2–3 stops, then home. Weight ~1, not in rain; prefer it when the Pup
-  camera is on, since nobody sees it otherwise. The right run's front end (11.5, 3) is reached without going round the shed.
-
-### 2. Peeking round the doorframe
-- `TODO.md` says only "Peeking around the doorframe when the doors crack open". **It doesn't say from which side**: ask
-  the user in one line, or take the proposal.
-- **The doors never stay ajar.** `shed.setDoorsOpen` is on / off, and the swing (`shed.update`, damped at 5.2/s) reaches 0.5 in
-  0.13 s, 0.95 in 0.40 s, and exactly 1 at 1.48 s. A real "crack" needs a new held or slower stage in `shed.ts`; the door
-  creak sound (`soundscape.ts`, from `lastSwing`) and the acoustics follow `doorSwing`.
-- He is never inside with the doors shut (`holdsDoors` keeps them open until he's out), so an inside peek at a *closed*
-  door can't happen as things are. On the top step he's in the leaves' sweep (`inDoorSweep`): they wait up to 1.2 s
-  (`DOOR_WAIT_MAX`) for him to hop aside.
-- Geometry: opening x −1.82…−0.24, wall front z 1.78, sill z 1.64–1.825 (top 0.344); `STEP_POS` (−0.65, 0.30, 1.99);
-  `ASIDE_POS` (0.68, 0.045, 2.22), which is behind the open right leaf (it opens to 111°, `DOOR_MAX_ANGLE`), so **from
-  his usual spot he can't see in**; mat centre (−1.03, 1.24).
-- `SHED_VISIT` already has what's needed: phases `go, climb, up, face, in, rest, shake, turn, out, leap, off`, `canVisit()`
-  (needs swing exactly 1), `visitFooting()` for paws on the sill, and `shedStep` for straight walks.
-- **Proposal:** a `peek` phase between `face` and `in`: on the top step at the sill, neck stretched in (`cmd.stalkWeight` low, ears
-  up via `cmd.earPerk`), looks left, then right (`cmd.headLookWorld`, head yaw limit 1.15 rad), a head tilt (`startTilt`), then
-  goes in or changes his mind and hops off. Trigger it the first time the doors open after being shut (dry day, idle on),
-  1–2 s after they're fully open. A matching look out round the jamb from the mat before a rainy trip out would
-  reuse the same code. Both need no door changes.
-- `visitRush` / `visitLeave` / `visitClose` must break the peek off at once, like `face` does (`if (visitLeave) visitPhase = 'off'`).
-
-### 3. Tugging / teasing with the ball
-- `TODO.md`: "when holding the ball just above the ground near him (playful jump-snap or brief tug-of-war before release)".
-- **The user can't choose the height.** The drag lift is fixed from the camera's height at the grab (`dragLiftFor`, `ball.ts`):
-  0.85 m Front, 1.15 m 3/4, 0.45 m Pup, 0.85 m Interior; minimum `BALL_DRAG_MIN_LIFT` 0.45. His mouth is at 0.26 m
-  (`MOUTH_UP`), 0.24 m ahead. So "just above the ground" never happens: either lower the ball when it's held near him,
-  or let him jump for it (`startJump`).
-- While dragged, his state is `ANTICIPATING`: he comes within 2.6 m if the ball is > 4.2 m off, otherwise stays put, turns
-  to face it and poses. It already tracks `ballStill`, `ballShake`, `ballSpeedS`, `stalkW` (held still → stalk).
-- `BallState` is `'free' | 'dragging' | 'carried'`. Compared in `ball.ts`, `dogBehavior.ts`, `main.ts` and `attract.ts`
-  (`grep -rn "'dragging'\|'carried'" src`). There is no state where both hold the ball; `beginDrag` only works from
-  `'free'`, so a carried ball can't be grabbed (a click on it is `triggerHappy`).
-- If he snatches it mid-drag: `cb.onCatchBall()` → `ball.attachToMouth()` sets `'carried'` from any state. Then
-  `updateDragFromRay` / `endDrag` return early, pointer-up still re-enables the orbit controls (`endBallDrag`), and
-  `onBallReleased` returns because `carrying` is set. By reading, a snatch is safe without touching `main.ts`; confirm in Chrome,
-  including pointer cancel.
-- Tug itself: per-frame order in `main.ts` is `dog.update` → `ball.syncCarriedTransform(mouth)` → `environment.update` (ball
-  physics / drag damping). For a tug the ball should sit in the mouth while the pointer's pull (target minus mouth) drives
-  his lean and steps back, so the drag has to keep reading the pointer while the ball follows the mouth.
-- Ready-made parts: `cmd.headShakeWeight` (prey-shake), `cb.onGrowl(dur)` (recorded play growl, wired to sound),
-  `cmd.stalkWeight`, `cmd.lungeWeight`, `cmd.jawOpenRad = JAW_CARRY` (0.6), `tippyTapWeight`, `startJump` for the snap.
-  A new gait field must be a no-op when absent or 0 (tests check bit-identical poses).
-- **Attract mode drags the ball too** (`attract.ts`, `throwPhase 'hold'`: 2.2 s, waved about at z 3.6–4.6, then flicked). If he
-  snatches it, `updateThrow` just gives up the throw. Keep tug out of attract mode or the shot loses its fetch.
-- **Proposal, two commits:** (a) *jump-snap*: ball held within ~0.6 m and slow for ~0.8 s → crouch, short hop with the jaws
-  opening, a near miss that clacks (`onSnap`), sometimes a catch; rate-limited. (b) *tug*: he grips a ball held near him, a
-  new shared ball mode; he pulls back with growls and head shakes for 1.5–4 s; the user's harder pull or release
-  decides: release = he wins (zoomies), hard pull = he lets go and it's a normal drag. Never on the steps, in the shed
-  (`visiting()`), or in photo mode's pause.
-- Must keep working: a quick tap (< 6 px, < 0.18 s) still pops the ball; a normal drag past him and a flick still throw;
-  petting is a press on *him*. The dog's `ballBlocker` only pushes a *free* ball.
-
-### Checking
-```sh
-npm test                                             # 213 pass at e17e1c8
-npx tsc --noEmit --noUnusedLocals --noUnusedParameters
-npm run build                                        # usual chunk-size warning only
-node /tmp/tj53/facts.ts                              # reprints the bounds, routes, lifts and door timing above
-node /tmp/tj53/probe.ts                              # 20 min of idle life in rain / snow / dry, as a timeline
-```
-- Test rig to copy: `rig(seed, dt, idleAfter)` in `tests/shedVisit.test.ts` (behaviour + gait + a fake ball, checks paws and
-  jumps every frame). For drags see `tests/dogExpressions.test.ts` (`r.ball.state = 'dragging'`).
-- Stills: `/tmp/tj53/mk.py` writes step files; it loads helpers from `/tmp/tj52/{pup,mk}.py` (`U(cond)` waits for a condition,
-  `__lk(pos, target)` places the camera, `__slow(f)` slows the page clock). `run.mjs` steps `{down:[x,y]}`, `{move}`, `{up}` drive a real
-  mouse, which tug needs. `/tmp` may be gone: the facts above don't depend on it.
-
-**Dead ends from this session**
-- `cam=pup` doesn't open the doors (and closes them): click `#btn-doors` first. `cam=interior` opens them.
-- `__tj.dog.setCoatSnow(1)` is overwritten every frame; set `__tj.xmas.state.coat = 1` instead, and only after
-  `startActivity`, or he loops shaking by the steps and never comes to rest.
-- `startActivity('shed')` returns `false` unless he's in `IDLE_STOOP` and the swing is exactly 1 (~1.5 s after opening).
-- The user hit "`__tj` is not defined": give them the full `http://localhost:5180/?debug` URL, and say to wait for the loading screen.
+All items in `TODO.md` Feature Ideas are now checked off (`- [x]`). Remaining open polish / non-blocking items:
+1. **User review** of sessions 53–54 (automatic shed pacing, fence sniffing patrols, doorframe peeking, and jump-snap /
+   tug-of-war feel + audio by ear).
+2. **Close-up AO teeth on mat and baseboard** (archive session 23, scratch `/tmp/tj23/`, compare denoiser settings in
+   `quality.ts` with controls and GPU cost).
+3. **Snowy coat build-up** (session 42: `COAT_FILL` in `snowCoat.ts` may be low in ordinary play; check shake-off and
+   build-up in motion).
+4. **Real phone check** (`TODO.md`: "Still to be tried on a real phone"), plus optional §2 backlog items (e.g. Low
+   quality check, camera presets, additional seasonal/environmental polish).
 
 ## 1b. Active Plan — Dog Realism (Phases 1–3)
 
@@ -1157,4 +1058,4 @@ The dog is a scruffy black / white / grey terrier-corgi-beagle mix:
 
 ## Next Session Prompt
 
-Read `HANDOFF.md` §1 and §1a, check `git status -sb`, then do the fence, doorframe, and tugging: Tuck sniffing along the fence, peeking round the doorframe, and tug / jump-snap play with the held ball, in that order. Make one commit per feature with tests and Chrome stills, and push to `master` (no deploy).
+Read `HANDOFF.md` §1 and §1a, check `git status -sb`, then tackle the next open polish or backlog item (for example: close-up AO teeth on the mat and baseboard, snowy coat build-up tuning, or any adjustments from user review of sessions 53–54). Verify with tests and Chrome stills, commit, and push to `master` (no deploy).

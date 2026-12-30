@@ -50,9 +50,12 @@ explicit `.ts` extensions so `node --test` runs them directly. Tests: `tests/*.t
 - Lawn `y = 0`, brick apron `y = 0.045` (`x ∈ [-1.98, 2.75]`, `z ∈ [1.78, 2.52]`), lower step
   `y = 0.16`, top step `y = 0.30`. Ball radius `0.068`; drag lift above the surface
   `0.55 × camera height`, clamped to `[BALL_DRAG_MIN_LIFT = 0.45, BALL_DRAG_Y = 1.15]`.
-- Drag / physics bounds `YARD_BOUNDS`: `x ∈ [-6.8, 7.6]`, `z ∈ [-4.6, 10.5]`. Zoomies and drops
-  stay in `VISIBLE_YARD_BOUNDS` (`x ∈ [-5.0, 5.2]`, `z ∈ [2.7, 8.6]`) so they're visible from the
-  front/quarter cameras.
+- Drag / physics bounds `YARD_BOUNDS`: `x ∈ [-6.8, 7.6]`, `z ∈ [-4.6, 10.5]`. Dog-only bounds
+  `DOG_YARD_BOUNDS` (`x ∈ [-6.8, 11.36]`, `z ∈ [-6.26, 10.5]`) reach ~0.35 m off the back
+  (`z = -6.4`) and right (`x = 11.5`) cedar fence runs while leaving ball physics unchanged; the
+  hero pecan's twin trunks (bridged as one obstacle) and the right tree at `(8.4, -4.2)` are
+  blocked in collision and `routerObstacles`. Zoomies and drops stay in `VISIBLE_YARD_BOUNDS`
+  (`x ∈ [-5.0, 5.2]`, `z ∈ [2.7, 8.6]`) so they're visible from the front/quarter cameras.
 - Homes: `STEP_POS` (top step, yaw −0.82) with doors closed, `ASIDE_POS` `(0.68, 0.045, 2.22)`
   (bricks right of the steps, yaw −1.27) with doors open.
 - Open doors swing out 0.62π; their keep-outs are circles `r = 0.62` at `(hinge x, halfD + 0.42)`
@@ -121,10 +124,17 @@ Needs the doors fully open. He goes by himself when the idle activities are on (
 - Coats dry in 60 s inside against 180 s under the eaves (`wetCoat.ts`), snow melts in 50 s against 150 s.
 
 Phases: `go` (round to the gap between the leaves) → `climb` / `up` (hop to the low step, then the
-top one) → `face` → `in` (straight to `DOOR_MAT` at 0.3 m/s) → `rest` (sits looking out, can be petted)
-→ `turn` → `out` → `off` (hops down between the leaves). `shedFooting` is on from `face` to `out`;
+top one) → `face` → [`peek` →] `in` (straight to `DOOR_MAT` at 0.3 m/s) → `rest` (sits looking out, can be petted)
+→ `turn` → [`peekOut` →] `out` → `off` (hops down between the leaves). `shedFooting` is on from `face` to `out`;
 the hops land on the yard's ground, so it's off for them.
 
+- `peek` / `peekOut` (doorframe peeking, `startActivity('peek')`): when the doors first open from
+  shut on a dry day (with idle activities on), 1.4 s after settling he climbs up, leans in at the
+  doorframe (`stalkWeight` ~0.36, `earPerk` 1), looks left then right round the jamb with a head
+  tilt, sniffs, and either walks in or hops back off. Dry-day idle visits also peek ~40 % of the
+  time. Before an unhurried exit into rain or snow he pauses just inside the sill (`peekOut`) to
+  check both ways first. Any interruption (`visitLeave` / `visitRush` / `visitClose`) breaks either
+  peek off at once.
 - `shake`: in with a coat wetter than `WET_SHAKE` (rain or snow), he shakes once on the mat before sitting.
 - Lying down: on ~60 % of visits, after 5-8 s undisturbed, and those visits last 16 s longer. The sit is
   released as fast as the gait eases the lie in, so he goes straight down without half standing.
@@ -389,6 +399,16 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   happen only once stopped and facing the ball (`posing`: starts at heading error < 0.12 with
   turn rate < 0.15, holds until error > 0.9 or speed > 0.3); the zoomies bow tease and the idle
   happy bow are gated on heading the same way.
+- **Jump-snap & tug-of-war (`TUGGING`):** when the dragged ball is held close to Tuck on the ground
+  (not on the steps, in the shed, in attract mode, or while paused), `ball.setTeaseDip` smoothly
+  lowers the drag lift toward 0.36 m. Holding it within 0.85 m and slow for 0.75 s triggers either
+  a playful jump-snap (`snap:crouch` → `snap:hop`, jaws open wide, `onSnap` clack at the apex,
+  occasionally catching or latching into tug, rate-limited) or a direct tug grip (`TUGGING`,
+  `ball.setTugging(true)`). During tug the ball stays in his mouth while the pointer still updates
+  `ball.dragTarget`: he braces low (`stalkWeight` 0.72), shakes his head with play growls, and
+  steps back gently (idle re-centring steps, no skating). Pulling hard away or waiting 2–4 s makes
+  him let go back to normal dragging; releasing mid-tug lets him win the ball into celebratory
+  zoomies. Quick taps, normal flicks and drag cancels stay clean and always re-enable OrbitControls.
 - **CHASING:** lead-predicts a rolling ball. Mini-pounces at a still-bouncing ball.
   - *Lunge* (a ball on the ground: < 9 cm up, rolling < 2.2 m/s, not on the steps): once it is
     within ~26° of the heading and about a quarter second out (`0.52 + 0.22 × speed` m, 0.55–1.3 m),
@@ -473,6 +493,14 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     obstacles), sniffs 2–5.5 s in bursts (0.45–0.95 s on, 0.3–1.2 s off) with the head sweeping,
     or looks about / sits facing the camera. A click: it turns to you and wiggles, then carries on.
     20 % of strolls end in a nap.
+  - *Fence patrol* (`WANDERING`, `startActivity('fence')`, weight 0.9 dry, 2.5 when Pup camera is
+    active; skipped in rain): walks out to one of `FENCE_STRETCHES` along the right (`x = 11.5`) or
+    back (`z = -6.4`, clearing the pecan trunks and right tree) cedar runs using `DOG_YARD_BOUNDS`,
+    tracks nose-down along the pickets (`fence:patrol`, `sniffWeight` 0.85) between 2–3 sniffing
+    stops (`fence:sniff`, occasionally pausing with ears perked to listen past the fence), then
+    ambles home. `pupFollowCam.ts` follows him out to both fences on the yard side, and
+    `trample.ts` covers x −7.6 … 12.0, z −6.8 … 12.8 so grass presses and snow prints reach the
+    pickets.
   - *A nap* (`NAPPING`, weight 1.2 + 4 × `tired`): to `napSpot()` (main.ts: a sunny patch in view,
     see below; null → the right end of the brick apron), turns round on the spot 0.9–1.8 times
     with the nose down, lies down (`lieWeight`) and looks about for 2.5–6 s, sleeps 22–52 s, wakes
@@ -512,8 +540,8 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
     rain mode, so the old paths are bit-identical.
   - Outings from the step start with a calm hop down toward where they're heading (`hopOff`).
     Each ends with `RETURNING` (an amble; a gallop after zoomies) and `settle()` re-rolls the
-    threshold (unless the coat is soaked: a shake first). Debug: `startActivity('wander' | 'nap' | 'zoomies' | 'snow' | 'shake')`, `activity`
-    (e.g. `nap:sleep`, `snow:watch`).
+    threshold (unless the coat is soaked: a shake first). Debug: `startActivity('wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek')`, `activity`
+    (e.g. `fence:patrol`, `shed:peek`, `tug`, `nap:sleep`, `snow:watch`).
   - **Nap spots** (`pickNapSpot` in `main.ts`): 48 random visible-yard points; in the sun (a ray
     toward the sun misses the shed's box and the tree crowns modelled as 7 spheres), scored by
     distance from the pup plus noise, +20 if off screen (NDC |x| < 0.75, y −0.7 … 0.45). None when
@@ -589,8 +617,8 @@ view as for self-fetch, falling back to the apron from inside the shed or a poin
 
 ## Interactive grass and blowing leaves
 
-- **Trample / footprint field** (`trample.ts`): a 512² HalfFloat target over x −7.6 … 8.4,
-  z −5 … 11 (3 cm texels). R = how flat, GB = push direction × R. Each frame (only while something
+- **Trample / footprint field** (`trample.ts`): a 512² HalfFloat target over x −7.6 … 12.0,
+  z −6.8 … 12.8 (~3.8 cm texels; 1.9 cm at 1024² in snow), covering both fence runs. R = how flat, GB = push direction × R. Each frame (only while something
   stamped in the last ~56 s) a full-screen multiply fades it (`exp(−dt / 7 s)`, batched to ≤ 30 Hz
   so half-float steps don't stall) and instanced elliptical stamps blend over it (`SrcAlpha /
   OneMinusSrcAlpha`, alpha = `1 − exp(−strength · dt)`, soft edge). Stamps: grounded paws on the
@@ -632,7 +660,7 @@ view as for self-fetch, falling back to the apron from inside the shed or a poin
   petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
   `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`
   (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
-  `startActivity(kind)` (`'wander' | 'nap' | 'zoomies' | 'snow' | 'shake'`), `express(kind)`
+  `startActivity(kind)` (`'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek'`), `express(kind)`
   (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`), `dropLeaf(x?, y?, z?)`, `dropPetal()`,
   `setIdle(on)`; `getState()` includes `activity` and `expression`. `dog.setDebugCommand(fields)` holds
   extra gait fields in a debug pose (`doglab.html?cmd={...}`).
