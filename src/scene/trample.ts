@@ -9,10 +9,10 @@ import * as THREE from 'three';
 // alpha-blended over the old value, so a fresh press replaces the old direction, and the fade
 // scales all three channels alike (the direction survives it).
 
-/** The square of ground the field covers (world XZ, metres): the yard plus a margin. */
+/** The square of ground the field covers (world XZ, metres): the yard out to both fence runs. */
 const MIN_X = -7.6;
-const MIN_Z = -5.0;
-const SIZE = 16;
+const MIN_Z = -6.8;
+const SIZE = 19.6;
 const RES = 512;
 /** Spring-back time constant (s). */
 const RECOVER_TAU = 7;

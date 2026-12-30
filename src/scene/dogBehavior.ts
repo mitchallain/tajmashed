@@ -48,6 +48,8 @@ import { DOOR_MAT } from './interiorLayout.ts';
 import { clamp, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 import {
   ASIDE_POS,
+  DOG_YARD_BOUNDS,
+  FENCE_STRETCHES,
   LOW_STEP,
   STEP_POS,
   TOP_STEP,
@@ -132,6 +134,8 @@ export interface DogBehaviorOptions {
   expressive?: boolean;
   /** RNG for the expressions (default: the main one). A separate stream keeps them from shifting it. */
   expressiveRng?: () => number;
+  /** Prefer sniffing along the fence when the Pup camera is following him (otherwise it's off-camera). */
+  preferFence?: () => boolean;
 }
 
 export interface BallSnapshot {
@@ -222,8 +226,8 @@ export interface DogBehaviorController {
   ): GaitCommand;
 }
 
-/** 'shed': a visit inside (doors fully open). */
-export type IdleActivityKind = 'wander' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed';
+/** 'fence': patrol along the cedar fence; 'shed': a visit inside (doors fully open). */
+export type IdleActivityKind = 'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed';
 /**
  * 'bark' (any time but asleep or carrying), 'tilt', 'flick', 'scratch' / 'scent' / 'yawn' (sitting
  * at rest), 'twitch' (asleep), 'listen' (strolling between stops).
@@ -422,6 +426,13 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     lookZ: number;
     act: StopAct;
     dur: number;
+    /** Patrol stop along the cedar fence. */
+    fence?: boolean;
+    /** Walking directly along the fence from the previous fence stop. */
+    fenceFollow?: boolean;
+    /** Yard-side normal of the fence at this stop (points away from the pickets). */
+    fenceNx?: number;
+    fenceNz?: number;
   }
   const stops: Stop[] = [];
   let stopIdx = 0;
@@ -429,6 +440,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let dwellLeft = 0;
   let legTime = 0;
   let wanderSpeed = 0.6;
+  let fencePatrol = false;
+  let fenceSpeed = 0.5;
+  /** Mid-sniff pause listening past the fence pickets (expressive). */
+  let fenceListen = 0;
   // Napping
   type NapPhase = 'go' | 'circle' | 'down' | 'sleep' | 'wake' | 'stretch' | 'shake';
   let napPhase: NapPhase = 'go';
@@ -600,6 +615,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     if (s === 'ANTICIPATING') posing = false;
     if (s !== 'SNOW_PLAY') flake.active = false;
     if (s !== 'SNOW_PLAY' && s !== 'NAPPING') shakeT = -1;
+    if (s !== 'WANDERING') {
+      fencePatrol = false;
+      fenceListen = 0;
+    }
     restAct = null;
     butterfly = null;
     butterflySince = -Infinity;
@@ -651,7 +670,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   /** Safe landing spot on the ground (never inside obstacles / step boxes). */
   const groundSpot = (x: number, z: number, out: THREE.Vector3): THREE.Vector3 => {
-    const r = resolveYardCollision(x, z, DOG_RADIUS, doorsOpen, false);
+    const r = resolveYardCollision(x, z, DOG_RADIUS, doorsOpen, false, DOG_YARD_BOUNDS);
     return out.set(r.x, getYardSurface(r.x, r.z).y, r.z);
   };
 
@@ -681,7 +700,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
    */
   const steerTo = (target: XZ, topSpeed: number, dt: number, arrive = 0.0, yawBias = 0): number => {
     const dist = Math.hypot(target.x - position.x, target.z - position.z);
-    const wp = nextWaypointAroundShed({ x: position.x, z: position.z }, target, DOG_RADIUS, doorsOpen);
+    const wp = nextWaypointAroundShed({ x: position.x, z: position.z }, target, DOG_RADIUS, doorsOpen, DOG_YARD_BOUNDS);
     const wdx = wp.x - position.x;
     const wdz = wp.z - position.z;
     let desiredYaw = Math.hypot(wdx, wdz) > 1e-3 ? Math.atan2(wdx, wdz) : yaw;
@@ -704,7 +723,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     const step = Math.min(speed * dt, dist + 0.05);
     let nx = position.x + fwdX() * step;
     let nz = position.z + fwdZ() * step;
-    const res = resolveYardCollision(nx, nz, DOG_RADIUS, doorSwing, false);
+    const res = resolveYardCollision(nx, nz, DOG_RADIUS, doorSwing, false, DOG_YARD_BOUNDS);
     nx = res.x;
     nz = res.z;
     position.set(nx, getYardSurface(nx, nz).y, nz);
@@ -715,7 +734,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     speed = Math.max(0, speed - 7.5 * dt);
     if (onStep(position)) speed = 0;
     if (speed > 0) {
-      const res = resolveYardCollision(position.x + fwdX() * speed * dt, position.z + fwdZ() * speed * dt, DOG_RADIUS, doorSwing, false);
+      const res = resolveYardCollision(position.x + fwdX() * speed * dt, position.z + fwdZ() * speed * dt, DOG_RADIUS, doorSwing, false, DOG_YARD_BOUNDS);
       position.set(res.x, getYardSurface(res.x, res.z).y, res.z);
     }
   };
@@ -971,10 +990,72 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     dwelling = false;
     legTime = 0;
     wanderSpeed = 0.5 + rng() * 0.3;
+    fencePatrol = false;
+    fenceListen = 0;
     if (expressive) {
       meander = 0;
       meanderSeed = xr() * Math.PI * 2;
       listenIn = 5 + xr() * 10;
+    }
+    sitting = false;
+    resetSniff();
+    enter('WANDERING');
+  };
+
+  /** Walk out to a clear stretch of the cedar fence and nose along the pickets for 2–3 stops. */
+  const startFencePatrol = (): void => {
+    stops.length = 0;
+    let totalW = 0;
+    for (const s of FENCE_STRETCHES) totalW += s.weight;
+    let pick = rng() * totalW;
+    let stretch = FENCE_STRETCHES[0];
+    for (const s of FENCE_STRETCHES) {
+      pick -= s.weight;
+      if (pick <= 0) {
+        stretch = s;
+        break;
+      }
+    }
+    const avail = stretch.max - stretch.min;
+    const span = Math.min(avail, 2.4 + rng() * 1.6);
+    const startMin = stretch.min + rng() * Math.max(0, avail - span);
+    const nStops = rng() < 0.35 ? 2 : 3;
+    // Start at the end closer to Tuck so he doesn't walk past the whole stretch first
+    const pt = (u: number): XZ => (stretch.axis === 'x' ? { x: u, z: stretch.line + stretch.nz * 0.38 } : { x: stretch.line + stretch.nx * 0.38, z: u });
+    const a = pt(startMin);
+    const b = pt(startMin + span);
+    const rev = Math.hypot(b.x - position.x, b.z - position.z) < Math.hypot(a.x - position.x, a.z - position.z);
+    for (let k = 0; k < nStops; k++) {
+      const f = nStops > 1 ? k / (nStops - 1) : 0;
+      const u = startMin + (rev ? 1 - f : f) * span;
+      const raw = pt(u);
+      const r = resolveYardCollision(raw.x, raw.z, DOG_RADIUS, doorsOpen, false, DOG_YARD_BOUNDS);
+      const lookX = stretch.axis === 'x' ? u : stretch.line;
+      const lookZ = stretch.axis === 'x' ? stretch.line : u;
+      stops.push({
+        x: r.x,
+        z: r.z,
+        lookX,
+        lookZ,
+        act: 'sniff',
+        dur: 2.2 + rng() * 2.0,
+        fence: true,
+        fenceFollow: k > 0,
+        fenceNx: stretch.nx,
+        fenceNz: stretch.nz,
+      });
+    }
+    stopIdx = 0;
+    dwelling = false;
+    legTime = 0;
+    wanderSpeed = 0.95 + rng() * 0.25;
+    fenceSpeed = 0.46 + rng() * 0.12;
+    fencePatrol = true;
+    fenceListen = 0;
+    if (expressive) {
+      meander = 0;
+      meanderSeed = xr() * Math.PI * 2;
+      listenIn = 7 + xr() * 10;
     }
     sitting = false;
     resetSniff();
@@ -1247,6 +1328,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     }
     if (tired < 0.5) choices.push([startFreeZoomies, raining ? 0.4 : 1]);
     if (snowing) choices.push([() => startSnowPlay(), 3.5]);
+    if (!raining) choices.push([startFencePatrol, opts.preferFence?.() ? 2.5 : 0.9]);
     let total = 0;
     for (const [, w] of choices) total += w;
     let r = rng() * total;
@@ -1264,7 +1346,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   /** An outing is over: amble home (or now and then, after a stroll, a nap). */
   const finishOuting = (): void => {
     resetSniff();
-    if (state === 'WANDERING' && idleOn && !(raining && canVisit()) && rng() < 0.2) {
+    if (!fencePatrol && state === 'WANDERING' && idleOn && !(raining && canVisit()) && rng() < 0.2) {
       startNap();
       return;
     }
@@ -1337,6 +1419,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         case 'CALLED':
           return 'call:' + callPhase;
         case 'WANDERING':
+          if (fencePatrol) return 'fence:' + (dwelling ? 'sniff' : stops[stopIdx]?.fenceFollow ? 'patrol' : 'go');
           return 'wander:' + (stops[stopIdx]?.act ?? '') + (dwelling ? '' : '-go');
         case 'NAPPING':
           return 'nap:' + napPhase;
@@ -1371,6 +1454,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       boredFor = 0;
       if (kind === 'shed') startVisit();
       else if (kind === 'wander') startWander();
+      else if (kind === 'fence') startFencePatrol();
       else if (kind === 'nap') startNap();
       else if (kind === 'snow') startSnowPlay();
       else if (kind === 'shake') startSnowPlay(true);
@@ -2122,7 +2206,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               const want = Math.min(LUNGE_SURGE, Math.max(speed, 2.2) + 1.2, Math.sqrt(2 * LUNGE_DECEL * gap) + LUNGE_ARRIVE_SPEED) * mobility;
               speed += clamp(want - speed, -LUNGE_DECEL * dt, LUNGE_ACCEL * dt);
               const step = speed * dt;
-              const res = resolveYardCollision(position.x + fwdX() * step, position.z + fwdZ() * step, DOG_RADIUS, doorSwing, false);
+              const res = resolveYardCollision(position.x + fwdX() * step, position.z + fwdZ() * step, DOG_RADIUS, doorSwing, false, DOG_YARD_BOUNDS);
               position.set(res.x, getYardSurface(res.x, res.z).y, res.z);
               // In the window around the diving mouth (and never once the chest would bump it)
               const ax = ball.pos.x - position.x;
@@ -2428,17 +2512,32 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               }
               break;
             }
-            // (expressive: a meandering line rather than a ruler-straight one)
+            // (expressive: a meandering line rather than a ruler-straight one; tighter along the fence)
             let bias = 0;
             if (expressive) {
               meander += speed * dt;
-              bias = 0.3 * Math.sin(meander * 3.6 + meanderSeed) + 0.12 * Math.sin(meander * 1.3 + 2 * meanderSeed);
+              const mScale = st.fenceFollow ? 0.25 : 1;
+              bias = mScale * (0.3 * Math.sin(meander * 3.6 + meanderSeed) + 0.12 * Math.sin(meander * 1.3 + 2 * meanderSeed));
             }
-            const d = steerTo(st, wanderSpeed, dt, 0.0, bias);
-            // The nose goes down over the last stretch to something worth a sniff
-            sniffWant = st.act === 'sniff' ? 0.75 * smoothstep(0.8, 0.25, d) : 0;
-            cmd.headLookWorld = look.set(st.lookX, position.y + 0.2, st.lookZ);
-            if (expressive && d > 1.1) {
+            const legSpeed = st.fenceFollow ? fenceSpeed : wanderSpeed;
+            const d = steerTo(st, legSpeed, dt, 0.0, bias);
+            // The nose goes down over the last stretch to something worth a sniff, and stays down
+            // when tracking along the fence between stops.
+            if (st.fenceFollow) {
+              sniffWant = 0.85;
+              sniffBursts(dt);
+              const nx = st.fenceNx ?? 0;
+              const nz = st.fenceNz ?? 0;
+              cmd.headLookWorld = look.set(
+                position.x + fwdX() * 0.55 - nx * 0.34,
+                position.y + 0.18 + 0.06 * Math.sin(elapsed * 2.2),
+                position.z + fwdZ() * 0.55 - nz * 0.34
+              );
+            } else {
+              sniffWant = st.act === 'sniff' ? 0.75 * smoothstep(0.8, 0.25, d) : 0;
+              cmd.headLookWorld = look.set(st.lookX, position.y + 0.2, st.lookZ);
+            }
+            if (expressive && d > 1.1 && !st.fenceFollow) {
               // On the way the nose weaves from side to side, dipping to a scent now and then, and
               // once in a while the pup stops dead to listen
               const a = yaw + 0.45 * Math.sin(meander * 2.6 + meanderSeed);
@@ -2454,24 +2553,39 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
                 if (xr() < 0.5) startTilt(listenDur * 0.7, xr() < 0.5 ? 1 : -1);
               }
             }
-            if (d < 0.12 || legTime > 14) {
+            const legMax = st.fence && !st.fenceFollow ? 38 : 14;
+            if (d < 0.12 || legTime > legMax) {
               dwelling = true;
               dwellLeft = st.dur;
               legTime = 0;
               glanceTimer = 0.5;
+              fenceListen = st.fence && expressive && xr() < 0.38 ? 0.9 + xr() * 0.6 : 0;
+              if (fenceListen > 0) startTilt(fenceListen * 0.7, xr() < 0.5 ? 1 : -1);
             }
           } else {
             brake(dt);
             dwellLeft -= dt;
             const faceYaw = Math.atan2(st.lookX - position.x, st.lookZ - position.z);
             if (st.act === 'sniff') {
-              // Nose down, working the spot: bursts of sniffs, the head sweeping a little
               if (Math.hypot(st.lookX - position.x, st.lookZ - position.z) > 0.08) turnToward(faceYaw, 2.5, dt);
-              sniffWant = 1;
-              sniffBursts(dt);
-              const sweep = Math.sin(elapsed * 0.9 + stopIdx) * 0.35;
-              look.set(position.x + Math.sin(yaw + sweep) * 0.6, position.y + 0.2, position.z + Math.cos(yaw + sweep) * 0.6);
-              cmd.headLookWorld = look;
+              if (st.fence && fenceListen > 0 && dwellLeft < st.dur * 0.55) {
+                // Ears up, listening to something on the other side of the fence
+                fenceListen -= dt;
+                resetSniff();
+                cmd.earPerk = 1;
+                cmd.tailStill = 0.7;
+                const nx = st.fenceNx ?? 0;
+                const nz = st.fenceNz ?? 0;
+                look.set(st.lookX - nx * 2.5, position.y + 0.95, st.lookZ - nz * 2.5);
+                cmd.headLookWorld = look;
+              } else {
+                // Nose down, working the spot: bursts of sniffs, the head sweeping a little
+                sniffWant = 1;
+                sniffBursts(dt);
+                const sweep = Math.sin(elapsed * 0.9 + stopIdx) * (st.fence ? 0.45 : 0.35);
+                look.set(position.x + Math.sin(yaw + sweep) * 0.6, position.y + 0.2, position.z + Math.cos(yaw + sweep) * 0.6);
+                cmd.headLookWorld = look;
+              }
             } else {
               resetSniff();
               if (st.act === 'sit') {

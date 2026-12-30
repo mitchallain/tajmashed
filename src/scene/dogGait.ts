@@ -1018,6 +1018,16 @@ export function createDogGaitEngine(): DogGaitEngine {
         gHind = rootY;
       }
       if (shedFooting) {
+        // Don't lift the pelvis/chest above a planted paw just because its partner is swinging over a higher sill
+        const pairG = (a: number, b: number, fallback: number): number => {
+          const ga = legs[a].planted ? legs[a].plant.y - PAW_Y : groundAt(legs[a].foot.x, legs[a].foot.z);
+          const gb = legs[b].planted ? legs[b].plant.y - PAW_Y : groundAt(legs[b].foot.x, legs[b].foot.z);
+          if (legs[a].planted && !legs[b].planted) return Math.min(ga, gb);
+          if (legs[b].planted && !legs[a].planted) return Math.min(ga, gb);
+          return fallback;
+        };
+        gHind = pairG(0, 2, gHind);
+        gFore = pairG(1, 3, gFore);
         // The ground under a swinging paw steps 44 mm at the sill: carry the body over it smoothly
         const a = Number.isFinite(shedFore) ? 1 - Math.exp(-12 * dt) : 1;
         gFore = shedFore = a === 1 ? gFore : lerp(shedFore, gFore, a);

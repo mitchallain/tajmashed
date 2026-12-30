@@ -1398,6 +1398,7 @@ async function boot(): Promise<void> {
     return best;
   };
   dog.setNapSpotProvider(pickNapSpot);
+  dog.setPreferFence(() => pupCam.active);
   // Idle activities (?idle=on|off; off with ?debug so automation stays deterministic)
   const idleParam = urlParams.get('idle');
   idleOn = idleParam === 'on' || (idleParam !== 'off' && !urlParams.has('debug'));

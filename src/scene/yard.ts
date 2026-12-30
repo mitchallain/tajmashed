@@ -33,10 +33,41 @@ interface Circle {
   r: number;
 }
 
+export interface YardBounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
 /** Where the user may drag the ball and where it can roll (inside the fences / trees). */
-export const YARD_BOUNDS = { minX: -6.8, maxX: 7.6, minZ: -4.6, maxZ: 10.5 } as const;
+export const YARD_BOUNDS: YardBounds = { minX: -6.8, maxX: 7.6, minZ: -4.6, maxZ: 10.5 } as const;
+/** Where Tuck may walk: reaches ~0.35 m off the back and right fence pickets (no left run). */
+export const DOG_YARD_BOUNDS: YardBounds = { minX: -6.8, maxX: 11.36, minZ: -6.26, maxZ: 10.5 } as const;
 /** Front/side lawn that stays in view of the default cameras (zoomies and ball drops). */
 export const VISIBLE_YARD_BOUNDS = { minX: -5.0, maxX: 5.2, minZ: 2.7, maxZ: 8.6 } as const;
+
+export interface FenceStretch {
+  /** Which run this stretch lies along. */
+  readonly axis: 'x' | 'z';
+  /** Fixed coordinate of the picket line (z for back run, x for right run). */
+  readonly line: number;
+  /** Walkable interval along the run (clear of tree trunks and fence ends). */
+  readonly min: number;
+  readonly max: number;
+  /** Unit normal pointing from the pickets into the yard. */
+  readonly nx: number;
+  readonly nz: number;
+  /** Relative selection weight (favours the right run whose front end is in direct sight). */
+  readonly weight: number;
+}
+
+/** Clear patrol stretches along the back (z = -6.4) and right (x = 11.5) cedar fence runs. */
+export const FENCE_STRETCHES: readonly FenceStretch[] = [
+  { axis: 'z', line: 11.5, min: -4.8, max: 2.8, nx: -1, nz: 0, weight: 0.45 },
+  { axis: 'x', line: -6.4, min: 2.4, max: 9.6, nx: 0, nz: 1, weight: 0.35 },
+  { axis: 'x', line: -6.4, min: -5.6, max: -1.8, nx: 0, nz: 1, weight: 0.2 },
+];
 /** Random ball drop window (subset of the visible yard). */
 const DROP_BOUNDS = { minX: -4.5, maxX: 4.8, minZ: 2.7, maxZ: 7.6 } as const;
 
@@ -91,6 +122,19 @@ const LIRIOPE: readonly Circle[] = [
   { x: -2.4, z: 1.83, r: 0.32 },
   { x: -3.3, z: 2.2, r: 0.32 },
 ];
+/**
+ * Tree trunks in the outer fence strip (hero pecan's twin trunks + the ~0.45 m gap between them
+ * bridged as one obstacle, and the broadleaf evergreen on the right). All lie outside YARD_BOUNDS
+ * so ball physics and inner-yard routes are unchanged.
+ */
+const YARD_TREES: readonly Circle[] = [
+  { x: -0.25, z: -5.25, r: 0.4 },
+  { x: 0.3, z: -5.33, r: 0.36 },
+  { x: 0.85, z: -5.4, r: 0.36 },
+  { x: 8.4, z: -4.2, r: 0.42 },
+];
+const PECAN_BOX: Box = { minX: -0.65, maxX: 1.21, minZ: -5.76, maxZ: -4.85 };
+const RIGHT_TREE_BOX: Box = { minX: 7.98, maxX: 8.82, minZ: -4.62, maxZ: -3.78 };
 /**
  * Obstacles that come and go (Christmas mode's snowman): round keep-outs for the pup and the ball,
  * boxes for the router, and something to sniff at.
@@ -230,7 +274,8 @@ export function resolveYardCollision(
   z: number,
   radius: number,
   doors: DoorState,
-  allowSteps = true
+  allowSteps = true,
+  bounds: YardBounds = YARD_BOUNDS
 ): { x: number; z: number; nx: number; nz: number; hit: boolean } {
   const swing = doorAmount(doors);
   if (!Number.isFinite(x)) x = 0;
@@ -290,14 +335,15 @@ export function resolveYardCollision(
     pushBox(SHED_BOX);
     if (!allowSteps) pushBox(STEPS_BOX);
     for (const c of LIRIOPE) pushCircle(c);
+    for (const c of YARD_TREES) pushCircle(c);
     for (const c of extraObstacles) pushCircle(c);
     if (swing > 0) for (const hx of DOOR_HINGES_X) pushCircle(doorSwingCircle(hx, swing));
 
     // Outer bounds (fences / tree line)
-    const loX = YARD_BOUNDS.minX + radius;
-    const hiX = YARD_BOUNDS.maxX - radius;
-    const loZ = YARD_BOUNDS.minZ + radius;
-    const hiZ = YARD_BOUNDS.maxZ - radius;
+    const loX = bounds.minX + radius;
+    const hiX = bounds.maxX - radius;
+    const loZ = bounds.minZ + radius;
+    const hiZ = bounds.maxZ - radius;
     if (px < loX) {
       record(loX - px, 1, 0);
       px = loX;
@@ -471,7 +517,7 @@ interface RouterObstacle {
 
 function routerObstacles(radius: number, doorsOpen: boolean): RouterObstacle[] {
   const pad = radius + 0.12;
-  const raw = [SHED_BOX, STEPS_BOX, LIRIOPE_BED];
+  const raw = [SHED_BOX, STEPS_BOX, LIRIOPE_BED, PECAN_BOX, RIGHT_TREE_BOX];
   if (doorsOpen) raw.push(DOOR_ZONE);
   for (const c of extraObstacles) raw.push({ minX: c.x - c.r, maxX: c.x + c.r, minZ: c.z - c.r, maxZ: c.z + c.r });
   return raw.map((core) => ({ core, padded: expand(core, pad) }));
@@ -498,7 +544,13 @@ function segmentClear(a: XZ, b: XZ, obstacles: RouterObstacle[]): boolean {
  * whose nodes sit just outside each padded obstacle's corners (the 4 shed corners land at
  * ±(halfW + radius + 0.3), ±(halfD + radius + 0.3)).
  */
-export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOpen: boolean): XZ {
+export function nextWaypointAroundShed(
+  from: XZ,
+  to: XZ,
+  radius: number,
+  doorsOpen: boolean,
+  bounds: YardBounds = YARD_BOUNDS
+): XZ {
   const obstacles = routerObstacles(radius, doorsOpen);
   if (segmentClear(from, to, obstacles)) return { x: to.x, z: to.z };
 
@@ -508,7 +560,7 @@ export function nextWaypointAroundShed(from: XZ, to: XZ, radius: number, doorsOp
     for (const x of [b.minX - off, b.maxX + off]) {
       for (const z of [b.minZ - off, b.maxZ + off]) {
         if (obstacles.some((o) => inBox(o.padded, x, z))) continue;
-        if (x < YARD_BOUNDS.minX + radius || x > YARD_BOUNDS.maxX - radius || z < YARD_BOUNDS.minZ + radius || z > YARD_BOUNDS.maxZ - radius) continue;
+        if (x < bounds.minX + radius || x > bounds.maxX - radius || z < bounds.minZ + radius || z > bounds.maxZ - radius) continue;
         nodes.push({ x, z });
       }
     }
@@ -602,7 +654,14 @@ export function getSniffSpots(): readonly XZ[] {
  * Where to stand to sniff `spot`: `reach` metres back from it, on the side facing `from`, pushed
  * clear of obstacles (the nose can then reach the spot over the edge of a bed or wall).
  */
-export function sniffStance(spot: XZ, from: XZ, reach: number, radius: number, doors: DoorState): XZ {
+export function sniffStance(
+  spot: XZ,
+  from: XZ,
+  reach: number,
+  radius: number,
+  doors: DoorState,
+  bounds: YardBounds = YARD_BOUNDS
+): XZ {
   let dx = from.x - spot.x;
   let dz = from.z - spot.z;
   const l = Math.hypot(dx, dz);
@@ -613,7 +672,7 @@ export function sniffStance(spot: XZ, from: XZ, reach: number, radius: number, d
     dx /= l;
     dz /= l;
   }
-  const r = resolveYardCollision(spot.x + dx * reach, spot.z + dz * reach, radius, doors, false);
+  const r = resolveYardCollision(spot.x + dx * reach, spot.z + dz * reach, radius, doors, false, bounds);
   return { x: r.x, z: r.z };
 }
 

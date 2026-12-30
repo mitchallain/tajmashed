@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SHED } from './scene/dimensions.ts';
 import { SILL } from './scene/interiorLayout.ts';
 import { clamp } from './scene/mathUtil.ts';
-import { resolveYardCollision, STEP_POS, YARD_BOUNDS, type XZ } from './scene/yard.ts';
+import { DOG_YARD_BOUNDS, resolveYardCollision, STEP_POS, YARD_BOUNDS, type XZ } from './scene/yard.ts';
 
 // Pup camera follow: while the pup preset is selected, the camera and its look target ride along
 // with the pup. The look target eases after it quickly and the camera more lazily toward the
@@ -173,10 +173,33 @@ export function createPupFollowCam(host: PupFollowHost): PupFollowCam {
       cam.x = p.x + (dx / d) * MIN_DIST;
       cam.z = p.z + (dz / d) * MIN_DIST;
     }
-    // Out of the shed walls, the fences and the snowman
-    const c = resolveYardCollision(cam.x, cam.z, CAMERA_RADIUS, swing);
+    // Out of the shed walls, the fences, the trees and the snowman
+    const c = resolveYardCollision(cam.x, cam.z, CAMERA_RADIUS, swing, true, DOG_YARD_BOUNDS);
     cam.x = c.x;
     cam.z = c.z;
+    if (c.hit) {
+      const dx = cam.x - tgt.x;
+      const dz = cam.z - tgt.z;
+      if (Math.hypot(dx, dz) < MIN_DIST) {
+        // Clamping against a fence pushed the camera onto the pup: slide along the yard side
+        const tx = -c.nz;
+        const tz = c.nx;
+        const side = dx * tx + dz * tz >= 0 ? 1 : -1;
+        const ax = c.nx * 0.55 + tx * side * 0.84;
+        const az = c.nz * 0.55 + tz * side * 0.84;
+        const al = Math.hypot(ax, az) || 1;
+        const pushed = resolveYardCollision(
+          tgt.x + (ax / al) * MIN_DIST,
+          tgt.z + (az / al) * MIN_DIST,
+          CAMERA_RADIUS,
+          swing,
+          true,
+          DOG_YARD_BOUNDS
+        );
+        cam.x = pushed.x;
+        cam.z = pushed.z;
+      }
+    }
   };
 
   return {

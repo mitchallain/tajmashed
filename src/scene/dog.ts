@@ -94,6 +94,8 @@ export interface DogController {
   setOfferSpotProvider(fn: ((dogPos: THREE.Vector3) => XZ | null) | null): void;
   /** Where to nap: a sunny spot in view (null: by the steps). */
   setNapSpotProvider(fn: ((dogPos: THREE.Vector3) => XZ | null) | null): void;
+  /** Prefer fence patrols when the Pup camera is following him. */
+  setPreferFence(fn: (() => boolean) | null): void;
   /** Idle activities (pottering about, naps, zoomies, chasing leaves) on / off. */
   setIdleActivities(on: boolean): void;
   /** What the pup is up to by itself ('' if nothing), e.g. 'nap:sleep'. */
@@ -2770,12 +2772,14 @@ export async function createDog(
   const gait = createDogGaitEngine();
   let offerProvider: ((dogPos: THREE.Vector3) => XZ | null) | null = null;
   let napProvider: ((dogPos: THREE.Vector3) => XZ | null) | null = null;
+  let preferFenceFn: (() => boolean) | null = null;
   const behavior = createDogBehavior(Math.random, {
     selfFetchAfter: SELF_FETCH_AFTER,
     offerSpot: (p) => offerProvider?.(p) ?? null,
     idleAfter: IDLE_AFTER,
     butterflies,
     napSpot: (p) => napProvider?.(p) ?? null,
+    preferFence: () => preferFenceFn?.() ?? false,
     expressive: true,
   });
   root.position.copy(behavior.position);
@@ -3349,6 +3353,9 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     },
     setNapSpotProvider(fn) {
       napProvider = fn;
+    },
+    setPreferFence(fn) {
+      preferFenceFn = fn;
     },
     setIdleActivities(on: boolean) {
       behavior.setIdleActivities(on);

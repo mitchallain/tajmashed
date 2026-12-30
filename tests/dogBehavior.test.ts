@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type LeafSnapshot } from '../src/scene/dogBehavior.ts';
-import { ASIDE_POS, STEP_POS, YARD_BOUNDS, getYardSurface, inDoorSweep, underRoof } from '../src/scene/yard.ts';
+import { ASIDE_POS, DOG_YARD_BOUNDS, STEP_POS, getYardSurface, inDoorSweep, underRoof } from '../src/scene/yard.ts';
 import { createDogGaitEngine, type JumpSpec } from '../src/scene/dogGait.ts';
 import { createDogSkeleton, BONE, BALL_SOCKET, LEG_CHAINS, BODY_BONES } from '../src/scene/dogSkeleton.ts';
 import { SHED } from '../src/scene/dimensions.ts';
@@ -648,7 +648,7 @@ describe('stochastic fetch AI state machine', () => {
           const p = beh.position;
           if (![p.x, p.y, p.z, beh.yaw].every(Number.isFinite)) bad = 'NaN';
           else if (insideShed(p)) bad = `inside the shed at ${p.x.toFixed(2)},${p.z.toFixed(2)}`;
-          else if (p.x < YARD_BOUNDS.minX || p.x > YARD_BOUNDS.maxX || p.z < YARD_BOUNDS.minZ || p.z > YARD_BOUNDS.maxZ) bad = 'out of the yard';
+          else if (p.x < DOG_YARD_BOUNDS.minX || p.x > DOG_YARD_BOUNDS.maxX || p.z < DOG_YARD_BOUNDS.minZ || p.z > DOG_YARD_BOUNDS.maxZ) bad = 'out of the yard';
         },
       });
       assert.equal(bad, '', `seed ${seed}: ${bad}`);
