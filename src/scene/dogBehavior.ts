@@ -71,6 +71,7 @@ import {
 export type DogBehaviorState =
   | 'IDLE_STOOP'
   | 'ANTICIPATING'
+  | 'TUGGING'
   | 'LEAP_OFF_STOOP'
   | 'CHASING'
   | 'ZOOMIES'
@@ -142,12 +143,20 @@ export interface BallSnapshot {
   state: BallState;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
+  /** Where the pointer is pulling the dragged ball on the yard plane (for tug play). */
+  dragTarget?: Readonly<XZ>;
+  /** False during attract mode or photo pause so automated / paused drags don't trigger tug or jump-snap. */
+  tugAllowed?: boolean;
 }
 
 export interface BehaviorCallbacks {
   onCatchBall(): void;
   onDropBall(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   onStartJump(spec: JumpSpec): void;
+  /** Gripped the dragged ball for a brief tug-of-war (ball stays 'dragging', follows mouth). */
+  onStartTug?(): void;
+  /** Ended a tug-of-war: `won` = user let go and Tuck keeps the ball, false = back to normal drag. */
+  onEndTug?(won: boolean): void;
   /** Landed on the leaf (pins it to the ground for a moment). */
   onPounceLeaf?(id: number): void;
   /** Snapped at a snowflake (the jaws closing). */
@@ -167,6 +176,8 @@ export interface DogBehaviorController {
   readonly position: THREE.Vector3;
   readonly yaw: number;
   readonly carryingBall: boolean;
+  /** Currently gripping the dragged ball in a tug-of-war. */
+  readonly tuggingBall: boolean;
   setDoorsOpen(open: boolean): void;
   /**
    * Eased door swing 0..1 for collisions while the doors move (the keep-outs grow with it, so the
@@ -535,6 +546,19 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let ballShake = 0;
   let shakeReacted = false;
   let stalkW = 0;
+  /** Teasing play (held close & slow on the ground): jump-snap and brief tug-of-war. */
+  let teaseNearT = 0;
+  let teaseCool = 0;
+  let snapPhase: 'none' | 'crouch' | 'hop' = 'none';
+  let snapT = 0;
+  let snapDone = false;
+  let snapOutcome: 'miss' | 'tug' | 'catch' = 'miss';
+  let tugT = 0;
+  let tugDur = 2.5;
+  let tugPull = 0;
+  let tugGrowlIn = 0;
+  let tugShakeT = 0;
+  let tugWonCatchPending = false;
   // Prey-shake of the caught ball
   let preyT = -1;
   let preyDur = 0.45;
@@ -622,6 +646,12 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     lungeMisses = 0;
     lungeCool = 0;
     if (s === 'ANTICIPATING') posing = false;
+    if (s !== 'ANTICIPATING') {
+      snapPhase = 'none';
+      snapT = 0;
+      snapDone = false;
+      teaseNearT = 0;
+    }
     if (s !== 'SNOW_PLAY') flake.active = false;
     if (s !== 'SNOW_PLAY' && s !== 'NAPPING') shakeT = -1;
     if (s !== 'WANDERING') {
@@ -1431,8 +1461,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     get carryingBall() {
       return carrying;
     },
+    get tuggingBall() {
+      return state === 'TUGGING';
+    },
     get activity() {
       switch (state) {
+        case 'ANTICIPATING':
+          return snapPhase !== 'none' ? 'snap:' + snapPhase : '';
+        case 'TUGGING':
+          return 'tug';
         case 'CALLED':
           return 'call:' + callPhase;
         case 'WANDERING':
@@ -1615,7 +1652,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       }
     },
     call(spot) {
-      if (callCool > 0 || state === 'ANTICIPATING' || !Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return false;
+      if (callCool > 0 || state === 'ANTICIPATING' || state === 'TUGGING' || !Number.isFinite(spot.x) || !Number.isFinite(spot.z)) return false;
       // Keep the greeting clear of the leaves even if the doors open later.
       const p = resolveYardCollision(spot.x, spot.z, 0.35, true, false);
       calledTo = { x: p.x, z: p.z };
@@ -1674,7 +1711,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         if (expressive && xr() < 0.5) requestBark(1, 0.8);
         return;
       }
-      if (state === 'ZOOMIES' || state === 'CHASING' || state === 'RETURNING') {
+      if (state === 'ZOOMIES' || state === 'CHASING' || state === 'RETURNING' || state === 'TUGGING') {
         burstTimer = 1.0;
         return;
       }
@@ -1695,23 +1732,25 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         visitThrow = false;
         return;
       }
-      if (carrying) return;
+      if (carrying || state === 'TUGGING') return;
       selfFetch = false;
       offering = false;
       freeZoomies = false;
       resetSniff();
       pendingRelease = false;
       posing = false;
+      lastBallPos.copy(ballPos);
+      ballSpeedS = 0;
+      ballStill = 0;
+      ballShake = 0;
+      shakeReacted = false;
+      teaseNearT = 0;
+      snapPhase = 'none';
       enter('ANTICIPATING');
       pickPersonality(ballPos);
       excitement = 1;
       dropTarget = null;
       if (expressive) {
-        lastBallPos.copy(ballPos);
-        ballSpeedS = 0;
-        ballStill = 0;
-        ballShake = 0;
-        shakeReacted = false;
         // "Throw it!"
         if (xr() < 0.3) requestBark(1, 0.85);
       }
@@ -1723,6 +1762,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       doorPeekDue = false;
       if (visiting()) {
         visitLeave = visitRush = visitThrow = true;
+        return;
+      }
+      if (state === 'TUGGING') {
+        // User let go mid-tug: Tuck wins the ball and erupts into celebratory zoomies!
+        carrying = true;
+        tugWonCatchPending = true;
+        teaseCool = 2.5;
+        excitement = 1;
+        startZoomies();
         return;
       }
       if (carrying) return;
@@ -1746,6 +1794,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     onBallDragCancelled() {
       if (carrying || visiting()) return;
       pendingRelease = false;
+      if (state === 'TUGGING') {
+        teaseCool = 1.5;
+        beginReturn(true);
+        return;
+      }
       if (onStep(position) && Math.hypot(position.x - home().x, position.z - home().z) < 0.1) settle();
       else beginReturn(true);
     },
@@ -1817,9 +1870,14 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       // After a lunge the head stays down on the ball a moment, then comes up with it
       lungeHold = Math.max(0, lungeHold - dt);
       lungeCool = Math.max(0, lungeCool - dt);
+      teaseCool = Math.max(0, teaseCool - dt);
+      if (tugWonCatchPending) {
+        tugWonCatchPending = false;
+        if (ball.state !== 'carried') cb.onCatchBall();
+      }
       cmd.lungeWeight = lungeHold > 0 ? 1 : 0;
       lungeEst += ((lungeHold > 0 || lungeT >= 0 ? 1 : 0) - lungeEst) * (1 - Math.exp(-16 * dt));
-      cmd.jawOpenRad = carrying ? JAW_CARRY : 0;
+      cmd.jawOpenRad = carrying || state === 'TUGGING' ? JAW_CARRY : 0;
       cmd.pantAmount = carrying ? 0 : Math.min(1, pantTimer / 3);
       if (expressive) {
         poseW = Number.isFinite(poseWeight) ? poseWeight : 0;
@@ -1851,7 +1909,38 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           cmd.speed = 0;
           cmd.yawRate = yawRate;
           cmd.excitement = excitement;
-          if (state === 'ANTICIPATING' && ball.state === 'dragging') cmd.headLookWorld = look.copy(ball.pos);
+          if (state === 'ANTICIPATING' && ball.state === 'dragging') {
+          cmd.headLookWorld = look.copy(ball.pos);
+          if (snapPhase === 'hop') {
+            const u = 1 - jumpLeft / Math.max(jumpDur, 1e-4);
+            cmd.earPerk = 1;
+            if (u < 0.55) {
+              cmd.jawOpenRad = JAW_CARRY * 1.05;
+            } else {
+              if (!snapDone) {
+                snapDone = true;
+                const hd = Math.hypot(ball.pos.x - position.x, ball.pos.z - position.z);
+                const yd = Math.abs(ball.pos.y - (position.y + MOUTH_UP + 0.14));
+                if (ball.tugAllowed !== false && hd < 0.58 && yd < 0.36 && (hd < 0.32 || rng() < 0.38)) {
+                  if (rng() < 0.55) {
+                    snapOutcome = 'tug';
+                    cb.onSnap?.(true);
+                    cb.onStartTug?.();
+                  } else {
+                    snapOutcome = 'catch';
+                    carrying = true;
+                    cb.onSnap?.(true);
+                    cb.onCatchBall();
+                  }
+                } else {
+                  snapOutcome = 'miss';
+                  cb.onSnap?.(false);
+                }
+              }
+              cmd.jawOpenRad = snapOutcome === 'miss' ? 0 : JAW_CARRY;
+            }
+          }
+        }
           if (state === 'LEAF_CHASE' && leaf && leaf.id === leafTarget) cmd.headLookWorld = look.copy(leaf.pos);
           // Not turning this frame (crouch, or waiting on the engine's touchdown): the next turn
           // spins up from rest under YAW_ACCEL, as on the ground
@@ -2080,6 +2169,59 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           const bdz = ball.pos.z - position.z;
           const bDist = Math.hypot(bdx, bdz);
           const ballYaw = bDist > 1e-3 ? Math.atan2(bdx, bdz) : yaw;
+          if (ball.state === 'dragging' && dt > 0) {
+            ballSpeedS += (Math.min(8, lastBallPos.distanceTo(ball.pos) / dt) - ballSpeedS) * (1 - Math.exp(-10 * dt));
+          }
+          lastBallPos.copy(ball.pos);
+          const beginTug = (): void => {
+            tugT = 0;
+            tugDur = 2.0 + rng() * 2.0;
+            tugPull = 0;
+            tugGrowlIn = 0.12;
+            tugShakeT = 0;
+            enter('TUGGING');
+          };
+          if (snapPhase === 'crouch') {
+            brake(dt);
+            turnToward(ballYaw, 7, dt);
+            snapT += dt;
+            cmd.stalkWeight = 0.8;
+            cmd.earPerk = 1;
+            cmd.tailStill = 1;
+            cmd.jawOpenRad = 0.12;
+            cmd.headLookWorld = look.copy(ball.pos);
+            cmd.pantAmount = 0;
+            if (ball.state !== 'dragging' || ball.tugAllowed === false || onStep(position) || bDist > 1.35) {
+              snapPhase = 'none';
+              teaseNearT = 0;
+              break;
+            }
+            if (snapT >= 0.24) {
+              snapPhase = 'hop';
+              snapDone = false;
+              snapOutcome = 'miss';
+              const stepFwd = clamp(bDist - 0.26, 0.08, 0.28);
+              const inv = bDist > 1e-3 ? 1 / bDist : 0;
+              const to = groundSpot(position.x + bdx * inv * stepFwd, position.z + bdz * inv * stepFwd, spot);
+              const apex = Math.max(position.y, to.y) + clamp(ball.pos.y - position.y - 0.12, 0.14, 0.28);
+              startJump(cb, to, apex, 0.38, () => {
+                snapPhase = 'none';
+                teaseNearT = 0;
+                if (snapOutcome === 'catch') {
+                  teaseCool = 2.5;
+                  startZoomies();
+                } else if (snapOutcome === 'tug' && ball.state === 'dragging' && ball.tugAllowed !== false && !onStep(position)) {
+                  beginTug();
+                } else {
+                  if (snapOutcome === 'tug') cb.onEndTug?.(false);
+                  teaseCool = 1.6 + rng() * 1.2;
+                  pickPersonality(ball.pos, false);
+                  if (expressive && xr() < 0.45) requestBark(1, 0.9);
+                }
+              });
+            }
+            break;
+          }
           if (personality === 'stepDownHop' && jumpLeft <= 0 && stateTime > 0.15) {
             // Hop down onto the lower step, facing the ball
             const lowZ = SHED.halfD + 0.03 + SHED.steps.treadDepth + 0.13;
@@ -2106,11 +2248,30 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             else if (personality === 'bouncyShift') cmd.tippyTapWeight = 0.45 + 0.35 * Math.max(0, Math.sin(elapsed * 4.2));
             else cmd.tippyTapWeight = 1;
           }
+          // Playful jump-snap or tug-of-war when the ball is held low and still right beside him
+          // (never on the steps, in the shed, or in attract mode / photo pause).
+          if (ball.state === 'dragging' && ball.tugAllowed !== false && !onStep(position) && jumpLeft <= 0 && teaseCool <= 0) {
+            if (bDist <= 0.85 && ballSpeedS < 0.45 && ballErr < 0.65) {
+              teaseNearT += dt;
+              if (teaseNearT >= 0.75) {
+                teaseNearT = 0;
+                if (bDist <= 0.6 && ball.pos.y - position.y <= 0.46 && rng() < 0.5) {
+                  cb.onSnap?.(true);
+                  cb.onStartTug?.();
+                  beginTug();
+                  break;
+                }
+                snapPhase = 'crouch';
+                snapT = 0;
+                break;
+              }
+            } else if (bDist > 1.05 || ballSpeedS > 0.7) {
+              teaseNearT = Math.max(0, teaseNearT - dt * 2);
+            }
+          }
           if (expressive) {
             // Watching the ball: held still over the pup, a fixed stare in a low stalking crouch (the
             // head tilting now and then, a demanding bark if it goes on); shaken, barks and bounces
-            if (ball.state === 'dragging' && dt > 0) ballSpeedS += (Math.min(8, lastBallPos.distanceTo(ball.pos) / dt) - ballSpeedS) * (1 - Math.exp(-10 * dt));
-            lastBallPos.copy(ball.pos);
             ballStill = ballSpeedS < 0.12 ? ballStill + dt : ballSpeedS > 0.35 ? 0 : ballStill;
             ballShake = clamp(ballShake + (ballSpeedS > 1.1 ? dt : -0.6 * dt), 0, 1);
             if (ballShake > 0.3 && !shakeReacted) {
@@ -2136,6 +2297,75 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           cmd.headLookWorld = look.copy(ball.pos);
           // (mouth shut, staring, in the stalk)
           cmd.pantAmount = Math.max(cmd.pantAmount, 0.55 * (1 - stalkW));
+          break;
+        }
+
+        case 'TUGGING': {
+          // Brief tug-of-war: ball stays gripped in his jaws while the pointer pulls. He braces
+          // low, shakes his head with play growls, and steps back in short pulses; pulling hard
+          // (or waiting him out) makes him let go, releasing lets him win it into zoomies.
+          if (ball.state !== 'dragging' || ball.tugAllowed === false || onStep(position)) {
+            cb.onEndTug?.(false);
+            teaseCool = 1.5;
+            beginReturn(true);
+            break;
+          }
+          tugT += dt;
+          tugShakeT += dt;
+          excitement = 1;
+          speed = 0;
+          const pt = ball.dragTarget ?? ball.pos;
+          const mx = position.x + fwdX() * MOUTH_AHEAD;
+          const mz = position.z + fwdZ() * MOUTH_AHEAD;
+          const px = pt.x - mx;
+          const pz = pt.z - mz;
+          const pullDist = Math.hypot(px, pz);
+          const pullYaw = Math.hypot(pt.x - position.x, pt.z - position.z) > 0.08 ? Math.atan2(pt.x - position.x, pt.z - position.z) : yaw;
+          turnToward(pullYaw, 4.2, dt);
+
+          // Gentle root shift while speed = 0 lets the gait's idle re-centring pick up and plant
+          // each paw cleanly backward or sideways without skating.
+          let nx = position.x;
+          let nz = position.z;
+          if (pullDist > 0.85) {
+            const inv = 1 / pullDist;
+            nx += px * inv * 0.26 * dt;
+            nz += pz * inv * 0.26 * dt;
+            tugPull += (pullDist - 0.75) * dt;
+          } else {
+            tugPull = Math.max(0, tugPull - 0.35 * dt);
+            const pulse = 0.25 + 0.75 * Math.max(0, Math.sin(tugT * 2.8));
+            nx -= fwdX() * 0.22 * pulse * dt;
+            nz -= fwdZ() * 0.22 * pulse * dt;
+          }
+          const res = resolveYardCollision(nx, nz, DOG_RADIUS, doorSwing, false, DOG_YARD_BOUNDS);
+          const surf = getYardSurface(res.x, res.z);
+          if (surf.surface !== 'stepHigh' && surf.surface !== 'stepLow') {
+            position.set(res.x, surf.y, res.z);
+          }
+
+          cmd.stalkWeight = 0.72;
+          cmd.earBack = 0.35;
+          cmd.earPerk = 0.55;
+          cmd.jawOpenRad = JAW_CARRY;
+          cmd.headShakeWeight = 0.5 + 0.5 * Math.max(0, Math.sin(tugShakeT * 3.4));
+          cmd.headLookWorld = look.set(pt.x, position.y + 0.32, pt.z);
+          cmd.pantAmount = 0;
+
+          tugGrowlIn -= dt;
+          if (tugGrowlIn <= 0) {
+            cb.onGrowl?.(0.75 + rng() * 0.45);
+            tugGrowlIn = 1.1 + rng() * 0.65;
+          }
+
+          if (tugPull >= 0.6 || pullDist > 1.85 || tugT >= tugDur) {
+            cb.onEndTug?.(false);
+            teaseCool = 2.4 + rng() * 1.2;
+            enter('ANTICIPATING');
+            personality = 'tippyTaps';
+            personalityTimer = 1.6;
+            if (expressive && xr() < 0.55) requestBark(1, 0.9);
+          }
           break;
         }
 

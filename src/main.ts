@@ -926,6 +926,13 @@ async function boot(): Promise<void> {
     const wasQuickTap = dist < TAP_MAX_PX && now - drag.downAt < TAP_MAX_SEC;
     drag.active = false;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (dog.tuggingBall) {
+      ball.attachToMouth();
+      controls.enabled = true;
+      setCursor(null);
+      dog.onBallReleased(ball.position);
+      return;
+    }
     ball.updateDragFromRay(rayAt(e.clientX, e.clientY), now, doorsWanted, dist);
     ball.endDrag(now, wasQuickTap, doorsWanted);
     controls.enabled = true;
@@ -938,6 +945,7 @@ async function boot(): Promise<void> {
     if (!drag.active) return;
     drag.active = false;
     if (drag.pointerId >= 0 && canvas.hasPointerCapture(drag.pointerId)) canvas.releasePointerCapture(drag.pointerId);
+    ball.setTugging(false);
     ball.cancelDrag(doorsWanted);
     dog.onBallDragCancelled();
     controls.enabled = true;
@@ -1210,10 +1218,21 @@ async function boot(): Promise<void> {
   const pupThreat = { x: 0, z: 0, r: 0.75 };
   const ballThreat = { x: 0, z: 0, r: 0.3 };
   const butterflySky = { sunny: 0, season: environment.season, threats: [pupThreat, ballThreat] };
-  const ballSnapshot = { state: ball.state, pos: ball.position, vel: ball.velocity };
+  const ballSnapshot = {
+    state: ball.state,
+    pos: ball.position,
+    vel: ball.velocity,
+    dragTarget: ball.dragTarget,
+    tugAllowed: true,
+  };
   const fetchCallbacks = {
     onCatchBall: () => ball.attachToMouth(),
     onDropBall: (p: THREE.Vector3, fwd: { x: number; z: number }) => ball.dropFromMouth(p, fwd),
+    onStartTug: () => ball.setTugging(true),
+    onEndTug: (won: boolean) => {
+      if (won) ball.attachToMouth();
+      else ball.setTugging(false);
+    },
     onPounceLeaf: (id: number) => environment.leaves.pin(id, 2.5),
   };
   const stampGrass = (x: number, z: number, rx: number, rz: number, yaw: number, strength: number, dx: number, dz: number): void =>
@@ -1611,10 +1630,20 @@ async function boot(): Promise<void> {
     }
     shed.update(dt);
     ballSnapshot.state = ball.state;
+    ballSnapshot.dragTarget = ball.dragTarget;
+    ballSnapshot.tugAllowed = !attract.active && !photo.paused;
+    if (ball.state === 'dragging' && !ball.tugging && ballSnapshot.tugAllowed && !dog.holdsDoors) {
+      const ds = getYardSurface(dog.group.position.x, dog.group.position.z).surface;
+      const onSteps = ds === 'stepHigh' || ds === 'stepLow';
+      const hd = Math.hypot(ball.dragTarget.x - dog.group.position.x, ball.dragTarget.z - dog.group.position.z);
+      ball.setTeaseDip(onSteps ? 0 : 1 - THREE.MathUtils.smoothstep(hd, 0.7, 1.35));
+    } else {
+      ball.setTeaseDip(0);
+    }
     dog.setDoorSwing(shed.doorSwing);
     dog.setLeaf(environment.leaves.current());
     dog.update(dt, elapsed, ballSnapshot, camera.position, fetchCallbacks);
-    if (dog.carryingBall) {
+    if (dog.carryingBall || dog.tuggingBall) {
       dog.getMouthBallTransform(mouthPos, mouthQuat);
       ball.syncCarriedTransform(mouthPos, mouthQuat, dt);
     }
@@ -1735,6 +1764,11 @@ async function boot(): Promise<void> {
       moveDrag: (x: number, z: number) => ball.updateDragFromRay(new THREE.Ray(new THREE.Vector3(x, 20, z), down), performance.now() / 1000, doorsWanted),
       release: () => {
         if (ball.state !== 'dragging') return;
+        if (dog.tuggingBall) {
+          ball.attachToMouth();
+          dog.onBallReleased(ball.position);
+          return;
+        }
         ball.endDrag(performance.now() / 1000 + 1, false, doorsWanted);
         dog.onBallReleased(ball.position);
       },

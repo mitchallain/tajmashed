@@ -75,6 +75,13 @@ export interface BallController {
   readonly state: BallState;
   readonly position: THREE.Vector3;
   readonly velocity: THREE.Vector3;
+  /** True while Tuck is gripping the dragged ball in a tug-of-war. */
+  readonly tugging: boolean;
+  /** Where the pointer is currently pulling the dragged ball on the yard plane. */
+  readonly dragTarget: Readonly<{ x: number; z: number }>;
+  setTugging(on: boolean): void;
+  /** 0..1 blend dipping the dragged ball lower when held right beside Tuck on the ground. */
+  setTeaseDip(amount: number): void;
   beginDrag(worldX: number, worldZ: number, nowSec: number): boolean;
   /**
    * Steer the drag toward the yard spot under the pointer ray (see projectRayToYard), keeping the
@@ -433,6 +440,8 @@ export function createBall(textures: TextureBundle): BallController {
   let guideFade = 0;
   const carriedRel = new THREE.Quaternion();
   let needCarriedRel = false;
+  let tugging = false;
+  let teaseDip = 0;
   /** Where the ball was relative to the socket when it was caught, easing to zero. */
   const catchOffset = new THREE.Vector3();
   const tmpQ = new THREE.Quaternion();
@@ -445,6 +454,8 @@ export function createBall(textures: TextureBundle): BallController {
 
   const toFree = (): void => {
     phys.state = 'free';
+    tugging = false;
+    teaseDip = 0;
   };
 
   const controller: BallController = {
@@ -460,9 +471,26 @@ export function createBall(textures: TextureBundle): BallController {
     get velocity() {
       return phys.vel;
     },
+    get tugging() {
+      return tugging;
+    },
+    get dragTarget() {
+      return dragTarget;
+    },
+    setTugging(on: boolean) {
+      const want = on && phys.state === 'dragging';
+      if (want === tugging) return;
+      tugging = want;
+      if (want) needCarriedRel = true;
+    },
+    setTeaseDip(amount: number) {
+      teaseDip = Number.isFinite(amount) ? Math.min(1, Math.max(0, amount)) : 0;
+    },
     beginDrag(worldX: number, worldZ: number, nowSec: number): boolean {
       if (phys.state !== 'free') return false;
       phys.state = 'dragging';
+      tugging = false;
+      teaseDip = 0;
       phys.vel.set(0, 0, 0);
       phys.dragSmoothVel.x = 0;
       phys.dragSmoothVel.z = 0;
@@ -560,14 +588,17 @@ export function createBall(textures: TextureBundle): BallController {
       guide.visible = false;
     },
     attachToMouth() {
+      const wasTug = tugging;
       phys.state = 'carried';
+      tugging = false;
+      teaseDip = 0;
       phys.vel.set(0, 0, 0);
-      needCarriedRel = true;
+      needCarriedRel = !wasTug;
       guideFade = 0;
       guide.visible = false;
     },
     syncCarriedTransform(worldPos: THREE.Vector3, worldQuat: THREE.Quaternion, dt?: number) {
-      if (phys.state !== 'carried') return;
+      if (phys.state !== 'carried' && !tugging) return;
       if (needCarriedRel) {
         carriedRel.copy(worldQuat).invert().multiply(phys.quat);
         catchOffset.subVectors(phys.pos, worldPos);
@@ -598,8 +629,9 @@ export function createBall(textures: TextureBundle): BallController {
       syncMesh();
     },
     update(dt: number, doors: DoorState, blockers?: readonly BallBlocker[]) {
-      if (phys.state === 'dragging') {
-        phys.pos.y = THREE.MathUtils.damp(phys.pos.y, getYardSurface(phys.pos.x, phys.pos.z).y + dragLift, 18, dt);
+      if (phys.state === 'dragging' && !tugging) {
+        const effLift = THREE.MathUtils.lerp(dragLift, Math.min(dragLift, 0.36), teaseDip);
+        phys.pos.y = THREE.MathUtils.damp(phys.pos.y, getYardSurface(phys.pos.x, phys.pos.z).y + effLift, 18, dt);
         phys.pos.x = THREE.MathUtils.damp(phys.pos.x, dragTarget.x, 30, dt);
         phys.pos.z = THREE.MathUtils.damp(phys.pos.z, dragTarget.z, 30, dt);
         // Visible spin while being carried around by the pointer
@@ -618,7 +650,7 @@ export function createBall(textures: TextureBundle): BallController {
         if (phys.state === 'free') stepBallPhysics(phys, dt, doors, blockers);
         guideFade = Math.max(0, guideFade - dt / 0.1);
       }
-      if (phys.state !== 'carried') syncMesh();
+      if (phys.state !== 'carried' && !tugging) syncMesh();
 
       guide.visible = guideFade > 0.001;
       if (guide.visible) {

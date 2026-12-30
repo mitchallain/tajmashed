@@ -46,6 +46,10 @@ export interface DogFetchCallbacks {
   onDropBall(worldPos: THREE.Vector3, forwardXZ: { x: number; z: number }): void;
   /** The pup pounced on the blowing leaf with this id. */
   onPounceLeaf?(id: number): void;
+  /** Gripped the dragged ball for a brief tug-of-war. */
+  onStartTug?(): void;
+  /** Ended a tug-of-war (`won`: user let go so Tuck keeps the ball). */
+  onEndTug?(won: boolean): void;
 }
 
 /** Something pressing the grass down this frame (see forEachGroundContact). */
@@ -74,6 +78,7 @@ export interface DogController {
   readonly furShellCount: number;
   readonly behaviorState: DogBehaviorState;
   readonly carryingBall: boolean;
+  readonly tuggingBall: boolean;
   onBallDragStart(ballPos: THREE.Vector3): void;
   onBallReleased(ballPos: THREE.Vector3): void;
   onBallDragCancelled(): void;
@@ -3103,6 +3108,8 @@ outgoingLight *= 1.0 - 0.94 * cavity;
       fetchCb?.onDropBall(mouthPos.clone(), fwd);
     },
     onStartJump: (spec: Parameters<typeof gait.startJump>[0]) => gait.startJump(spec),
+    onStartTug: () => fetchCb?.onStartTug?.(),
+    onEndTug: (won: boolean) => fetchCb?.onEndTug?.(won),
     onPounceLeaf: (id: number) => fetchCb?.onPounceLeaf?.(id),
     onSnap: (caught: boolean) => {
       if (!controller.onSnap) return;
@@ -3255,7 +3262,7 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     tagPivot.rotation.set(diag.tagRot.x, 0, diag.tagRot.z);
     // (curled up at the tip in a yawn)
     const yawn = cmd.yawnWeight ?? 0;
-    tongue.visible = (cmd.pantAmount > 0.12 || yawn > 0.25) && !behavior.carryingBall;
+    tongue.visible = (cmd.pantAmount > 0.12 || yawn > 0.25) && !behavior.carryingBall && !behavior.tuggingBall;
     tongue.rotation.x = 1.15 - 0.55 * yawn;
     tongue.position.z = 0.062 + 0.004 * yawn;
     hitProxy.matrix.multiplyMatrices(skeleton.boneMatrices[BONE.LUMBAR], hitRest);
@@ -3320,6 +3327,9 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     },
     get carryingBall() {
       return behavior.carryingBall;
+    },
+    get tuggingBall() {
+      return behavior.tuggingBall;
     },
     onBallDragStart(ballPos: THREE.Vector3) {
       behavior.onBallDragStart(ballPos);
@@ -3453,7 +3463,7 @@ outgoingLight *= 1.0 - 0.94 * cavity;
       boundPupBlockers();
     },
     get pantAmount() {
-      return lastCmd && !behavior.carryingBall ? lastCmd.pantAmount : 0;
+      return lastCmd && !behavior.carryingBall && !behavior.tuggingBall ? lastCmd.pantAmount : 0;
     },
     get speed() {
       return lastCmd?.speed ?? 0;
