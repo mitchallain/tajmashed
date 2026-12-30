@@ -3,6 +3,28 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Loop 3, session 13/20 (session 53) — 2026-12-29 — Tuck uses the shed by himself
+
+**Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to
+`master`** at the end of each session. No deploys. This loop's starting SHA for rollback:
+`3f18a35bb4465f4986d397adb06f2a1622443049`. `LOOP.md` is untracked, leave it.
+
+**The user has reviewed (all good):** session 20's dog movement (`8c1c554`), all the audio including the
+barks, and a hand-started shed visit (walk in, leap, sounds on the crossing).
+
+**Commits:** started at `81e7399`. `5c25b56` hind paws no longer re-step on the top step; `52ae523` coats dry
+and shed snow faster indoors (`wetCoat.ts`, `insideShed`); `87cf608` he goes in by himself, back in after a
+fetch, and sleeps on the mat; `e17e1c8` docs; `527a887` & `ec1fa23` handoff plan for fence, doorframe and tug. No deploy.
+
+**How it behaves** (details: `docs/ball-fetch-and-gaits.md`, "Shed visit"). Node simulation, 20 min, one
+seed, doors open: inside 88 % of the time in rain, 48 % in snow, 15 % on a dry day. Only with the idle activities on,
+which `?debug` turns off: use `?debug&idle=on`, or `__tj.fetch.setIdle(true)`.
+
+**Checked:** 213/213 tests (10 new), strict `tsc`, `npm run build` (usual chunk warning). Chrome, High, stills:
+the leap's touchdown on the step (clean, fore paws first), a snowy shake on the mat (snow flies off), going in
+by himself in the rain and sleeping on the mat, a fetch in the rain and back in (on the mat, shaking, 7.8 s after
+dropping the ball).
+
 ### Loop 3, session 12/20 (session 52) — 2026-12-29 — quicker way out, shaking off and lying down in the shed
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to

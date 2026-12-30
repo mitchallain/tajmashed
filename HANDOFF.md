@@ -41,7 +41,7 @@ session 53's automatic shed pacing and session 54's three new dog behaviours bel
   (`TUGGING`, `ball.setTugging(true)`, low brace, rhythmic head shakes, play growls, non-skating idle-step pull-backs).
   Pulling hard or waiting 2–4 s returns the ball to normal dragging; releasing mid-tug lets Tuck win it into zoomies.
   Disabled on the steps, in the shed, in attract mode, and when paused; quick taps, normal flicks and cancels stay clean.
-- Docs & handoff commit after `7aa5d2d`. No deploy.
+- `741737c` docs (`TODO.md`, `docs/ball-fetch-and-gaits.md`, `HANDOFF.md`), plus this archive/handoff commit. No deploy.
 
 **Checked:** 228/228 tests (15 new across `tests/{fencePatrol,doorPeek,tugPlay}.test.ts`), strict `tsc`, `npm run build`
 (usual chunk warning). Chrome, High, stills (`/tmp/tj54/`):
