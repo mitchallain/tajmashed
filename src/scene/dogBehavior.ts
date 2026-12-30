@@ -226,8 +226,8 @@ export interface DogBehaviorController {
   ): GaitCommand;
 }
 
-/** 'fence': patrol along the cedar fence; 'shed': a visit inside (doors fully open). */
-export type IdleActivityKind = 'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed';
+/** 'fence': patrol along the cedar fence; 'peek': peek round the open doorframe; 'shed': a visit inside (doors fully open). */
+export type IdleActivityKind = 'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek';
 /**
  * 'bark' (any time but asleep or carrying), 'tilt', 'flick', 'scratch' / 'scent' / 'yawn' (sitting
  * at rest), 'twitch' (asleep), 'listen' (strolling between stops).
@@ -568,7 +568,16 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     shakeWeight: 0,
   };
   // Shed visit (SHED_VISIT): up the steps, over the sill, turn on the mat, sit; and back out
-  let visitPhase: 'go' | 'climb' | 'up' | 'face' | 'in' | 'rest' | 'shake' | 'turn' | 'out' | 'leap' | 'off' = 'go';
+  let visitPhase: 'go' | 'climb' | 'up' | 'face' | 'peek' | 'in' | 'rest' | 'shake' | 'turn' | 'peekOut' | 'out' | 'leap' | 'off' = 'go';
+  type VisitPeekMode = 'none' | 'peekOnly' | 'peekIn';
+  let visitPeekMode: VisitPeekMode = 'none';
+  let visitPeekT = 0;
+  let visitPeekDur = 2.8;
+  let visitPeekTilted = false;
+  let visitPeekedOut = false;
+  /** Doors just swung open from shut: head over to peek round the doorframe once settled. */
+  let doorPeekDue = false;
+  let doorPeekDelay = 0;
   let visitLeft = 0;
   /** Sitting this long at a stretch undisturbed, he lies down (Infinity: not this visit). */
   let visitLieAfter = Infinity;
@@ -868,9 +877,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   const canVisit = (): boolean => doorsOpen && canWalkInShed(STEP_POS, DOOR_MAT, SHED_RADIUS, doorSwing);
 
-  /** Off into the shed, at `pace` as far as the steps. */
-  const startVisit = (pace = 1.1): void => {
+  /** Off into the shed, at `pace` as far as the steps (optionally peeking round the doorframe first). */
+  const startVisit = (pace = 1.1, peekMode: VisitPeekMode = 'none'): void => {
     visitPhase = 'go';
+    visitPeekMode = peekMode;
+    visitPeekT = 0;
+    visitPeekDur = 2.6 + (peekMode === 'none' ? 0 : rng() * 0.7);
+    visitPeekTilted = false;
+    visitPeekedOut = false;
+    doorPeekDue = false;
     visitLeave = visitRush = visitThrow = visitClose = visitShaken = visitSlept = visitYawned = false;
     visitPace = pace;
     visitLieT = -1;
@@ -1324,7 +1339,9 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     // (just out of the shed: something on his feet, before he goes back in)
     if (!leavingShed) {
       choices.push([startNap, raining ? 3 + tired * 4 : 1.2 + tired * 4]);
-      if (shedWait <= 0 && canVisit()) choices.push([startVisit, raining || snowing ? 4 : 1.2]);
+      if (shedWait <= 0 && canVisit()) {
+        choices.push([() => startVisit(1.1, !raining && !snowing && rng() < 0.4 ? 'peekIn' : 'none'), raining || snowing ? 4 : 1.2]);
+      }
     }
     if (tired < 0.5) choices.push([startFreeZoomies, raining ? 0.4 : 1]);
     if (snowing) choices.push([() => startSnowPlay(), 3.5]);
@@ -1441,6 +1458,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       idleOn = want;
       boredFor = 0;
       nextIdleAt = want ? rollIdle() : Infinity;
+      if (!want) doorPeekDue = false;
       if (!want && visiting()) visitLeave = true;
       else if (!want && state === 'SHED_VISIT') beginReturn(true);
       if (!want && onItsOwn() && jumpLeft <= 0) {
@@ -1450,9 +1468,10 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     },
     startActivity(kind: IdleActivityKind) {
       if (state !== 'IDLE_STOOP' || jumpLeft > 0 || carrying) return false;
-      if (kind === 'shed' && !canVisit()) return false;
+      if ((kind === 'shed' || kind === 'peek') && !canVisit()) return false;
       boredFor = 0;
       if (kind === 'shed') startVisit();
+      else if (kind === 'peek') startVisit(1.1, 'peekOnly');
       else if (kind === 'wander') startWander();
       else if (kind === 'fence') startFencePatrol();
       else if (kind === 'nap') startNap();
@@ -1542,6 +1561,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       if (open === doorsOpen) return;
       doorsOpen = open;
       doorSwing = open ? 1 : 0;
+      doorPeekDue = open;
+      doorPeekDelay = open ? 1.4 : 0;
       if (state === 'IDLE_STOOP' || state === 'SHED_VISIT') beginReturn(true);
       else if (open && state === 'CALLED' && onStep(position) && jumpLeft <= 0) {
         // Clear the door sweep first; resume the call once down on the bricks.
@@ -1600,6 +1621,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       calledTo = { x: p.x, z: p.z };
       callCool = 1.6;
       ignoredFor = boredFor = callWait = 0;
+      doorPeekDue = false;
       if (state === 'CALLED') {
         hearSit = greeting() && sitting;
         callPhase = 'hear';
@@ -1667,6 +1689,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       calledTo = null;
       ignoredFor = 0;
       boredFor = 0;
+      doorPeekDue = false;
       if (visiting()) {
         visitLeave = visitRush = true;
         visitThrow = false;
@@ -1697,6 +1720,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       calledTo = null;
       ignoredFor = 0;
       boredFor = 0;
+      doorPeekDue = false;
       if (visiting()) {
         visitLeave = visitRush = visitThrow = true;
         return;
@@ -1885,6 +1909,15 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
               boredFor = 0;
               startVisit();
               break;
+            }
+            if (doorPeekDue && !raining && !petting && happyTimer <= 0 && jumpLeft <= 0 && canVisit()) {
+              doorPeekDelay -= dt;
+              if (doorPeekDelay <= 0) {
+                doorPeekDue = false;
+                boredFor = 0;
+                startVisit(1.1, rng() < 0.45 ? 'peekIn' : 'peekOnly');
+                break;
+              }
             }
             if (boredFor > nextIdleAt && jumpLeft <= 0) {
               boredFor = 0;
@@ -2910,8 +2943,50 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             case 'face':
               speed = 0;
               if (visitLeave) visitPhase = 'off';
-              else if (turnToward(inYaw, 2, dt) < 0.01) visitPhase = 'in';
+              else if (turnToward(inYaw, 2, dt) < 0.01) {
+                if (visitPeekMode !== 'none') {
+                  visitPhase = 'peek';
+                  visitPeekT = 0;
+                  visitPeekTilted = false;
+                  resetSniff();
+                } else visitPhase = 'in';
+              }
               break;
+            case 'peek': {
+              // On the top step right at the doorframe: lean in cautiously, ears perked, look left
+              // then right round the jamb with a curious tilt, sniff the air, then enter or hop off.
+              speed = 0;
+              if (visitLeave) {
+                resetSniff();
+                visitPhase = 'off';
+                break;
+              }
+              visitPeekT += dt;
+              const u = clamp(visitPeekT / visitPeekDur, 0, 1);
+              cmd.stalkWeight = 0.36 * smoothstep(0, 0.14, u) * (1 - smoothstep(0.84, 1, u));
+              cmd.earPerk = 1;
+              cmd.tailStill = 0.75;
+              if (u < 0.36) {
+                cmd.headLookWorld = look.set(-2.3, 0.55, 0.15);
+              } else if (u < 0.72) {
+                if (expressive && !visitPeekTilted) {
+                  visitPeekTilted = true;
+                  startTilt(1.0, 1);
+                }
+                cmd.headLookWorld = look.set(1.4, 0.58, 0.45);
+              } else {
+                cmd.headLookWorld = look.set(DOOR_MAT.x - 0.08, 0.48, 0.25);
+                sniffWant = 0.45;
+                sniffBursts(dt);
+                cmd.sniffWeight = sniffWant;
+                cmd.sniffing = sniffOn;
+              }
+              if (visitPeekT >= visitPeekDur) {
+                resetSniff();
+                visitPhase = visitPeekMode === 'peekOnly' ? 'off' : 'in';
+              }
+              break;
+            }
             case 'in':
               cmd.headLookWorld = look.set(DOOR_MAT.x - 0.1, 0.55, 0);
               if (shedStep(DOOR_MAT, dt)) {
@@ -2999,10 +3074,51 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
             case 'leap':
               visitPhase = 'off';
               break;
+            case 'peekOut': {
+              // Just inside the doorway before heading out into rain/snow: lean out past the jamb
+              // to check the weather left and right.
+              speed = 0;
+              if (visitRush) {
+                visitPhase = 'leap';
+                startJump(cb, spot.set(STEP_POS.x, STEP_POS.y, STEP_POS.z), position.y + 0.13, 0.36, null);
+                break;
+              }
+              if (visitClose || visitThrow) {
+                visitPhase = 'out';
+                break;
+              }
+              visitPeekT += dt;
+              const u = clamp(visitPeekT / visitPeekDur, 0, 1);
+              cmd.stalkWeight = 0.3 * smoothstep(0, 0.15, u) * (1 - smoothstep(0.85, 1, u));
+              cmd.earPerk = 1;
+              cmd.tailStill = 0.65;
+              if (u < 0.45) {
+                cmd.headLookWorld = look.set(-3.0, 0.5, 4.4);
+              } else if (u < 0.85) {
+                if (expressive && !visitPeekTilted) {
+                  visitPeekTilted = true;
+                  startTilt(0.85, -1);
+                }
+                cmd.headLookWorld = look.set(1.8, 0.5, 4.2);
+              } else {
+                cmd.headLookWorld = look.set(STEP_POS.x, 0.35, 3.6);
+              }
+              if (visitPeekT >= visitPeekDur) visitPhase = 'out';
+              break;
+            }
             case 'out':
               // (hurried up before he's properly under way)
               if (visitRush && position.z < DOOR_MAT.z + 0.1) {
                 visitPhase = 'turn';
+                break;
+              }
+              if (!visitRush && !visitClose && !visitThrow && !visitPeekedOut && (raining || snowing) && position.z >= 1.54) {
+                visitPeekedOut = true;
+                visitPeekT = 0;
+                visitPeekDur = 2.0;
+                visitPeekTilted = false;
+                speed = 0;
+                visitPhase = 'peekOut';
                 break;
               }
               if (shedStep(STEP_POS, dt)) visitPhase = 'off';
