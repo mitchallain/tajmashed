@@ -2,6 +2,18 @@ import * as THREE from 'three';
 import { edgeTable, triTable } from 'three/addons/objects/MarchingCubes.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildGuardHairs } from './dogHair.ts';
+import {
+  bodySlabRanges,
+  loadCachedDogFur,
+  mergeFurMeshData,
+  saveCachedDogFur,
+  type DogFurBake,
+  type DogFurPartId,
+  type DogFurTask,
+  type FurMeshData,
+  type PlainMeshData,
+} from './dogFurMesh.ts';
+export type { DogFurBake, DogFurPartId, DogFurTask, FurMeshData };
 import { mulberry32 } from './noise';
 import { clamp01, smoothstep } from './mathUtil';
 import { boundPupBlockers, setRoomBlocker } from './roomShadows';
@@ -402,25 +414,13 @@ const MC_CORNERS: ReadonlyArray<Vec3> = [
   [0, 1, 1],
 ];
 
-// Narrow-band marching cubes settings (see polygonizeFur)
-const MC_NARROW_BAND = true;
+// Narrow-band marching cubes settings (see polygonizeSdfLod)
 const MC_TOP_BLOCK = 8;
 // Safety factor on the SDF's Lipschitz constant (smooth unions / ellipsoid bounds aren't exact)
 const MC_LIPSCHITZ = 1.6;
 // Far-block margin in cells: no lattice edge up to this long (the stride-2 LOD) may leave a
 // sign-only block across the surface
 const MC_EDGE_MARGIN = 2;
-
-/** Baked fur mesh as plain typed arrays (transferable from the bake worker). */
-export interface FurMeshData {
-  position: Float32Array;
-  normal: Float32Array;
-  color: Float32Array;
-  furLength: Float32Array;
-  furComb: Float32Array;
-  furGrizzle: Float32Array;
-  index: Uint16Array | Uint32Array;
-}
 
 function furMeshGeometry(d: FurMeshData): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry();
@@ -436,14 +436,25 @@ function furMeshGeometry(d: FurMeshData): THREE.BufferGeometry {
 }
 
 /**
- * Polygonize an SDF and bake fur attributes per vertex. `strides` selects levels of detail
- * extracted from the same field: 1 = full resolution, 2 = every other lattice node (1/4 of the
- * triangles, used for distant views (skin and shells)).
+ * Polygonize an SDF into plain meshes. `strides` selects levels of detail extracted from the same
+ * field: 1 = full resolution, 2 = every other lattice node (1/4 of the triangles, used for distant
+ * views (skin and shells)). Optional `kRange = [k0, k1]` restricts extraction to a contiguous
+ * Z-slab of global lattice planes (inclusive, with `k0` a multiple of every stride).
  */
-function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake, strides: number[]): FurMeshData[] {
+function polygonizeSdfLod(
+  sdf: Sdf,
+  min: Vec3,
+  max: Vec3,
+  cell: number,
+  strides: number[],
+  kRange?: readonly [number, number]
+): PlainMeshData[] {
   const nx = Math.ceil((max[0] - min[0]) / cell) + 1;
   const ny = Math.ceil((max[1] - min[1]) / cell) + 1;
-  const nz = Math.ceil((max[2] - min[2]) / cell) + 1;
+  const fullNz = Math.ceil((max[2] - min[2]) / cell) + 1;
+  const kStart = kRange ? kRange[0] : 0;
+  const kEnd = kRange ? kRange[1] : fullNz - 1;
+  const nz = kEnd - kStart + 1;
   const sliceXY = nx * ny;
   const field = new Float32Array(nx * ny * nz);
   // Hierarchical narrow-band evaluation. Marching cubes only needs exact values on edges that
@@ -457,7 +468,7 @@ function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake
     const k1 = Math.min(nz, k0 + size);
     if (size > 1) {
       const half = (size - 1) * 0.5;
-      const dc = sdf(min[0] + (i0 + half) * cell, min[1] + (j0 + half) * cell, min[2] + (k0 + half) * cell);
+      const dc = sdf(min[0] + (i0 + half) * cell, min[1] + (j0 + half) * cell, min[2] + (kStart + k0 + half) * cell);
       if (Math.abs(dc) > MC_LIPSCHITZ * cell * (Math.sqrt(3) * half + MC_EDGE_MARGIN)) {
         for (let k = k0; k < k1; k++) {
           for (let j = j0; j < j1; j++) {
@@ -480,7 +491,7 @@ function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake
       }
     }
     for (let k = k0; k < k1; k++) {
-      const z = min[2] + k * cell;
+      const z = min[2] + (kStart + k) * cell;
       for (let j = j0; j < j1; j++) {
         const y = min[1] + j * cell;
         const row = nx * j + sliceXY * k;
@@ -488,22 +499,15 @@ function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake
       }
     }
   };
-  if (MC_NARROW_BAND) {
-    for (let k = 0; k < nz; k += MC_TOP_BLOCK) {
-      for (let j = 0; j < ny; j += MC_TOP_BLOCK) {
-        for (let i = 0; i < nx; i += MC_TOP_BLOCK) fillBlock(i, j, k, MC_TOP_BLOCK);
-      }
-    }
-  } else {
-    for (let k = 0; k < nz; k++) {
-      for (let j = 0; j < ny; j++) {
-        for (let i = 0; i < nx; i++) field[i + nx * j + sliceXY * k] = sdf(min[0] + i * cell, min[1] + j * cell, min[2] + k * cell);
-      }
+  for (let k = 0; k < nz; k += MC_TOP_BLOCK) {
+    for (let j = 0; j < ny; j += MC_TOP_BLOCK) {
+      for (let i = 0; i < nx; i += MC_TOP_BLOCK) fillBlock(i, j, k, MC_TOP_BLOCK);
     }
   }
 
-  const extract = (stride: number): FurMeshData => {
+  const extract = (stride: number): PlainMeshData => {
     const c = cell * stride;
+    const ckStart = kStart / stride;
     const cnx = Math.floor((nx - 1) / stride) + 1;
     const cny = Math.floor((ny - 1) / stride) + 1;
     const cnz = Math.floor((nz - 1) / stride) + 1;
@@ -525,7 +529,7 @@ function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake
       const t = Math.abs(va - vb) < 1e-12 ? 0.5 : va / (va - vb);
       let x = min[0] + i * c;
       let y = min[1] + j * c;
-      let z = min[2] + k * c;
+      let z = min[2] + (ckStart + k) * c;
       if (axis === 0) x += t * c;
       else if (axis === 1) y += t * c;
       else z += t * c;
@@ -585,14 +589,36 @@ function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake
     }
 
     const vertexCount = positions.length / 3;
+    return {
+      position: new Float32Array(positions),
+      normal: new Float32Array(normals),
+      // Same index width three.js picks for a plain index array
+      index: vertexCount > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
+    };
+  };
+  return strides.map(extract);
+}
+
+function polygonizeFurLodData(
+  sdf: Sdf,
+  min: Vec3,
+  max: Vec3,
+  cell: number,
+  bake: FurBake,
+  strides: number[],
+  kRange?: readonly [number, number]
+): FurMeshData[] {
+  const sample: FurSample = { r: 1, g: 1, b: 1, length: 0, combX: 0, combY: -1, combZ: 0, grizzle: 0 };
+  return polygonizeSdfLod(sdf, min, max, cell, strides, kRange).map((mesh) => {
+    const { position, normal, index } = mesh;
+    const vertexCount = position.length / 3;
     const colors = new Float32Array(vertexCount * 3);
     const furLength = new Float32Array(vertexCount);
     const furComb = new Float32Array(vertexCount * 3);
     const furGrizzle = new Float32Array(vertexCount);
-    const sample: FurSample = { r: 1, g: 1, b: 1, length: 0, combX: 0, combY: -1, combZ: 0, grizzle: 0 };
     for (let v = 0; v < vertexCount; v++) {
-      const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
-      const nxv = normals[v * 3], nyv = normals[v * 3 + 1], nzv = normals[v * 3 + 2];
+      const x = position[v * 3], y = position[v * 3 + 1], z = position[v * 3 + 2];
+      const nxv = normal[v * 3], nyv = normal[v * 3 + 1], nzv = normal[v * 3 + 2];
       bake(x, y, z, nxv, nyv, nzv, sample);
       colors[v * 3] = srgbToLinear(sample.r);
       colors[v * 3 + 1] = srgbToLinear(sample.g);
@@ -604,35 +630,17 @@ function polygonizeFurLodData(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake
       furComb[v * 3 + 2] = sample.combZ - dn * nzv;
       furGrizzle[v] = sample.grizzle;
     }
-
-    return {
-      position: new Float32Array(positions),
-      normal: new Float32Array(normals),
-      color: colors,
-      furLength,
-      furComb,
-      furGrizzle,
-      // Same index width three.js picks for a plain index array
-      index: vertexCount > 65535 ? new Uint32Array(indices) : new Uint16Array(indices),
-    };
-  };
-  return strides.map(extract);
-}
-
-function polygonizeFur(sdf: Sdf, min: Vec3, max: Vec3, cell: number, bake: FurBake): THREE.BufferGeometry {
-  return furMeshGeometry(polygonizeFurLodData(sdf, min, max, cell, bake, [1])[0]);
+    return { position, normal, color: colors, furLength, furComb, furGrizzle, index };
+  });
 }
 
 function polygonizePlain(sdf: Sdf, min: Vec3, max: Vec3, cell: number): THREE.BufferGeometry {
-  const geometry = polygonizeFur(sdf, min, max, cell, (_x, _y, _z, _nx, _ny, _nz, out) => {
-    out.r = out.g = out.b = 1;
-    out.length = 0;
-    out.grizzle = 0;
-  });
-  geometry.deleteAttribute('color');
-  geometry.deleteAttribute('furLength');
-  geometry.deleteAttribute('furComb');
-  geometry.deleteAttribute('furGrizzle');
+  const d = polygonizeSdfLod(sdf, min, max, cell, [1])[0];
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3));
+  geometry.setIndex(new THREE.BufferAttribute(d.index, 1));
+  geometry.computeBoundingSphere();
   return geometry;
 }
 
@@ -2642,10 +2650,6 @@ function computeHarnessLayout(): HarnessLayout {
   return { neckPoints, girthPoints, sternumPoints, neckFront, chestFwd };
 }
 
-export type DogFurPartId = 'body' | 'head' | 'earL' | 'earR';
-/** Per part: [full-resolution, stride-2 coarse] meshes. */
-export type DogFurBake = Record<DogFurPartId, FurMeshData[]>;
-
 interface FurPartSpec {
   sdf: Sdf;
   min: Vec3;
@@ -2655,6 +2659,10 @@ interface FurPartSpec {
 }
 
 const DOG_FUR_PARTS: DogFurPartId[] = ['body', 'head', 'earL', 'earR'];
+const BODY_MIN: Vec3 = [-0.125, -0.004, -0.44];
+const BODY_MAX: Vec3 = [0.125, 0.33, 0.155];
+const BODY_CELL = 0.004;
+const BODY_NZ = Math.ceil((BODY_MAX[2] - BODY_MIN[2]) / BODY_CELL) + 1;
 
 function furPartSpecs(harness: HarnessLayout): Record<DogFurPartId, FurPartSpec> {
   const ear = (side: number): FurPartSpec => ({
@@ -2667,9 +2675,9 @@ function furPartSpecs(harness: HarnessLayout): Record<DogFurPartId, FurPartSpec>
   return {
     body: {
       sdf: bodySdf,
-      min: [-0.125, -0.004, -0.44],
-      max: [0.125, 0.33, 0.155],
-      cell: 0.004,
+      min: BODY_MIN,
+      max: BODY_MAX,
+      cell: BODY_CELL,
       bake: createStandingBodyBake([...harness.neckPoints, ...harness.girthPoints, ...harness.sternumPoints]),
     },
     head: { sdf: headSdf, min: [-0.075, -0.035, -0.06], max: [0.075, 0.1, 0.12], cell: 0.0025, bake: createHeadBake() },
@@ -2692,6 +2700,13 @@ export function bakeDogFur(parts: readonly DogFurPartId[] = DOG_FUR_PARTS): Part
   return out;
 }
 
+/** Run one worker task: either a list of whole parts or a single Z-slab of the body mesh. */
+export function bakeDogFurTask(task: DogFurTask): Partial<DogFurBake> {
+  if (task.kind === 'parts') return bakeDogFur(task.parts);
+  const p = furPartSpecs(computeHarnessLayout()).body;
+  return { body: polygonizeFurLodData(p.sdf, p.min, p.max, p.cell, p.bake, [1, 2], task.kRange) };
+}
+
 /** Buffers to transfer (not copy) when posting a bake from the worker. */
 export function dogFurTransferables(bake: Partial<DogFurBake>): ArrayBuffer[] {
   const list: ArrayBuffer[] = [];
@@ -2703,22 +2718,49 @@ export function dogFurTransferables(bake: Partial<DogFurBake>): ArrayBuffer[] {
   return list;
 }
 
-/**
- * Start the fur bake in module workers (body | head + ears in parallel) so the shed and yard can
- * be built meanwhile; falls back to baking on the main thread if workers are unavailable or fail.
- */
-export function startDogFurBake(): Promise<DogFurBake> {
-  const groups: DogFurPartId[][] =
-    typeof navigator !== 'undefined' && (navigator.hardwareConcurrency ?? 2) >= 4 ? [['body'], ['head', 'earL', 'earR']] : [DOG_FUR_PARTS];
-  return Promise.all(groups.map(bakeInWorker)).then((results) => Object.assign({}, ...results) as DogFurBake);
+function furCacheHash(): string | null {
+  if (!import.meta.env?.PROD) return null;
+  return typeof __DOG_FUR_HASH__ === 'string' && __DOG_FUR_HASH__.length > 0 ? __DOG_FUR_HASH__ : null;
 }
 
-function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
+/**
+ * Start the fur bake: checks the content-hashed IndexedDB cache first (instant warm boot in prod),
+ * and on a cold boot splits the body across z-slab workers in parallel with head + ears so the
+ * bake finishes while the shed and yard are built. Falls back to the main thread if workers fail.
+ */
+export async function startDogFurBake(): Promise<DogFurBake> {
+  const cacheKey = furCacheHash();
+  if (cacheKey) {
+    const cached = await loadCachedDogFur(cacheKey);
+    if (cached) return cached;
+  }
+
+  const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency ?? 2) : 2;
+  let bake: DogFurBake;
+  if (cores >= 4 && typeof Worker !== 'undefined') {
+    const slabCount = cores >= 6 ? 3 : 2;
+    const bodyRanges = bodySlabRanges(BODY_NZ, slabCount);
+    const bodyJobs = bodyRanges.map((kRange) => bakeTaskInWorker({ kind: 'bodySlab', kRange }));
+    const headJob = bakeTaskInWorker({ kind: 'parts', parts: ['head', 'earL', 'earR'] });
+    const [headResult, ...bodySlabs] = await Promise.all([headJob, ...bodyJobs]);
+    const lod0 = mergeFurMeshData(bodySlabs.map((r) => r.body![0]));
+    const lod1 = mergeFurMeshData(bodySlabs.map((r) => r.body![1]));
+    bake = { ...(headResult as Omit<DogFurBake, 'body'>), body: [lod0, lod1] };
+  } else {
+    bake = (await bakeTaskInWorker({ kind: 'parts', parts: DOG_FUR_PARTS })) as DogFurBake;
+  }
+
+  if (cacheKey) void saveCachedDogFur(cacheKey, bake);
+  return bake;
+}
+
+function bakeTaskInWorker(task: DogFurTask): Promise<Partial<DogFurBake>> {
+  const label = task.kind === 'parts' ? task.parts.join(', ') : `body[${task.kRange[0]}..${task.kRange[1]}]`;
   const onMainThread = (): Promise<Partial<DogFurBake>> =>
     new Promise((resolve, reject) =>
       setTimeout(() => {
         try {
-          resolve(bakeDogFur(parts));
+          resolve(bakeDogFurTask(task));
         } catch (err) {
           reject(err);
         }
@@ -2732,7 +2774,7 @@ function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
       if (settled) return;
       settled = true;
       worker?.terminate();
-      console.warn(`Dog fur bake worker failed (${parts.join(', ')}); baking on the main thread.`, reason);
+      console.warn(`Dog fur bake worker failed (${label}); baking on the main thread.`, reason);
       void onMainThread().then(resolve, reject);
     };
     try {
@@ -2755,7 +2797,7 @@ function bakeInWorker(parts: DogFurPartId[]): Promise<Partial<DogFurBake>> {
       fallback(e.message);
     };
     worker.onmessageerror = (e) => fallback(e);
-    worker.postMessage(parts);
+    worker.postMessage(task);
   });
 }
 

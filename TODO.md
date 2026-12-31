@@ -1,9 +1,23 @@
-## Feature Ideas
+## Open Polish & Backlog
 
-(All feature ideas completed — see Closed Todos below.)
+### Review & Polish
+- [ ] User review of automatic shed pacing, fence sniffing patrols, doorframe peeking, and jump-snap / tug-of-war feel + growl/clack audio by ear
+- [ ] Test on a real phone (mobile UI & performance)
+
+### Optional Ideas
+- [ ] UX / behaviour polish: keyboard petting equivalent, idle/nap timing tuning (`IDLE_AFTER`, weights in `startIdleActivity`, nap lengths), optional trample trail visibility, puddle reflections of the shed, Christmas plaid scarf / lit tree
 
 ## Closed Todos
 
+- [x] Reduce ~250 ms main-thread wait for the body fur worker at boot (`src/scene/dogFurMesh.ts`, `src/scene/dog.ts`, `src/scene/dogFur.worker.ts`, `vite.config.ts`: split body marching cubes across parallel z-slab workers on cold boot + content-hashed IndexedDB bake cache in prod; cold prod boot ~2.9 s → ~1.97 s, warm cache hit ~1.26 s)
+- [x] Visual polish: gable transom luminance vs. reference photo, closed-door glazing & inner-leaf brightness (`INDOOR_SKY_DOORS_CLOSED`), telephoto half-res GTAO halo (`src/quality.ts`: FOV-aware world-pixel plane/depth tolerances + symmetric plane check + `depthPhi: 0.028`; `src/scene/shed.ts`: near-black diffuse float glass with tree-shaded `specularIntensity: 0.45`; `src/scene/interiorLightMask.ts`: `INDOOR_SKY_DOORS_CLOSED: 0.16`, closed-door `-Z` return bounce for inner leaves/front wall, warm upward gable transom daylight bounce)
+- [x] Consolidate duplicated measurements into `SHED` / `LIRIOPE_CLUMPS` in `src/scene/dimensions.ts` (door-leaf/lite/sash/transom dimensions in `interiorLightMask.ts` & `shed.ts`; step nosing & offsets across `shed.ts`, `yard.ts`, `dogBehavior.ts`; liriope clump positions in `environment.ts` and `yard.ts`)
+- [x] Type-check `tests/` (added `@types/node`, included `"tests"` in `tsconfig.json`, cleaned up narrowing/optional-field checks in `dogBehavior.test.ts`, `doorPeek.test.ts`, `fencePatrol.test.ts`)
+- [x] `src/scene/dog.ts`: removed dead `MC_NARROW_BAND` dense reference branch and split plain SDF polygonization (`polygonizeSdfLod`) from fur attribute baking so `polygonizePlain` skips allocating/baking fur attributes
+
+- [x] Close-up AO teeth on the mat, baseboard, broom, and shelf (`src/quality.ts`: depth+normal joint-bilateral half-res upsample using full-res depth-reconstructed normals and plane distance, plus `depthPhi: 0.05` and half-res denoise `radius: 4`)
+- [x] Snowy coat build-up tuning (`COAT_FILL: 45 → 20` in `src/scene/snowCoat.ts`) and in-motion verification of build-up + shake-off spray
+- [x] Low-quality pass over recent features (interior, doorframe peek, shed visit on mat, indoor portrait, fence sniffing patrol, tug-of-war, butterflies, rain/Christmas/fall-night switches, and mobile viewport; fixed `.compact .quality-panel` z-index so the onboarding toast no longer covers the bottom sheet)
 - [x] More dog behaviours & interactions
   - [x] Whistle for Tuck (`W` or the toolbar whistle): ears perk, head tilt, bark, trots over for pets or brings the ball (`f0825d5`)
   - [x] Tug / teasing play when holding the ball just above the ground near him: ball dips lower near him on the ground; crouches and jump-snaps with jaw clack / snatch, or grips for a brief tug-of-war with growls, head shakes and bracing steps (`7aa5d2d`)
@@ -89,7 +103,7 @@
 - [x] Interactive grass — the dog and ball flatten trails that slowly spring back (top-down "trample" texture sampled by the grass shader next to wind)
   - Paw trails, the nap nest and the ball's track spring back over ~10–20 s (`4f61891`)
 - [x] More dog behaviours — spontaneous zoomies without the ball (gallop laps), sniffing along the fence, a sunny-spot nap, chasing falling camellia petals, wandering when nobody plays
-  - Zoomies without the ball, naps in a sunny patch, strolls sniffing the liriope / shed / fallen blooms, chasing dead leaves blowing across the lawn (`4f61891`); petals added in `259e5df`, fence still open above
+  - Zoomies without the ball, naps in a sunny patch, strolls sniffing the liriope / shed / fallen blooms, chasing dead leaves blowing across the lawn (`4f61891`); petals added in `259e5df` and fence patrols in `1a29a92`
 - [x] We need to focus on the loading experience. When I first navigate to the website, I see a plain white HTML page with black text while the JS loads for 10 seconds
   - Inline-styled splash in `index.html` paints before any JS (~180 ms); staged async boot with progress; `compileAsync` shader warm-up
 - [x] We need to add some performance knobs which are stored in browser local storage. I can't even run this on an older laptop (2016 Macbook Pro)
