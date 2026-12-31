@@ -1,0 +1,132 @@
+# AGENTS.md — Taj Ma-Shed
+
+Guidance for coding agents working in this Three.js (r187, TypeScript, Vite) 3D backyard showcase.
+For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` API), see
+`docs/ball-fetch-and-gaits.md`.
+
+## Development & Verification
+
+- **Checks:** run from repo root (use `nix develop` if tools are missing):
+  - `npm test` (228+ Node tests in `tests/*.test.ts`)
+  - `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`
+  - `npm run build`
+  - `git diff --check`
+- **Deployments:** `npm run deploy` (`scripts/deploy-pages.sh`) force-pushes `gh-pages`. Never deploy
+  without explicit user approval.
+- **Dev servers & Vite:**
+  - Leave the user's Vite server on port **5173** untouched.
+  - Vite bound to `localhost` may listen on `::1` only; always use `http://localhost:<port>`.
+  - Editing source files while a scripted browser run is active triggers HMR reload and breaks the run.
+  - Symlinking `node_modules` into a second Vite worktree shares `node_modules/.vite` and can
+    invalidate the user's 5173 server cache (requiring a browser reload).
+- **Headless Chrome (real GPU):**
+  ```sh
+  google-chrome --headless=new --no-sandbox --disable-gpu-sandbox --enable-webgl \
+    --ignore-gpu-blocklist --use-gl=angle --use-angle=gl-egl --window-size=1440,900 \
+    --hide-scrollbars --remote-debugging-port=PORT --user-data-dir=$(mktemp -d) about:blank
+  ```
+  - Navigate from `about:blank`, then wait until `#app` loses the `booting` class.
+  - Use `?debug` for deterministic runs (disables attract mode and idle activities by default).
+  - `cam=interior` opens the shed doors on load — wait ≥ 6 s before capturing interior stills.
+  - Freeze wind via `ENV_UNIFORMS.uWind` (`src/scene/noise.ts`) when comparing screenshots.
+  - Avoid `pkill -f` with patterns that match your own shell command line (use `[f]oo` brackets or `ss -ltnp`).
+- **A/B against a commit:** `git worktree add --detach /tmp/tj-base <rev>`, symlink `node_modules`,
+  run Vite on an unused port, then stop the server and `git worktree remove --force /tmp/tj-base`.
+- **Profiling caveats:**
+  - NVIDIA downclocks at 60 fps; render multiple times per frame or compare medians of in-page toggles
+    (single GPU readings have ±0.5 ms noise).
+  - `Emulation.setCPUThrottlingRate` is a no-op under `--headless=new`.
+  - Draw calls cost ~12 µs CPU each on weaker machines (`mergeStaticMeshes` in `src/scene/merge.ts`);
+    leaf shadow cost is pure fill (trimming cards to alpha hulls and sorting casters toward the light in
+    `src/scene/foliage.ts` helps, cheaper shaders do not).
+- **Context hygiene:** `src/scene/dogBehavior.ts`, `src/main.ts`, `src/scene/environment.ts`,
+  `src/scene/trees.ts`, `src/scene/dog.ts`, `src/scene/foliage.ts`, `src/scene/lighting.ts`,
+  `src/scene/snowfall.ts`, `src/scene/interiorLightMask.ts`, and `docs/handoff-archive.md` are large —
+  prefer targeted reads and greps over reading them whole.
+
+## Architecture & Invariants
+
+### Rendering & Post-Processing (`src/quality.ts`, `src/main.ts`)
+- **Composer chain:** `Render → [GTAO] → [Sunbeams] → [DOF] → [Bloom] → Output` into a HalfFloat HDR
+  target. Canvas context uses `antialias: false`; MSAA (0/2/4) lives on the HDR target.
+- **Shader warm-up:** `compileForComposer()` in `src/main.ts` must compile against a 1×1 HalfFloat
+  render target (compiling without a target compiles unused tone-mapped canvas variants).
+- **GTAO normal pre-pass:**
+  - Wind-animated grass, fur shells, tufts, and leaf cards opt out with `userData.noAO`.
+  - GPU-skinned meshes (dog body/head skin, harness) carry `userData.aoMaterial` (a skinned
+    `MeshNormalMaterial` with `allowOverride = false`), swapped in around GTAO visibility overrides.
+  - `noAO` alone does not suppress the final AO blend: fur shells, cards, and guard hairs keep opaque
+    RGB/depth while writing zero alpha via custom blending; GTAO blends scale intensity by `tScene.a`
+    from `readBuffer.texture` (copying to `writeBuffer` first — never sample the active draw target),
+    and `OutputPass` restores opaque alpha. Preserve these shader patches across Three.js upgrades.
+  - Do not raise GTAO samples above 16 (24/32 darken the far lawn by ~12%).
+- **Refined stills (`src/stillRefiner.ts`):** any new state that can visually change a paused photo-mode
+  frame must be added to the `scenery` key string in `src/main.ts`, or progressive refinement will not
+  restart.
+- **Shadows:** `shadowMap.autoUpdate = false`; updates skip when `sun.intensity <= 0.01`; thin door
+  leaves use `shadowSide: FrontSide`; window glass casts no shadow; **never toggle `castShadow`
+  dynamically** (it recompiles every lit shader).
+
+### Interior Lighting & Doorway Geometry (`src/scene/interiorLightMask.ts`, `src/scene/shed.ts`)
+- The hanging bulb has no shadow map; `interiorLightMask.ts` analytically clips it to shed openings and
+  dims indoor skylight (`tjInteriorLight` shared `Float32Array` uniform). **Assumes this is the scene's
+  only `PointLight`** (Christmas bulbs are emissive + analytic `tjXmasGlowAt`, not `PointLight`s).
+- Doorway stack: floor subframe stays 1 cm clear of floor and wall bottoms; door sill runs 2 mm proud of
+  the floor. Do not re-introduce coplanar faces on `y = floorTopY` or `wallBaseY`.
+
+### Weather Shader Variants (`src/scene/shaderDefines.ts`, `snowShader.ts`, `rainShader.ts`)
+- Christmas (`TJ_XMAS`) and rain (`TJ_RAIN`) stay behind shader defines for zero cost when off.
+  Switching compiles via `compileAsync` while `xmas.holding` / `rain.holding` holds the previous frame;
+  `prewarm()` temporarily reveals hidden meshes because `compile` traverses visible objects only.
+- Render-target textures cannot live in `ShaderLib` uniforms (`UniformsUtils.clone` nulls them); attach
+  them per-material via `onBeforeCompile` with an explicit cache key (as in `enableSnowPrints`).
+- GLSL gotchas: `out` is a reserved keyword; rain streak quads require `DoubleSide` or every quad is
+  culled; `TJ_RAIN_SOFT` clamps roughness ≥ 0.52 on double-sided foliage and soil so wet grass does not
+  read as frost.
+
+### Audio (`src/audio/soundscape.ts`, `src/audio/acoustics.ts`)
+- `AudioContext` is created inside the first user gesture (`setEnabled(true)`); off calls `ctx.suspend()`.
+- Buses are `outdoor`, `room`, and `shell` — route new spatial one-shots through `at(pos)` and pass
+  `shell` for sounds emitted by the shed structure itself.
+
+### Settings Persistence (`src/settings.ts`)
+- Stored in `localStorage` under `tajmashed.quality.v1` (`?quality=` overrides for one visit only).
+- **Migration rule:** any newly added knob missing from a stored blob must fall back to the stored
+  preset's value inside `sanitize()`.
+
+### Dog, Ball, Doors & Tests (`src/scene/dog*.ts`, `src/scene/yard.ts`, `tests/`)
+- `vFurRest` stays unskinned so fur patterns never swim; every skinned shadow caster carries a skinned
+  `customDepthMaterial`.
+- Keep `tests/dogSkeleton.test.ts` carry-fit invariants green (`BALL_SOCKET`, `NOSE_CENTER`,
+  `EYE_CENTER`, `MOUTH_SLIT_Y`) whenever head landmarks change.
+- `behavior.update` takes `gait.poseWeight` as its 7th argument so Tuck stands up before turning/walking.
+- `DOOR_MAX_ANGLE` is owned by `src/scene/yard.ts` and imported by `shed.ts`.
+- Do not replace `src/scene/mathUtil.ts` `smoothstep` with `THREE.MathUtils.smoothstep` (different
+  argument order).
+- Pure modules imported by `tests/*.test.ts` must use explicit `.ts` extensions so `node --test` runs
+  them directly.
+
+### Three.js r187 Notes
+- Pin `three >= 0.187` (`0.175` `ExtrudeGeometry` drops cap faces).
+- `envMapIntensity` is overwritten with `scene.environmentIntensity` on every draw when `envMap === null`
+  — per-material IBL dimming requires an explicit `envMap` or shader patch.
+- `diffuseColor.rgb` in fragment shaders is linear, not sRGB.
+- Avoid `bumpMap` on sub-pixel thin tubes feeding HalfFloat + `UnrealBloomPass`.
+- `UniformsUtils.clone` copies typed arrays by reference (shared uniform arrays rely on this).
+
+## Visual Reference & Art Direction
+
+Local git-ignored reference photos live in `images/`:
+- **Shed & yard:** `IMG_3781.heic` (primary), `IMG_0576.jpeg` (facade & piers), `IMG_0579.jpeg`
+  (transom, ridge cap, soffit lights), `IMG_0583.jpeg` (night soffit downlights), `View #7.5.JPEG`
+  (CAD side-wall depth).
+- **Tuck:** `IMG_2428.jpeg` (head/coat portrait), `IMG_3534.jpeg` (full-body sit & harness).
+
+**Tuck's likeness:** scruffy black/white/grey terrier-corgi-beagle mix with feathered dark drop ears,
+white blaze and beard, black saddle, black tail with white plume tip, and a denim-blue step-in harness
+with a copper-rose tag.
+
+**Scene preferences:**
+- Omit white plastic stools, wooden bench, utility pole, tarps, and anything dilapidated.
+- No fence run on the left side.
+- Keep the brick apron, gravel, liriope, lawn, trees, fallen pink camellias, and yellow-green ball.

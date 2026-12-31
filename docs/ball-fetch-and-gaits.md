@@ -653,20 +653,27 @@ view as for self-fetch, falling back to the apron from inside the shed or a poin
 
 ## Debug & verification
 
-- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, environment, shed`,
-  `getSettings()`, `attract`, `photo`, `sound`, `fireflies`, `xmas`, `snowState`,
-  `setChristmas(on, instant?)`, `setFireflies(on, instant?)`, `leaves`, `trample`, `setCycling(on)`, `setTimeOfDay(t)`,
-  `pickOfferSpot()`, `pickNapSpot(dogPos)`; `dog.lastCommand` shows the gait command, incl. the
-  petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
+- `?debug` exposes `window.__tj` (`renderer, scene, camera, controls, quality, dog, furTuning`,
+  `environment, shed, getSettings(), attract, photo, sound, fireflies, butterflies, dustMotes`,
+  `xmas, snowState, setChristmas(on, instant?), rain, rainState, coatState, setRain(on, instant?)`,
+  `setSeason(season, instant?), setFireflies(on, instant?), leaves, trample, setCycling(on)`,
+  `setTimeOfDay(t), pickOfferSpot(), pickNapSpot(dogPos)`; `dog.lastCommand` shows the gait command,
+  incl. the petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
   `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`
   (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
-  `startActivity(kind)` (`'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek'`), `express(kind)`
-  (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`), `dropLeaf(x?, y?, z?)`, `dropPetal()`,
-  `setIdle(on)`; `getState()` includes `activity` and `expression`. `dog.setDebugCommand(fields)` holds
-  extra gait fields in a debug pose (`doglab.html?cmd={...}`).
+  `startActivity(kind)` (`'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek'`),
+  `express(kind)` (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`),
+  `dropLeaf(x?, y?, z?)`, `dropPetal()`, `setIdle(on)`; `getState()` includes `activity` and `expression`.
+  `dog.setDebugCommand(fields)` holds extra gait fields in a debug pose (`doglab.html?cmd={...}`).
+- GPU stats readout: `q = __tj.quality; q.apply({ ...q.settings, adaptiveResolution: false });
+  q.settings.showStats = true;` then inspect `q.stats.{gpuMs,drawCalls,triangles}`.
 - Budgets measured on RTX/ANGLE at quality=high: 412 draws idle, ≤ 422 while dragging (≤ 460
   budget); full fetch cycle 9–12 s; clean console.
-- Local-only tooling (git-ignored): `doglab.html` dog-only lab (see `HANDOFF.md`).
+- Local-only tooling (git-ignored via `.git/info/exclude`): `doglab.html` 2×2 dog-only lab —
+  `?pose=sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump&speed=&phase=&zoom=`,
+  `&phases=a,b,c,d`, `&grid=CxR`, `&n=`, `&dt=`, `&view=front|left|rear`,
+  `&focus=head|head2|legs&fz=`, `&earflip=<rad>`, `&cmd={json}` (note: treadmill poses do not
+  exercise stop / idle-step paths).
 
 ## Known limitations / follow-ups
 

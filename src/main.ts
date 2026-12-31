@@ -1706,6 +1706,7 @@ async function boot(): Promise<void> {
     if (!xmas.holding && !rain.holding) {
       // Paused and at rest, photo mode refines the picture instead
       if (!photo.paused) refiner.stop();
+      // Include every state that can change the picture while paused, or refined stills won't restart.
       const scenery = `${currentTimeVal} ${firefliesFade} ${soffitLevel} ${shed.doorSwing}`;
       if (!photo.paused || !refiner.update(wallDt, scenery)) quality.render(dt, frameMs);
       photo.setRefined(refiner.progress);
