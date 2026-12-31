@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { SHED } from './dimensions';
+import { LIRIOPE_CLUMPS, SHED } from './dimensions';
 import type { TextureBundle } from './textures';
 import { createBall, type BallBlocker, type BallController } from './ball';
 import { FALLEN_BLOOMS, YARD_BOUNDS, setBloomsOnLawn, underRoof, type DoorState } from './yard';
@@ -122,18 +122,12 @@ export async function createEnvironment(
     }
     strap.computeVertexNormals();
     const lirMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55, side: THREE.DoubleSide });
-    const clumps: [number, number, number][] = [
-      [-2.62, SHED.halfD + 0.38, 1.0],
-      [-2.98, SHED.halfD + 0.12, 0.9],
-      [-2.4, SHED.halfD + 0.05, 0.75],
-      [-3.3, SHED.halfD + 0.42, 0.7],
-    ];
     const perClump = 200;
-    const lir = new THREE.InstancedMesh(strap, lirMat, clumps.length * perClump);
+    const lir = new THREE.InstancedMesh(strap, lirMat, LIRIOPE_CLUMPS.length * perClump);
     const m = new THREE.Object3D();
     const c = new THREE.Color();
     let k = 0;
-    for (const [cx, cz, sc] of clumps) {
+    for (const { x: cx, z: cz, scale: sc } of LIRIOPE_CLUMPS) {
       for (let i = 0; i < perClump; i++) {
         const r = Math.sqrt(rng()) * 0.07 * sc;
         const a = rng() * Math.PI * 2;

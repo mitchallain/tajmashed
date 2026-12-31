@@ -18,7 +18,7 @@ export interface SnowCoatInput {
 }
 
 /** Seconds out in full snowfall to a full dusting. */
-export const COAT_FILL = 45;
+export const COAT_FILL = 20;
 /** Seconds to melt off under the eaves, inside the shed, and once the mode is off. */
 export const COAT_MELT = 150;
 export const COAT_MELT_INDOORS = 50;

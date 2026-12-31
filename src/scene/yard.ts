@@ -5,7 +5,7 @@
 // World frame: Y up, meters. The shed footprint is centred on the origin with its front
 // (doors, brick apron and steps) facing +Z.
 
-import { ROOF_COVER, SHED } from './dimensions.ts';
+import { LIRIOPE_CLUMPS, ROOF_COVER, SHED } from './dimensions.ts';
 import { BENCH, DOG_BED, DOOR_MAT, FLOOR_Y, INNER_HALF_D, INNER_HALF_W, LADDER, SILL, WATER_BOWL } from './interiorLayout.ts';
 
 export type SurfaceKind = 'lawn' | 'brick' | 'stepLow' | 'stepHigh';
@@ -86,21 +86,21 @@ export const ASIDE_POS: Readonly<{ x: number; y: number; z: number }> = Object.f
 });
 
 // Step boxes (tread footprints including the nosing), matching addStepBox in shed.ts
-const STEP_NOSING = 0.022;
-const STEP_Z_BACK = SHED.halfD + 0.03;
+const STEP_NOSING = SHED.steps.nosing;
+const STEP_Z_BACK = SHED.halfD + SHED.steps.zBackOffset;
 export const TOP_STEP: Readonly<Box> = {
   minX: SHED.steps.centerX - SHED.steps.width / 2 - STEP_NOSING,
   maxX: SHED.steps.centerX + SHED.steps.width / 2 + STEP_NOSING,
   minZ: STEP_Z_BACK,
   maxZ: STEP_Z_BACK + SHED.steps.treadDepth + STEP_NOSING,
 };
-const LOW_STEP_W = SHED.steps.width + 0.07;
-const LOW_STEP_CX = SHED.steps.centerX + 0.035;
+const LOW_STEP_W = SHED.steps.width + SHED.steps.lowExtraWidth;
+const LOW_STEP_CX = SHED.steps.centerX + SHED.steps.lowOffsetX;
 export const LOW_STEP: Readonly<Box> = {
   minX: LOW_STEP_CX - LOW_STEP_W / 2 - STEP_NOSING,
   maxX: LOW_STEP_CX + LOW_STEP_W / 2 + STEP_NOSING,
   minZ: STEP_Z_BACK + SHED.steps.treadDepth,
-  maxZ: STEP_Z_BACK + SHED.steps.treadDepth + SHED.steps.treadDepth * 0.92 + STEP_NOSING,
+  maxZ: STEP_Z_BACK + SHED.steps.treadDepth + SHED.steps.treadDepth * SHED.steps.lowDepthScale + STEP_NOSING,
 };
 const STEPS_BOX: Box = {
   minX: Math.min(TOP_STEP.minX, LOW_STEP.minX),
@@ -116,12 +116,7 @@ const BRICK: Box = {
 };
 const SHED_BOX: Box = { minX: -SHED.halfW, maxX: SHED.halfW, minZ: -SHED.halfD, maxZ: SHED.halfD };
 
-const LIRIOPE: readonly Circle[] = [
-  { x: -2.62, z: 2.16, r: 0.32 },
-  { x: -2.98, z: 1.9, r: 0.32 },
-  { x: -2.4, z: 1.83, r: 0.32 },
-  { x: -3.3, z: 2.2, r: 0.32 },
-];
+const LIRIOPE: readonly Circle[] = LIRIOPE_CLUMPS;
 /**
  * Tree trunks in the outer fence strip (hero pecan's twin trunks + the ~0.45 m gap between them
  * bridged as one obstacle, and the broadleaf evergreen on the right). All lie outside YARD_BOUNDS

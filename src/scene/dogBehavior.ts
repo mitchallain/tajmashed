@@ -797,7 +797,11 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     const halfW = SHED.steps.width / 2 - 0.1;
     const x = clamp(ballPos.x - (dx / l) * MOUTH_AHEAD, SHED.steps.centerX - halfW, SHED.steps.centerX + halfW);
     const zBack = SHED.halfD + 0.09;
-    const z = clamp(ballPos.z - (dz / l) * MOUTH_AHEAD, zBack, SHED.halfD + 0.03 + SHED.steps.treadDepth * 1.92 - 0.04);
+    const z = clamp(
+      ballPos.z - (dz / l) * MOUTH_AHEAD,
+      zBack,
+      SHED.halfD + SHED.steps.zBackOffset + SHED.steps.treadDepth * (1 + SHED.steps.lowDepthScale) - 0.04
+    );
     return out.set(x, getYardSurface(x, z).y, z);
   };
 
@@ -2224,7 +2228,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
           }
           if (personality === 'stepDownHop' && jumpLeft <= 0 && stateTime > 0.15) {
             // Hop down onto the lower step, facing the ball
-            const lowZ = SHED.halfD + 0.03 + SHED.steps.treadDepth + 0.13;
+            const lowZ = SHED.halfD + SHED.steps.zBackOffset + SHED.steps.treadDepth + 0.13;
             const to = new THREE.Vector3(clamp(position.x + Math.sin(ballYaw) * 0.12, -0.95, -0.2), SHED.steps.midY, lowZ);
             startJump(cb, to, SHED.steps.topY + 0.1, 0.34, null);
             personality = 'tippyTaps';

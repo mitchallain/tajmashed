@@ -55,6 +55,14 @@ export const SHED = {
     topY: 2.18,
     height: 1.84,
     casingW: 0.11,
+    // Leaf & 3-lite top window geometry (shared by shed.ts and interiorLightMask.ts)
+    leafGapX: 0.004,
+    leafGapY: 0.006,
+    leafThickness: 0.045,
+    hingeInsetZ: 0.03,
+    liteWidthRatio: 0.59,
+    liteHeight: 0.35,
+    liteTopInset: 0.13,
   },
 
   // Pair of 1-over-1 single-hung windows (right side of front facade)
@@ -67,6 +75,12 @@ export const SHED = {
     topY: 2.18,
     height: 0.8,
     casingW: 0.11,
+    // Mullion & sash geometry (shared by shed.ts and interiorLightMask.ts)
+    mullionW: 0.075,
+    sashFrameT: 0.048,
+    sashDepth: 0.032,
+    upperSashInsetZ: 0.032,
+    lowerSashInsetZ: 0.064,
   },
 
   // Triangular 3-pane gable transom window (sits right on the frieze band)
@@ -76,6 +90,7 @@ export const SHED = {
     frameW: 0.06,
     mullionOffsetX: 0.27,
     recessHalfW: 1.16, // recessed triangular pediment panel around the glass
+    glassInsetZ: 0.02, // glass plane inset inside front facade
   },
 
   // Two-step painted gray box stairs (under the right door leaf)
@@ -85,6 +100,11 @@ export const SHED = {
     topY: 0.3,
     midY: 0.16,
     treadDepth: 0.28,
+    nosing: 0.022,
+    zBackOffset: 0.03, // back of top step sits at SHED.halfD + zBackOffset
+    lowOffsetX: 0.035, // lower box shifted +X relative to centerX
+    lowExtraWidth: 0.07, // lower box is wider than top box
+    lowDepthScale: 0.92, // lower box depth as a multiple of treadDepth
   },
 
   // Recessed soffit lights in front gable overhang
@@ -104,3 +124,11 @@ export const ROOF_COVER = {
   minZ: -SHED.halfD - SHED.backOverhang - 0.02,
   maxZ: SHED.halfD + SHED.frontOverhang + 0.02,
 } as const;
+
+/** Front-left liriope strap-leaf clumps (shared by environment.ts visuals and yard.ts collisions). */
+export const LIRIOPE_CLUMPS: readonly Readonly<{ x: number; z: number; scale: number; r: number }>[] = [
+  { x: -2.62, z: SHED.halfD + 0.38, scale: 1.0, r: 0.32 },
+  { x: -2.98, z: SHED.halfD + 0.12, scale: 0.9, r: 0.32 },
+  { x: -2.4, z: SHED.halfD + 0.05, scale: 0.75, r: 0.32 },
+  { x: -3.3, z: SHED.halfD + 0.42, scale: 0.7, r: 0.32 },
+];

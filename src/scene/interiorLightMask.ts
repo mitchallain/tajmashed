@@ -50,11 +50,16 @@ const ROOM_RADIANCE = 0.045;
 export const maskState = new Float32Array(4);
 
 /** Share of the outdoor skylight that still reaches the room with the doors shut. */
-const INDOOR_SKY_DOORS_CLOSED = 0.2;
+const INDOOR_SKY_DOORS_CLOSED = 0.16;
 
 /** Indoor skylight: the even, bounced part and the part that falls off from the openings. */
 const INDOOR_BOUNCE = 0.78;
 const INDOOR_DIRECT = 2.6;
+/** Warm room-bounce reaching -Z faces while the doors are shut (stronger in the recessed door opening). */
+const CLOSED_FRONT_BOUNCE = 0.16;
+const CLOSED_DOOR_BOUNCE = 0.44;
+/** Warm daylight bounced upward off the yard into the exposed pine framing behind the gable transom. */
+const TRANSOM_GABLE_BOUNCE = 6.2;
 
 const f = (v: number): string => v.toFixed(4);
 
@@ -67,13 +72,13 @@ const f = (v: number): string => v.toFixed(4);
 function spillGlsl(): string {
   const d = SHED.door;
   const w = SHED.window;
-  const leafW = d.width * 0.5 - 0.004;
-  const leafY0 = d.bottomY + 0.006;
-  const leafY1 = leafY0 + d.height - 0.012;
-  const hingeZ = SHED.halfD - 0.03;
-  // Window panes: either side of the mullion, two sashes high (sizes as built in shed.ts)
-  const inset = 0.048 * 0.9;
-  const paneX0 = 0.075 * 0.5 + inset;
+  const leafW = d.width * 0.5 - d.leafGapX;
+  const leafY0 = d.bottomY + d.leafGapY;
+  const leafY1 = leafY0 + d.height - d.leafGapY * 2;
+  const hingeZ = SHED.halfD - d.hingeInsetZ;
+  // Window panes: either side of the mullion, two sashes high (sizes from SHED.window)
+  const inset = w.sashFrameT * 0.9;
+  const paneX0 = w.mullionW * 0.5 + inset;
   const paneX1 = w.width * 0.5 - inset;
   const paneY1 = w.height * 0.5 - inset;
   const c = new THREE.Color(INTERIOR_LIGHT.color);
@@ -109,8 +114,8 @@ float tjBulbThrough( vec3 p, vec3 d, vec2 e, float s ) {
     if ( door > 0.0 ) {
       float a = tjInteriorLight.x * ${f(DOOR_MAX_ANGLE)};
       vec2 dir = vec2( cos( a ), sin( a ) );
-      door *= tjLeafClear( p, d, vec2( ${f(d.leftX + 0.004)}, ${f(hingeZ)} ), dir, w );
-      door *= tjLeafClear( p, d, vec2( ${f(d.rightX - 0.004)}, ${f(hingeZ)} ), vec2( - dir.x, dir.y ), w );
+      door *= tjLeafClear( p, d, vec2( ${f(d.leftX + d.leafGapX)}, ${f(hingeZ)} ), dir, w );
+      door *= tjLeafClear( p, d, vec2( ${f(d.rightX - d.leafGapX)}, ${f(hingeZ)} ), vec2( - dir.x, dir.y ), w );
       through += door * smoothstep( 0.0, 0.12, tjInteriorLight.x );
     }
   }
@@ -134,10 +139,10 @@ vec3 tjRoomGlow( vec3 p, vec3 n, float useNormal ) {
   // What the open leaves leave in view: the sight line past each leaf's edge, carried on to the wall
   float a = tjInteriorLight.x * ${f(DOOR_MAX_ANGLE)};
   float reach = ${f(leafW)} * cos( a );
-  float tipZ = max( ${f(leafW)} * sin( a ) - 0.03, 0.0 );
+  float tipZ = max( ${f(leafW)} * sin( a ) - ${f(d.hingeInsetZ)}, 0.0 );
   float k = tipZ / max( out1 - tipZ, 0.001 );
-  float tipL = ${f(d.leftX + 0.004)} + reach;
-  float tipR = ${f(d.rightX - 0.004)} - reach;
+  float tipL = ${f(d.leftX + d.leafGapX)} + reach;
+  float tipR = ${f(d.rightX - d.leafGapX)} - reach;
   float pastL = tipL + ( tipL - p.x ) * k;
   float pastR = tipR + ( tipR - p.x ) * k;
   vec2 door = vec2( max( ${f(d.leftX)}, pastL ), min( ${f(d.rightX)}, pastR ) );
@@ -171,26 +176,24 @@ function maskGlsl(): string {
   const d = SHED.door;
   const w = SHED.window;
   const gw = SHED.gableWindow;
-  // Door lites, measured like buildDoorLeaf in shed.ts (leaf = half the opening, 3-lite top window)
-  const leafW = d.width * 0.5 - 0.004;
-  const leafH = d.height - 0.012;
-  const liteW = leafW * 0.59;
+  // Door lites (shared measurements from SHED.door)
+  const leafW = d.width * 0.5 - d.leafGapX;
+  const leafH = d.height - d.leafGapY * 2;
+  const liteW = leafW * d.liteWidthRatio;
   const liteX0 = (leafW - liteW) * 0.5;
   const liteX1 = liteX0 + liteW;
-  const liteTop = d.bottomY + 0.006 + leafH - 0.13;
-  const liteBot = liteTop - 0.35;
-  const hinge = 0.004;
+  const liteTop = d.bottomY + d.leafGapY + leafH - d.liteTopInset;
+  const liteBot = liteTop - d.liteHeight;
+  const hinge = d.leafGapX;
   const wt = SHED.wallThickness;
   const innerHalfW = SHED.halfW - wt;
   const innerHalfD = SHED.halfD - wt;
   // The front wall's inner face (the sheetrock sits 2 mm inside it)
   const innerZ = innerHalfD + 0.002;
-  // Room side of each opening's closure, as built in shed.ts: the closed door leaves (pivots
-  // 3 cm inside the facade, 4.5 cm thick), the lower window sash (3.2 cm deep, 6.4 cm in) and the
-  // transom glass (2 cm in)
-  const leafBackZ = SHED.halfD - 0.03 - 0.045 * 0.5;
-  const sashBackZ = SHED.halfD - 0.064 - 0.016;
-  const transomGlassZ = SHED.halfD - 0.02;
+  // Room side of each opening's closure (from SHED.door, SHED.window, SHED.gableWindow)
+  const leafBackZ = SHED.halfD - d.hingeInsetZ - d.leafThickness * 0.5;
+  const sashBackZ = SHED.halfD - w.lowerSashInsetZ - w.sashDepth * 0.5;
+  const transomGlassZ = SHED.halfD - gw.glassInsetZ;
   return /* glsl */ `
 uniform vec4 tjInteriorLight;
 ${spillGlsl()}
@@ -307,8 +310,22 @@ vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
   float direct = level * tjOpening( p, n, vec3( ${f(d.centerX)}, ${f((d.bottomY + d.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(d.width * d.height)} );
   direct += 0.8 * tjOpening( p, n, vec3( ${f(w.centerX)}, ${f((w.bottomY + w.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(w.width * w.height)} );
   direct += 0.8 * tjOpening( p, n, vec3( 0.0, ${f(gw.baseY + 0.12)}, ${f(SHED.halfD)} ), ${f(gw.innerHalfW * gw.innerHalfW * SHED.roofPitch)} );
+  // With the doors shut, the front interior wall and closed door inner faces look away from the
+  // front openings (zero direct term) yet face the sunlit floor & room walls; add a warm return
+  // bounce on -Z faces only (invisible from outside through the front glass, zero when doors open).
+  // The recessed closed door leaves (p.z > innerHalfD + 0.01) need a touch more to match the wall.
+  float inDoorRecess = step( ${f(innerHalfD + 0.01)}, p.z );
+  float frontReturn = mix( ${f(CLOSED_FRONT_BOUNCE)}, ${f(CLOSED_DOOR_BOUNCE)}, inDoorRecess ) * tjInteriorLight.y * max( - n.z, 0.0 );
+  // Bright upward daylight through the triangular transom warms the exposed rafters & roof deck
+  // directly behind it (matching IMG_3781's warm tan transom; scales with sky so zero at night).
+  // Weighted toward the downward-facing sheathing (-n.y) so the vertical king-post doesn't blow out.
+  float gableZone = smoothstep( ${f(SHED.wallTopY)}, ${f(gw.baseY + 0.08)}, p.y ) *
+    smoothstep( -0.4, ${f(innerHalfD)}, p.z ) *
+    ( 1.0 - smoothstep( ${f(gw.innerHalfW * 0.85)}, ${f(gw.innerHalfW * 1.45)}, abs( p.x ) ) );
+  float gableFacing = mix( 0.75, 1.65, clamp( - n.y, 0.0, 1.0 ) );
+  vec3 transomWarm = ${f(TRANSOM_GABLE_BOUNCE)} * gableZone * gableFacing * vec3( 1.22, 1.02, 0.78 );
   // Bounced light picks up the warm floor and lumber
-  return ${f(INDOOR_BOUNCE)} * level * vec3( 1.06, 1.0, 0.9 ) + ${f(INDOOR_DIRECT)} * direct;
+  return ( ${f(INDOOR_BOUNCE)} * level + frontReturn ) * vec3( 1.06, 1.0, 0.9 ) + ${f(INDOOR_DIRECT)} * direct + transomWarm;
 }
 `;
 }

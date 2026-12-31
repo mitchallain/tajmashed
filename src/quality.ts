@@ -29,11 +29,12 @@ const MIN_SCALE = 0.5;
 
 /**
  * Joint-bilateral upsample of the half-resolution GTAO result: each full-resolution pixel blends
- * the 4 nearest half-res AO texels weighted by bilinear distance and by how close their depth is to
- * the full-resolution scene depth. Plain bilinear upsampling smears the occlusion of one surface
- * across depth edges (stair-stepped dark seams at wall corners, speckled halos around props).
- * Where no texel matches (noAO meshes such as fur or grass, absent from GTAO's depth pre-pass) it
- * falls back to bilinear, i.e. the previous behaviour. Blending state is copied from GTAO's own
+ * the 4 nearest half-res AO texels weighted by bilinear distance, plane distance to the full-res
+ * surface, and agreement between the half-res pre-pass normal and a full-res normal reconstructed
+ * from `tFullDepth`. Depth-only upsampling blurs across continuous seams (baseboard/floor, mat
+ * edge, thin ledges) and leaves sawtooth teeth along grazing bevels; adding the reconstructed
+ * normal rejects mismatched faces cleanly. Where no texel matches (e.g. `noAO` fur or grass) it
+ * falls back to depth-only bilateral and then bilinear. Blending state is copied from GTAO's own
  * blend material (multiplies the AO into the frame).
  */
 function createBilateralBlendMaterial(base: THREE.ShaderMaterial): THREE.ShaderMaterial {
@@ -42,49 +43,104 @@ function createBilateralBlendMaterial(base: THREE.ShaderMaterial): THREE.ShaderM
     tDiffuse: { value: null },
     intensity: { value: 1 },
     tHalfDepth: { value: null },
+    tHalfNormal: { value: null },
     tFullDepth: { value: null },
     halfSize: { value: new THREE.Vector2(1, 1) },
+    fullSize: { value: new THREE.Vector2(1, 1) },
     cameraNear: { value: 0.1 },
     cameraFar: { value: 100 },
+    cameraProjectionMatrixInverse: { value: new THREE.Matrix4() },
   };
   m.fragmentShader = /* glsl */ `
     #include <packing>
     uniform sampler2D tDiffuse;
     uniform sampler2D tHalfDepth;
+    uniform sampler2D tHalfNormal;
     uniform sampler2D tFullDepth;
     uniform vec2 halfSize;
+    uniform vec2 fullSize;
     uniform float intensity;
     uniform float cameraNear;
     uniform float cameraFar;
+    uniform mat4 cameraProjectionMatrixInverse;
     varying vec2 vUv;
 
     float linearDepth(float d) {
       return -perspectiveDepthToViewZ(d, cameraNear, cameraFar);
     }
 
+    vec3 viewPosFromDepth(vec2 uv, float d) {
+      vec4 clip = vec4(vec3(uv, d) * 2.0 - 1.0, 1.0);
+      vec4 vp = cameraProjectionMatrixInverse * clip;
+      return vp.xyz / vp.w;
+    }
+
+    vec3 fullNormalFromDepth(ivec2 p, ivec2 maxP, vec3 ce) {
+      float l1 = texelFetch(tFullDepth, clamp(p - ivec2(1, 0), ivec2(0), maxP), 0).x;
+      float r1 = texelFetch(tFullDepth, clamp(p + ivec2(1, 0), ivec2(0), maxP), 0).x;
+      float b1 = texelFetch(tFullDepth, clamp(p - ivec2(0, 1), ivec2(0), maxP), 0).x;
+      float t1 = texelFetch(tFullDepth, clamp(p + ivec2(0, 1), ivec2(0), maxP), 0).x;
+      vec2 inv = 1.0 / fullSize;
+      vec3 dL = ce - viewPosFromDepth(vUv - vec2(inv.x, 0.0), l1);
+      vec3 dR = viewPosFromDepth(vUv + vec2(inv.x, 0.0), r1) - ce;
+      vec3 dB = ce - viewPosFromDepth(vUv - vec2(0.0, inv.y), b1);
+      vec3 dT = viewPosFromDepth(vUv + vec2(0.0, inv.y), t1) - ce;
+      vec3 dpdx = abs(dL.z) < abs(dR.z) ? dL : dR;
+      vec3 dpdy = abs(dB.z) < abs(dT.z) ? dB : dT;
+      vec3 n = cross(dpdx, dpdy);
+      float len = length(n);
+      return len > 1e-6 ? n / len : vec3(0.0, 0.0, 1.0);
+    }
+
     void main() {
-      float zFull = linearDepth(texture2D(tFullDepth, vUv).x);
+      ivec2 maxFull = ivec2(fullSize) - 1;
+      ivec2 pf = clamp(ivec2(vUv * fullSize), ivec2(0), maxFull);
+      float dFull = texelFetch(tFullDepth, pf, 0).x;
+      float zFull = linearDepth(dFull);
+      vec3 vpFull = viewPosFromDepth(vUv, dFull);
+      vec3 nFull = fullNormalFromDepth(pf, maxFull, vpFull);
+      // Scale tolerances by the world-space height of one half-res texel at zFull so telephoto
+      // lenses (small projection inverse) stay just as crisp around casings and props as wide views.
+      float halfPxWorld = 2.0 * zFull * abs(cameraProjectionMatrixInverse[1][1]) / max(halfSize.y, 1.0);
+      float planePhi = max(0.012, 3.0 * halfPxWorld);
+      float depthPhi = max(0.02, 5.0 * halfPxWorld);
+
       vec2 p = vUv * halfSize - 0.5;
       vec2 b = floor(p);
       vec2 f = p - b;
       ivec2 maxCoord = ivec2(halfSize) - 1;
 
       vec4 bilinear = vec4(0.0);
+      vec4 depthOnly = vec4(0.0);
+      float wDepthSum = 0.0;
       vec4 sum = vec4(0.0);
       float wSum = 0.0;
       for (int i = 0; i < 4; i++) {
         ivec2 o = ivec2(i & 1, i >> 1);
         ivec2 c = clamp(ivec2(b) + o, ivec2(0), maxCoord);
         vec4 ao = texelFetch(tDiffuse, c, 0);
-        float z = linearDepth(texelFetch(tHalfDepth, c, 0).x);
+        float dH = texelFetch(tHalfDepth, c, 0).x;
+        float z = linearDepth(dH);
+        vec2 uvH = (vec2(c) + 0.5) / halfSize;
+        vec3 vpH = viewPosFromDepth(uvH, dH);
+        vec3 nH = unpackRGBToNormal(texelFetch(tHalfNormal, c, 0).rgb);
+
         float wb = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
-        float rel = abs(z - zFull) / max(zFull, 1e-3);
-        float w = wb * exp(-rel * 60.0);
+        float wd = wb * exp(-abs(z - zFull) / depthPhi);
+        vec3 dv = vpFull - vpH;
+        float planeDist = max(abs(dot(dv, nFull)), abs(dot(dv, nH)));
+        float wp = exp(-planeDist / planePhi);
+        float wn = pow(max(dot(nFull, nH), 0.0), 4.0);
+        float w = wb * wp * wn;
+
         bilinear += ao * wb;
+        depthOnly += ao * wd;
+        wDepthSum += wd;
         sum += ao * w;
         wSum += w;
       }
-      vec4 texel = wSum > 1e-4 ? sum / wSum : bilinear;
+      vec4 fallback = wDepthSum > 1e-4 ? depthOnly / wDepthSum : bilinear;
+      vec4 texel = wSum > 1e-3 ? sum / wSum : fallback;
       gl_FragColor = vec4(mix(vec3(1.0), texel.rgb, intensity), texel.a);
     }`;
   m.needsUpdate = true;
@@ -614,10 +670,10 @@ export class QualityManager {
     this.syncSceneDepth();
     if (!this.gtaoPass) this.gtaoPass = this.createGtao();
     this.gtaoPass.enabled = true;
-    // The denoise radius is in AO-target texels: halve it at half resolution to keep the same
-    // on-screen blur (radius 6 there smeared occlusion ~12 px across edges). Checked against a
-    // 64-sample full-res reference. (More GTAO samples were tried too: 24/32 darken the far lawn.)
-    this.gtaoPass.updatePdMaterial({ radius: this.aoScale < 1 ? 3 : 6 });
+    // The denoise radius is in AO-target texels: keep half-res narrower to hold a matching
+    // on-screen blur without smearing across edges (depthPhi 0.05 m stops cross-object bleed).
+    // (More GTAO samples were tried too: 24/32 darken the far lawn.)
+    this.gtaoPass.updatePdMaterial({ radius: this.aoScale < 1 ? 4 : 6 });
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
     this.gtaoPass.setSize(size.x, size.y);
   }
@@ -659,8 +715,9 @@ export class QualityManager {
         .replace('vUv * resolution / noiseResolution', '(vUv * resolution + uNoiseShift) / noiseResolution');
     }
     pass.pdMaterial.needsUpdate = true;
-    // (the denoise radius depends on the AO resolution: see setAo)
-    pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, rings: 2, samples: 16 });
+    // (the denoise radius depends on the AO resolution: see setAo; depthPhi is plane distance in m,
+    // kept tight so half-res denoising doesn't bleed across 3–4 cm casings or ladder rails)
+    pass.updatePdMaterial({ lumaPhi: 10, depthPhi: 0.028, normalPhi: 3, rings: 2, samples: 16 });
 
     // Half-resolution AO: the normal/depth pre-pass, AO and denoise run at aoScale and the blend
     // pass upsamples into the full-resolution frame (depth-aware, see the `pass.render` wrapper below).
@@ -737,9 +794,12 @@ export class QualityManager {
         const u = bilateralBlend.uniforms;
         u.tFullDepth.value = fullDepth;
         u.tHalfDepth.value = pass.depthTexture;
+        u.tHalfNormal.value = pass.normalTexture;
         u.halfSize.value.set(pass.pdRenderTarget.width, pass.pdRenderTarget.height);
+        u.fullSize.value.set(readBuffer.width, readBuffer.height);
         u.cameraNear.value = this.camera.near;
         u.cameraFar.value = this.camera.far;
+        u.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse);
         pass.blendMaterial = bilateralBlend;
       } else {
         pass.blendMaterial = plainBlend;

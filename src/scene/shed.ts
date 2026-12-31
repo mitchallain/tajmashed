@@ -105,17 +105,17 @@ export function createShed(textures: TextureBundle): ShedController {
     metalness: 0.02,
   });
 
-  // Real float glass: ~4% F0 reflectance, so the dark interior reads through it
+  // Real float glass: near-black diffuse (no milky blue-grey veil) and tree-shaded specular (~2%
+  // F0) so closed windows read deep dark like IMG_3781 while the warm gable framing behind the
+  // transom and interior props remain legible.
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1b252b,
+    color: 0x05080b,
     transparent: true,
-    // Hemi/fill lights are unoccluded indoors, so a slightly denser tint keeps the lites
-    // reading dark like IMG_3781 while interior props stay visible
-    opacity: 0.62,
+    opacity: 0.52,
     roughness: 0.03,
     metalness: 0.0,
     ior: 1.5,
-    specularIntensity: 1.0,
+    specularIntensity: 0.45,
     side: THREE.DoubleSide,
     // A flat pane only ever shows one face: no need for three's separate back and front passes
     // (which also hide from the shader which face it is, see rainGlass.ts)
@@ -418,9 +418,9 @@ export function createShed(textures: TextureBundle): ShedController {
   const stepsGroup = new THREE.Group();
   const sW = SHED.steps.width;
   const tD = SHED.steps.treadDepth;
-  const stepZBack = SHED.halfD + 0.03;
+  const stepZBack = SHED.halfD + SHED.steps.zBackOffset;
   const treadT = 0.03;
-  const nosing = 0.022;
+  const nosing = SHED.steps.nosing;
 
   function addStepBox(cx: number, w: number, zBack: number, depth: number, topY: number): void {
     const boxH = topY - treadT - SHED.brickTopY;
@@ -441,7 +441,13 @@ export function createShed(textures: TextureBundle): ShedController {
   // Top step box spans the full depth back to the wall
   addStepBox(SHED.steps.centerX, sW, stepZBack, tD, SHED.steps.topY);
   // Lower step sits in front of it
-  addStepBox(SHED.steps.centerX + 0.035, sW + 0.07, stepZBack + tD, tD * 0.92, SHED.steps.midY);
+  addStepBox(
+    SHED.steps.centerX + SHED.steps.lowOffsetX,
+    sW + SHED.steps.lowExtraWidth,
+    stepZBack + tD,
+    tD * SHED.steps.lowDepthScale,
+    SHED.steps.midY
+  );
 
   setShadow(stepsGroup, true, true);
   foundationGroup.add(stepsGroup);
@@ -918,9 +924,9 @@ export function createShed(textures: TextureBundle): ShedController {
   // face frames, so the panels are genuinely recessed and catch real AO/shadow.
   function buildDoorLeaf(isRight: boolean): THREE.Group {
     const leafPivot = new THREE.Group();
-    const leafW = d.width * 0.5 - 0.004;
-    const leafH = d.height - 0.012;
-    const leafT = 0.045;
+    const leafW = d.width * 0.5 - d.leafGapX;
+    const leafH = d.height - d.leafGapY * 2;
+    const leafT = d.leafThickness;
     const faceT = 0.011;
     const dir = isRight ? -1 : 1; // leaf extends along +X for left door, -X for right door
     const X = (x: number): number => dir * x;
@@ -928,9 +934,9 @@ export function createShed(textures: TextureBundle): ShedController {
     const leafBody = new THREE.Group();
 
     // Lite (glass) opening
-    const winW = leafW * 0.59;
-    const winH = 0.35;
-    const winTop = leafH - 0.13;
+    const winW = leafW * d.liteWidthRatio;
+    const winH = d.liteHeight;
+    const winTop = leafH - d.liteTopInset;
     const winBot = winTop - winH;
     const winX0 = (leafW - winW) * 0.5;
     const winX1 = winX0 + winW;
@@ -1099,11 +1105,11 @@ export function createShed(textures: TextureBundle): ShedController {
   }
 
   const leftDoorPivot = buildDoorLeaf(false);
-  leftDoorPivot.position.set(d.leftX + 0.004, d.bottomY + 0.006, SHED.halfD - 0.03);
+  leftDoorPivot.position.set(d.leftX + d.leafGapX, d.bottomY + d.leafGapY, SHED.halfD - d.hingeInsetZ);
   doorSystemGroup.add(leftDoorPivot);
 
   const rightDoorPivot = buildDoorLeaf(true);
-  rightDoorPivot.position.set(d.rightX - 0.004, d.bottomY + 0.006, SHED.halfD - 0.03);
+  rightDoorPivot.position.set(d.rightX - d.leafGapX, d.bottomY + d.leafGapY, SHED.halfD - d.hingeInsetZ);
   doorSystemGroup.add(rightDoorPivot);
 
   setShadow(doorSystemGroup, true, true);
@@ -1167,7 +1173,7 @@ export function createShed(textures: TextureBundle): ShedController {
   windowGroup.add(winApron);
 
   // Center mullion dividing the two side-by-side windows
-  const mullionW = 0.075;
+  const mullionW = w.mullionW;
   const centerMullion = new THREE.Mesh(
     new THREE.BoxGeometry(mullionW, w.height, wt + 0.02),
     trimWhiteMat
@@ -1177,18 +1183,18 @@ export function createShed(textures: TextureBundle): ShedController {
 
   // Build each 1-over-1 double-hung window unit (slightly offset upper & lower sashes!)
   const singleWinW = (w.width - mullionW) * 0.5;
-  const sashFrameT = 0.048;
-  const sashDepth = 0.032;
+  const sashFrameT = w.sashFrameT;
+  const sashDepth = w.sashDepth;
 
   for (const side of [-1, 1]) {
     const ucx = w.centerX + side * (mullionW * 0.5 + singleWinW * 0.5);
     const halfH = w.height * 0.5;
 
     // Upper sash (slightly further outward in Z)
-    const upperZ = SHED.halfD - 0.032;
+    const upperZ = SHED.halfD - w.upperSashInsetZ;
     const upperY = w.bottomY + halfH * 1.5;
     // Lower sash (slightly inward in Z)
-    const lowerZ = SHED.halfD - 0.064;
+    const lowerZ = SHED.halfD - w.lowerSashInsetZ;
     const lowerY = w.bottomY + halfH * 0.5;
 
     for (const [sy, sz] of [
@@ -1324,7 +1330,7 @@ export function createShed(textures: TextureBundle): ShedController {
 
   // Glass
   const gableGlass = pane(new THREE.ShapeGeometry(triPath(gw.innerHalfW, gw.baseY, true) as THREE.Shape));
-  gableGlass.position.z = SHED.halfD - 0.02;
+  gableGlass.position.z = SHED.halfD - gw.glassInsetZ;
   gableGlass.name = 'TransomGlass';
   gableWinGroup.add(gableGlass);
 

@@ -1089,12 +1089,13 @@ label.qp-label {
   .compact .ph-actions {
     grid-column: 1 / -1;
   }
-  /* Quality is a bottom sheet, so the change it makes shows above it */
+  /* Quality is a bottom sheet, so the change it makes shows above it (and sits above any toast) */
   .compact .quality-panel {
     top: auto;
     right: var(--edge-r);
     left: var(--edge-l);
     bottom: var(--edge-b);
+    z-index: 32;
     width: auto;
     max-height: 56dvh;
   }
