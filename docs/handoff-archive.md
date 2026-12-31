@@ -3,6 +3,35 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Session 56 — 2026-12-31 — Pages deploy, northern cardinals and puddle reflections
+
+At the user's request we deployed `befabdd` **before** adding the birds and reflections. Remote `gh-pages` is `b80cef3` (verified
+with `git ls-remote`; the local tracking ref is stale). The new features were
+committed and pushed to `master` afterwards but are **not deployed**. Do not redeploy without user approval.
+
+**What changed:**
+- Male and female northern cardinals take turns flying across the lawn and perching on three cedar
+  posts in dry daylight through golden hour. Tuck watches a low pass when sitting quietly; interactions
+  take priority. The ball or Tuck can flush a bird. `src/audio/soundscape.ts` positions the existing
+  nearby cardinal call on the post for the next phrase. Fireflies were already present; unchanged.
+- `puddleReflection.ts` renders just the shed and its lights from below the lawn into a cached 384²
+  HDR target. Layer 1 excludes all water receivers to avoid texture feedback. `rainShader.ts` distorts
+  the projection with existing rings and blends over the sky before Fresnel. No dry-weather mirror
+  pass. This is not a full-yard mirror (no Tuck or ball). Keep the material hooks chained with snow
+  prints and the scenery/cache keys in `src/main.ts` current when changing lighting or doors.
+
+**Verified:** 240/240 tests, strict TypeScript including unused checks, production build (usual chunk
+warning), `git diff --check`. Headless Chrome: saw both birds and Tuck tracking, checked the audio
+panner coordinates (not by ear), Low/High rain views, lit windows and open doors, mirror reuse and
+weather switches; no WebGL errors. The temporary preview server and Chrome were stopped.
+
+**Next:** review locally with the user, not on Pages. Temporary screenshots: `/tmp/tj-bird-rain/pair.jpg`.
+- `/?debug&idle=on&rain=off&xmas=off&time=afternoon`: look for the first crossing around 5 s;
+  `__tj.birds.summon()` shortens the wait while away. Enable sound with `M` to judge the call.
+- `/?debug&rain=on&time=night&doors=open&pos=-2.96,0.58,6.59&tgt=-2.3,0.08,5.1` starts with full
+  puddles. Try `__tj.setTimeOfDay(0.74)` for dusk. Check motion and reflections on a real phone.
+- See `TODO.md` for the earlier Tuck behaviour/audio review and remaining device checks.
+
 ### Session 55 — 2026-12-30 — cleanups, visual polish, and parallel/cached fur bake
 
 **Note:** `HANDOFF.md` was retired in `9ec856d` in favour of `AGENTS.md` (repo invariants and dev guide),

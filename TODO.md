@@ -1,13 +1,17 @@
 ## Open Polish & Backlog
 
 ### Review & Polish
+- [ ] Review the cardinals' flight, Tuck's gaze and the perched call by ear; check puddle reflections in motion at dusk (local preview URLs in [session 56](docs/handoff-archive.md#session-56--2026-12-31--pages-deploy-northern-cardinals-and-puddle-reflections))
 - [ ] User review of automatic shed pacing, fence sniffing patrols, doorframe peeking, and jump-snap / tug-of-war feel + growl/clack audio by ear
 - [ ] Test on a real phone (mobile UI & performance)
 
 ### Optional Ideas
-- [ ] UX / behaviour polish: keyboard petting equivalent, idle/nap timing tuning (`IDLE_AFTER`, weights in `startIdleActivity`, nap lengths), optional trample trail visibility, puddle reflections of the shed, Christmas plaid scarf / lit tree
+- [ ] UX / behaviour polish: keyboard petting equivalent, idle/nap timing tuning (`IDLE_AFTER`, weights in `startIdleActivity`, nap lengths), optional trample trail visibility, Christmas plaid scarf / lit tree
 
 ## Closed Todos
+
+- [x] Northern cardinals: low flights across the yard, perching and singing on the cedar fence, Tuck watching, and takeoff when he or the ball gets close
+- [x] Puddle reflections of the shed and its lights, distorted by raindrop rings on the lawn and brick apron
 
 - [x] Reduce ~250 ms main-thread wait for the body fur worker at boot (`src/scene/dogFurMesh.ts`, `src/scene/dog.ts`, `src/scene/dogFur.worker.ts`, `vite.config.ts`: split body marching cubes across parallel z-slab workers on cold boot + content-hashed IndexedDB bake cache in prod; cold prod boot ~2.9 s → ~1.97 s, warm cache hit ~1.26 s)
 - [x] Visual polish: gable transom luminance vs. reference photo, closed-door glazing & inner-leaf brightness (`INDOOR_SKY_DOORS_CLOSED`), telephoto half-res GTAO halo (`src/quality.ts`: FOV-aware world-pixel plane/depth tolerances + symmetric plane check + `depthPhi: 0.028`; `src/scene/shed.ts`: near-black diffuse float glass with tree-shaded `specularIntensity: 0.45`; `src/scene/interiorLightMask.ts`: `INDOOR_SKY_DOORS_CLOSED: 0.16`, closed-door `-Z` return bounce for inner leaves/front wall, warm upward gable transom daylight bounce)

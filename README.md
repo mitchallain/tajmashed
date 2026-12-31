@@ -2,7 +2,8 @@
 
 Interactive Three.js (r187, TypeScript, Vite) 3D showcase of a backyard shed ("Taj Ma-Shed") with a
 procedural, GPU-skinned dog (Tuck) who plays fetch, explores the yard, shelters from rain and snow,
-and naps on the mat.
+and naps on the mat. In dry daylight two northern cardinals take turns swooping across the lawn
+and singing from fence posts. In rain, look low across the puddles for the shed and its lights in the ripples.
 
 Live site: https://mitchallain.github.io/tajmashed/
 
@@ -77,10 +78,11 @@ npm run deploy
   `roomShadows.ts`, `dustMotes.ts`.
 - **Yard, Foliage & Seasons:** `src/scene/yard.ts`, `environment.ts`, `grass.ts`, `trample.ts`,
   `fence.ts`, `foliage.ts`, `trees.ts`, `camellia.ts`, `blowingLeaves.ts`, `butterflies.ts`,
-  `butterflyFlight.ts`, `fireflies.ts`, `lighting.ts`, `season.ts`, `seasonGround.ts`, `merge.ts`,
-  `textures.ts`, `noise.ts`.
+  `butterflyFlight.ts`, `birds.ts`, `cardinal.ts`, `fireflies.ts`, `lighting.ts`, `season.ts`,
+  `seasonGround.ts`, `merge.ts`, `textures.ts`, `noise.ts`.
 - **Weather (Rain & Christmas):** `src/rain.ts`, `src/christmas.ts`, `src/scene/shaderDefines.ts`,
-  `rainShader.ts`, `rainUniforms.ts`, `rainfall.ts`, `rainGlass.ts`, `canopyDrips.ts`, `wetCoat.ts`,
+  `rainShader.ts`, `rainUniforms.ts`, `puddleReflection.ts`, `rainfall.ts`, `rainGlass.ts`,
+  `canopyDrips.ts`, `wetCoat.ts`,
   `snowShader.ts`, `snowUniforms.ts`, `snowfall.ts`, `snowCoat.ts`, `breath.ts`, `breathPuffs.ts`,
   `xmasLights.ts`, `xmasDecor.ts`, `santaHat.ts`.
 - **Dog & Fetch:** `src/scene/dog.ts`, `dogFur.worker.ts`, `dogFurMesh.ts`, `dogHair.ts`, `dogSkeleton.ts`,
