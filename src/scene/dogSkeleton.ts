@@ -1,4 +1,4 @@
-// 25-bone quadruped body skeleton (+ 2-bone head/jaw skeleton) for the corgi/terrier pup,
+// 27-bone quadruped body skeleton (+ 2-bone head/jaw skeleton) for the corgi/terrier pup,
 // analytic bone-capsule skin weights, FK/bone-matrix updates, chain-aiming helpers used by the
 // leg IK, and the calibrated stand / sit / play-bow poses.
 //
@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { smoothstep } from './mathUtil.ts';
 
-export const BODY_BONE_COUNT = 25;
+export const BODY_BONE_COUNT = 27;
 export const HEAD_BONE_COUNT = 2;
 
 export const BONE = {
@@ -38,6 +38,9 @@ export const BONE = {
   HR_STIFLE: 22,
   HR_HOCK: 23,
   HR_PAW: 24,
+  // Shoulder blades: they hang off the thorax and carry the fore limbs (ids appended so the others keep theirs)
+  FL_SCAPULA: 25,
+  FR_SCAPULA: 26,
 } as const;
 
 export type BoneRegion = 'torso' | 'neck' | 'tail' | 'FL' | 'FR' | 'HL' | 'HR';
@@ -71,21 +74,24 @@ export const TAIL_REST: readonly V3[] = [
 ];
 const FORE_X = 0.048;
 const HIND_X = 0.052;
-// (y, z) per joint
+// (y, z) per joint. The fore limb hangs from a sloping shoulder blade: the point of the shoulder sits
+// forward, the elbow back under the withers, and the forearm drops straight. The hind limb is well
+// angulated: stifle forward, hock back, with an upright metatarsus.
+const SCAPULA_TOP: V3 = [0.036, 0.234, 0.05];
 const FORE_JOINTS: Array<[number, number]> = [
-  [0.192, 0.072], // shoulder
-  [0.116, 0.058], // elbow
-  [0.042, 0.07], // wrist (carpus)
-  [0.012, 0.084], // paw (metacarpophalangeal / pad)
+  [0.177, 0.09], // point of the shoulder
+  [0.118, 0.052], // elbow
+  [0.043, 0.06], // wrist (carpus)
+  [0.012, 0.071], // paw (metacarpophalangeal / pad)
 ];
-const FORE_TOE: [number, number] = [0.01, 0.108];
+const FORE_TOE: [number, number] = [0.01, 0.095];
 const HIND_JOINTS: Array<[number, number]> = [
-  [0.188, -0.145], // hip
-  [0.116, -0.112], // stifle
-  [0.054, -0.166], // hock
-  [0.012, -0.15], // paw
+  [0.19, -0.156], // hip
+  [0.122, -0.112], // stifle
+  [0.056, -0.176], // hock
+  [0.012, -0.168], // paw
 ];
-const HIND_TOE: [number, number] = [0.01, -0.124];
+const HIND_TOE: [number, number] = [0.01, -0.142];
 
 function limb(side: 1 | -1, x: number, joints: Array<[number, number]>, toe: [number, number], parent: number, first: number, region: BoneRegion, radii: number[]): BoneDef[] {
   const defs: BoneDef[] = [];
@@ -114,10 +120,24 @@ export const BODY_BONES: readonly BoneDef[] = [
   { id: 6, parent: 5, restPos: TAIL_REST[1], capsuleEnd: TAIL_REST[2], radius: 0.016, region: 'tail' },
   { id: 7, parent: 6, restPos: TAIL_REST[2], capsuleEnd: TAIL_REST[3], radius: 0.016, region: 'tail' },
   { id: 8, parent: 7, restPos: TAIL_REST[3], capsuleEnd: TAIL_REST[4], radius: 0.016, region: 'tail' },
-  ...limb(1, FORE_X, FORE_JOINTS, FORE_TOE, BONE.THORAX, BONE.FL_SHOULDER, 'FL', [0.018, 0.015, 0.012, 0.012]),
-  ...limb(-1, FORE_X, FORE_JOINTS, FORE_TOE, BONE.THORAX, BONE.FR_SHOULDER, 'FR', [0.018, 0.015, 0.012, 0.012]),
+  ...limb(1, FORE_X, FORE_JOINTS, FORE_TOE, BONE.FL_SCAPULA, BONE.FL_SHOULDER, 'FL', [0.018, 0.015, 0.012, 0.012]),
+  ...limb(-1, FORE_X, FORE_JOINTS, FORE_TOE, BONE.FR_SCAPULA, BONE.FR_SHOULDER, 'FR', [0.018, 0.015, 0.012, 0.012]),
   ...limb(1, HIND_X, HIND_JOINTS, HIND_TOE, BONE.PELVIS, BONE.HL_HIP, 'HL', [0.022, 0.016, 0.012, 0.012]),
   ...limb(-1, HIND_X, HIND_JOINTS, HIND_TOE, BONE.PELVIS, BONE.HR_HIP, 'HR', [0.022, 0.016, 0.012, 0.012]),
+  ...([1, -1] as const).map((side): BoneDef => ({
+    id: side > 0 ? BONE.FL_SCAPULA : BONE.FR_SCAPULA,
+    parent: BONE.THORAX,
+    restPos: [side * SCAPULA_TOP[0], SCAPULA_TOP[1], SCAPULA_TOP[2]],
+    capsuleEnd: [side * FORE_X, FORE_JOINTS[0][0], FORE_JOINTS[0][1]],
+    radius: 0.02,
+    region: side > 0 ? 'FL' : 'FR',
+  })),
+];
+
+/** Bone ids with every parent ahead of its children (the shoulder blades' ids come after the legs'). */
+const UPDATE_ORDER: readonly number[] = [
+  BONE.PELVIS, BONE.LUMBAR, BONE.THORAX, BONE.FL_SCAPULA, BONE.FR_SCAPULA,
+  ...BODY_BONES.map((b) => b.id).filter((id) => id > BONE.THORAX && id < BONE.FL_SCAPULA),
 ];
 
 /** Rest segment length from bone `id` to its first child joint (or capsule end for paws). */
@@ -194,7 +214,7 @@ export function createDogSkeleton(): DogSkeletonRuntime {
     boneMatrices,
     headBoneMatrices,
     updateBodyMatrices() {
-      for (let i = 0; i < BODY_BONE_COUNT; i++) {
+      for (const i of UPDATE_ORDER) {
         const parent = BODY_BONES[i].parent;
         local.compose(localPos[i], localQuat[i], one);
         if (parent < 0) {
@@ -353,6 +373,56 @@ export interface LegSolveSpec {
   lateral: THREE.Vector3;
 }
 
+/** How much of the fore limb's swing the shoulder blade takes, and its limits (rad, + = drawn back). */
+const SCAPULA_SHARE = 0.6;
+const SCAPULA_FORWARD = -0.5;
+const SCAPULA_BACK = 0.36;
+const _scapV = new THREE.Vector3();
+const _scapQ = new THREE.Quaternion();
+const _one = new THREE.Vector3(1, 1, 1);
+const _scapM = new THREE.Matrix4();
+const SCAPULA_REST_ANGLE = Math.atan2(FORE_JOINTS[3][1] - SCAPULA_TOP[2], SCAPULA_TOP[1] - FORE_JOINTS[3][0]);
+
+/**
+ * Turn the shoulder blade with its paw: reaching, its lower end glides forward and up; pushing off,
+ * back and down (`share` scales the turn). That carries the point of the shoulder (the limb's root), which is where most of a
+ * dog's fore stride comes from. Writes the scapula's local rotation and world transform; the
+ * thorax's must be current.
+ */
+export function aimScapula(skel: DogSkeletonRuntime, chainIndex: number, paw: THREE.Vector3, share = 1): void {
+  const id = chainIndex === 1 ? BONE.FL_SCAPULA : BONE.FR_SCAPULA;
+  const thorax = BONE.THORAX;
+  // Paw as seen from the top of the blade, in the thorax frame
+  _scapV.copy(skel.localPos[id]).applyMatrix4(skel.worldMat[thorax]);
+  _scapV.subVectors(paw, _scapV).applyQuaternion(_scapQ.copy(skel.worldQuat[thorax]).invert());
+  const swing = Math.atan2(_scapV.z, Math.max(-_scapV.y, 0.02)) - SCAPULA_REST_ANGLE;
+  const a = Number.isFinite(swing) ? Math.min(SCAPULA_BACK, Math.max(SCAPULA_FORWARD, -SCAPULA_SHARE * swing)) * share : 0;
+  skel.localQuat[id].set(Math.sin(a / 2), 0, 0, Math.cos(a / 2));
+  _scapM.compose(skel.localPos[id], skel.localQuat[id], _one);
+  skel.worldMat[id].multiplyMatrices(skel.worldMat[thorax], _scapM);
+  skel.worldQuat[id].multiplyQuaternions(skel.worldQuat[thorax], skel.localQuat[id]);
+}
+
+// The hind limb as a pantograph: the thigh and the metatarsus turn together (the muscles that cross
+// stifle and hock fold and straighten both at once), so thigh + metatarsus act as one rigid link.
+const _femurRest = [HIND_JOINTS[1][0] - HIND_JOINTS[0][0], HIND_JOINTS[1][1] - HIND_JOINTS[0][1]];
+const _metaRest = [HIND_JOINTS[3][0] - HIND_JOINTS[2][0], HIND_JOINTS[3][1] - HIND_JOINTS[2][1]];
+const PANTO_LEN = Math.hypot(_femurRest[0] + _metaRest[0], _femurRest[1] + _metaRest[1]);
+/** Angle (from straight down, + = forward) of the metatarsus relative to that link. */
+const PANTO_META = Math.atan2(_metaRest[1], -_metaRest[0]) - Math.atan2(_femurRest[1] + _metaRest[1], -(_femurRest[0] + _metaRest[0]));
+const _pMid = new THREE.Vector3();
+const _pEnd = new THREE.Vector3();
+const _pFwd = new THREE.Vector3(0, 0, 1);
+
+/** Direction from the hind paw up to the hock that folds stifle and hock together for this hip and paw. */
+export function hindDistalDir(hip: THREE.Vector3, paw: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  solveTwoBoneIK(hip, paw, PANTO_LEN, HIND_LEN[1], _pFwd, _pMid, _pEnd);
+  const a = Math.atan2(_pMid.z - hip.z, hip.y - _pMid.y) + PANTO_META;
+  // (sideways lean follows the leg)
+  const lean = (hip.x - paw.x) * 0.5;
+  return out.set(lean / Math.max(0.05, hip.y - paw.y), Math.cos(a), -Math.sin(a)).normalize();
+}
+
 /**
  * Pose one leg chain to reach a paw target: places the wrist/hock above the paw along the
  * distal segment, solves shoulder→elbow→wrist (elbow bends caudally) or hip→stifle→hock
@@ -363,10 +433,28 @@ export function solveLeg(skel: DogSkeletonRuntime, chainIndex: number, spec: Leg
   const chain = LEG_CHAINS[chainIndex];
   const lens = chain.hind ? HIND_LEN : FORE_LEN;
   const b0 = chain.bones[0];
+  if (!chain.hind) aimScapula(skel, chainIndex, spec.paw);
   // Joint 0 position follows from the parent only (its own rotation doesn't move it)
   const parent = BODY_BONES[b0].parent;
   _root.copy(skel.localPos[b0]).applyMatrix4(skel.worldMat[parent]);
   _distal.copy(spec.paw).addScaledVector(spec.distalDir, lens[2]);
+  if (!chain.hind) {
+    // Reaching forward lifts the shoulder; at full stretch the blade gives back just enough of its
+    // swing for the paw to stay on the ground
+    const reach = (lens[0] + lens[1]) * 0.992;
+    if (skel.localQuat[parent].x < 0 && _root.distanceTo(_distal) > reach) {
+      let lo = 0;
+      let hi = 1;
+      for (let k = 0; k < 6; k++) {
+        const mid = (lo + hi) / 2;
+        aimScapula(skel, chainIndex, spec.paw, mid);
+        if (_root.copy(skel.localPos[b0]).applyMatrix4(skel.worldMat[parent]).distanceTo(_distal) > reach) hi = mid;
+        else lo = mid;
+      }
+      aimScapula(skel, chainIndex, spec.paw, lo);
+      _root.copy(skel.localPos[b0]).applyMatrix4(skel.worldMat[parent]);
+    }
+  }
   _bendV.copy(spec.forward).multiplyScalar(chain.hind ? 1 : -1);
   solveTwoBoneIK(_root, _distal, lens[0], lens[1], _bendV, _pts[1], _pts[2]);
   _pts[0].copy(_root);
@@ -390,8 +478,21 @@ function capsuleDist(x: number, y: number, z: number, a: V3, b: V3): number {
   return Math.hypot(x - a[0] - abx * t, y - a[1] - aby * t, z - a[2] - abz * t);
 }
 
-// Gaussian falloff widths per region (bigger = softer bends)
-const SIGMA: Record<BoneRegion, number> = { torso: 0.052, neck: 0.03, tail: 0.016, FL: 0.014, FR: 0.014, HL: 0.016, HR: 0.016 };
+// Gaussian falloff widths (bigger = softer bends). The thigh and shoulder are broad muscle; the joints
+// below them are crisp, so a leg bends at its joints instead of curving like a hose.
+const SIGMA_TORSO = 0.052;
+const SIGMA_NECK = 0.03;
+const SIGMA_TAIL = 0.016;
+const SIGMA_FORE = [0.024, 0.0145, 0.0115, 0.012];
+const SIGMA_HIND = [0.031, 0.0165, 0.0115, 0.012];
+const SIGMA_SCAPULA = 0.026;
+const SIGMA: readonly number[] = BODY_BONES.map((b) => {
+  if (b.id >= BONE.FL_SCAPULA) return SIGMA_SCAPULA;
+  if (b.region === 'torso') return SIGMA_TORSO;
+  if (b.region === 'neck') return SIGMA_NECK;
+  if (b.region === 'tail') return SIGMA_TAIL;
+  return b.id >= BONE.HL_HIP ? SIGMA_HIND[(b.id - BONE.HL_HIP) % 4] : SIGMA_FORE[(b.id - BONE.FL_SHOULDER) % 4];
+});
 
 type SkinResult = { indices: [number, number, number, number]; weights: [number, number, number, number] };
 
@@ -437,30 +538,32 @@ export function tailZone(x: number, y: number, z: number): number {
 /**
  * Smooth 4-bone weights for a rest-pose (standing) body vertex from Gaussian bone-capsule
  * distances with anatomical region gating: limbs never pull on the opposite leg or ribcage,
- * tail skin only follows the tail + pelvis, and harness straps ride the thorax/neck only.
+ * tail skin only follows the tail + pelvis. `harness` straps ride the trunk and give with
+ * the shoulder they lie over exactly like the coat under them (never with the free leg). `coat` leaves
+ * out the muscle that slides over the trunk: the saddle's markings are laid out with it.
  */
-export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'body' | 'harness' = 'body'): SkinResult {
+export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'body' | 'harness' | 'coat' = 'body'): SkinResult {
   const ax = Math.abs(x);
   const side = x >= 0 ? 1 : -1;
   _raw.fill(0);
   const kernel = (i: number): number => {
     const b = BODY_BONES[i];
     const d = capsuleDist(x, y, z, b.restPos, b.capsuleEnd);
-    const s = SIGMA[b.region];
+    const s = SIGMA[i];
     return Math.exp(-(d * d) / (2 * s * s)) + 1e-12;
   };
 
-  if (mask === 'harness') {
-    _raw[BONE.THORAX] = kernel(BONE.THORAX);
-    _raw[BONE.NECK] = kernel(BONE.NECK) * smoothstep(0.03, 0.07, z);
-    return topFour(_raw);
-  }
-
-  // Leg zones: below the belly line and out to the side of the midline
+  // Free leg: below the belly line and out to the side of the midline
   const lateral = smoothstep(0.016, 0.03, ax);
-  const foreZone = smoothstep(0.172, 0.138, y) * smoothstep(-0.01, 0.015, z) * lateral;
-  const hindZone = smoothstep(0.182, 0.146, y) * smoothstep(-0.06, -0.085, z) * smoothstep(-0.25, -0.222, z) * lateral;
-  const legZone = Math.max(foreZone, hindZone);
+  const free = mask === 'harness' ? 0 : 1;
+  const foreZone = free * smoothstep(0.162, 0.128, y) * smoothstep(-0.008, 0.016, z) * lateral;
+  const hindZone = free * smoothstep(0.174, 0.136, y) * smoothstep(-0.055, -0.085, z) * smoothstep(-0.262, -0.236, z) * lateral;
+  // Muscle over the trunk that moves with the limb: the shoulder and upper arm, the thigh
+  const shoulderZone = 0.85 * smoothstep(0.262, 0.2, y) * smoothstep(0.008, 0.06, ax) * smoothstep(-0.004, 0.034, z) * smoothstep(0.148, 0.104, z);
+  const thighZone = 0.95 * smoothstep(0.236, 0.168, y) * smoothstep(0.028, 0.058, ax) * smoothstep(-0.03, -0.1, z) * smoothstep(-0.262, -0.232, z);
+  const foreTop = mask === 'coat' ? foreZone : Math.max(foreZone, shoulderZone);
+  const hindTop = mask === 'body' ? Math.max(hindZone, thighZone) : hindZone;
+  const legZone = Math.max(foreTop, hindTop);
   const tail = tailZone(x, y, z);
 
   for (let i = 0; i < BODY_BONE_COUNT; i++) {
@@ -475,6 +578,8 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
       case 'neck':
         aff = smoothstep(0.035, 0.07, z) * smoothstep(0.19, 0.225, y) * (1 - legZone);
         if (i === BONE.HEAD_ANCHOR) aff *= smoothstep(0.255, 0.285, y);
+        // (webbing stays round the base of the neck when the head goes down)
+        if (mask === 'harness') aff *= 0.3;
         break;
       case 'tail':
         aff = tail;
@@ -489,9 +594,10 @@ export function computeBodySkinWeights(x: number, y: number, z: number, mask: 'b
           break;
         }
         const fore = b.region === 'FL' || b.region === 'FR';
-        aff = fore ? smoothstep(-0.04, -0.005, z) : smoothstep(-0.03, -0.065, z);
-        // Upper leg bones blend into the trunk; distal bones only below the trunk
-        aff *= fore ? Math.max(foreZone, smoothstep(0.215, 0.17, y) * lateral * 0.6) : Math.max(hindZone, smoothstep(0.215, 0.17, y) * lateral * 0.6);
+        // The blade, the upper arm and the thigh move the muscle over the trunk; the rest only the free leg
+        const top = i >= BONE.FL_SCAPULA || i === BONE.FL_SHOULDER || i === BONE.FR_SHOULDER || i === BONE.HL_HIP || i === BONE.HR_HIP;
+        aff = fore ? (top ? foreTop : foreZone) : top ? hindTop : hindZone;
+        if (i >= BONE.FL_SCAPULA) aff *= smoothstep(0.125, 0.16, y);
         aff *= 1 - tail;
         break;
       }
@@ -604,9 +710,9 @@ export function createSitPose(): DogPose {
       // LH: hock on the ground under the hip, long hind foot flat and pointing forward
       { paw: [0.068, 0.012, -0.075], distal: [0, 0.12, -1], toe: [0, -0.05, 1] },
       // LF: straight, near-vertical front leg
-      { paw: [0.046, 0.012, 0.1], distal: [0, 1, -0.15], toe: [0, -0.06, 1] },
+      { paw: [0.046, 0.012, 0.078], distal: [0, 1, -0.1], toe: [0, -0.06, 1] },
       { paw: [-0.068, 0.012, -0.075], distal: [0, 0.12, -1], toe: [0, -0.05, 1] },
-      { paw: [-0.046, 0.012, 0.1], distal: [0, 1, -0.15], toe: [0, -0.06, 1] },
+      { paw: [-0.046, 0.012, 0.078], distal: [0, 1, -0.1], toe: [0, -0.06, 1] },
     ],
   });
 }
@@ -632,12 +738,12 @@ export function createLiePose(): DogPose {
       [BONE.TAIL3, [0, -0.44, 0]],
     ],
     paws: [
-      // LH: folded beside the flank, hock on the ground behind, foot flat and forward
-      { paw: [0.078, 0.012, -0.068], distal: [0.1, 0.1, -1], toe: [0, -0.05, 1] },
+      // LH: folded beside the flank, hock on the ground by the seat, foot flat and forward
+      { paw: [0.08, 0.012, -0.118], distal: [0.1, 0.1, -1], toe: [0, -0.05, 1] },
       // LF: elbow on the ground, forearm flat, paw forward. The two fore paws rest a little
       // unevenly (one ahead, toes turned out a touch), not side by side like a statue.
       { paw: [0.054, 0.012, 0.171], distal: [0.04, 0.16, -1], toe: [0.17, -0.1, 1] },
-      { paw: [-0.078, 0.012, -0.068], distal: [-0.1, 0.1, -1], toe: [0, -0.05, 1] },
+      { paw: [-0.08, 0.012, -0.118], distal: [-0.1, 0.1, -1], toe: [0, -0.05, 1] },
       { paw: [-0.045, 0.012, 0.186], distal: [-0.02, 0.17, -1], toe: [-0.08, -0.12, 1] },
     ],
   });

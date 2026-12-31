@@ -13,6 +13,7 @@ import {
   createPlayBowPose,
   applyPoseToSkeleton,
   solveLeg,
+  hindDistalDir,
   LEG_CHAINS,
   BALL_SOCKET,
   EYE_CENTER,
@@ -23,7 +24,7 @@ import { BALL_RADIUS } from '../src/scene/ball.ts';
 import { JAW_CARRY } from '../src/scene/dogBehavior.ts';
 
 describe('dog quadruped skeleton and analytic skinning', () => {
-  it('produces identity skinning matrices in bind pose for all 25 body bones', () => {
+  it('produces identity skinning matrices in bind pose for all 27 body bones', () => {
     assert.equal(BODY_BONES.length, BODY_BONE_COUNT);
     const skel = createDogSkeleton();
     skel.updateBodyMatrices();
@@ -42,8 +43,12 @@ describe('dog quadruped skeleton and analytic skinning', () => {
     assert.ok(Math.abs(sum - 1) < 1e-5);
     assert.ok(flW.indices.every((idx, k) => flW.weights[k] === 0 || (idx >= BONE.FL_SHOULDER && idx <= BONE.FL_PAW)));
 
-    const harnessW = computeBodySkinWeights(0.05, 0.2, 0.06, 'harness');
-    assert.ok(harnessW.indices.every((idx, k) => harnessW.weights[k] === 0 || idx === BONE.THORAX || idx === BONE.NECK));
+    // Straps move with the trunk and the shoulder under them, exactly like the coat there; never with the free leg
+    const riders: number[] = [BONE.PELVIS, BONE.LUMBAR, BONE.THORAX, BONE.NECK, BONE.HEAD_ANCHOR, BONE.FL_SCAPULA, BONE.FL_SHOULDER];
+    for (const [x, y, z] of [[0.05, 0.2, 0.06], [0.06, 0.19, 0.09], [0.055, 0.17, -0.01], [0.03, 0.13, 0.01]]) {
+      const harnessW = computeBodySkinWeights(x, y, z, 'harness');
+      assert.ok(harnessW.indices.every((idx, k) => harnessW.weights[k] === 0 || riders.includes(idx)), `strap at ${x}, ${y}, ${z} rides ${harnessW.indices}`);
+    }
 
     const jawW = computeHeadSkinWeights(0, 0.008, 0.072);
     assert.ok(jawW.weights[0] + jawW.weights[1] > 0.999);
@@ -81,6 +86,32 @@ describe('dog quadruped skeleton and analytic skinning', () => {
       solveLeg(skel, c, { paw: pawPos, distalDir, toeDir, forward: new THREE.Vector3(0, 0, 1), lateral: new THREE.Vector3(1, 0, 0) });
     }
     for (const q of skel.localQuat) assert.ok(1 - Math.abs(q.w) < 1e-6);
+  });
+
+  it('swings the point of the shoulder with the paw, and folds stifle and hock together', () => {
+    const skel = createDogSkeleton();
+    const at = (bone: number): THREE.Vector3 => skel.getBoneWorldPos(bone, new THREE.Vector3());
+    const pose = (c: number, dz: number, y: number): void => {
+      const chain = LEG_CHAINS[c];
+      const rest = BODY_BONES[chain.bones[3]].restPos;
+      const paw = new THREE.Vector3(rest[0], rest[1] + y, rest[2] + dz);
+      const distalDir = new THREE.Vector3(0, 0.942, -0.334);
+      if (chain.hind) hindDistalDir(at(chain.bones[0]), paw, distalDir);
+      solveLeg(skel, c, { paw, distalDir, toeDir: new THREE.Vector3(0, 0, 1), forward: new THREE.Vector3(0, 0, 1), lateral: new THREE.Vector3(1, 0, 0) });
+      skel.updateBodyMatrices();
+    };
+    pose(1, 0.07, 0);
+    const reach = at(BONE.FL_SHOULDER);
+    pose(1, -0.07, 0);
+    const push = at(BONE.FL_SHOULDER);
+    assert.ok(reach.z - push.z > 0.015 && reach.y > push.y, `shoulder travelled ${(reach.z - push.z).toFixed(3)}`);
+    const angle = (a: number, b: number, c: number): number => at(a).sub(at(b)).angleTo(at(c).sub(at(b)));
+    const joints = (): [number, number] => [angle(BONE.HL_HIP, BONE.HL_STIFLE, BONE.HL_HOCK), angle(BONE.HL_STIFLE, BONE.HL_HOCK, BONE.HL_PAW)];
+    pose(0, 0, 0);
+    const [stifle, hock] = joints();
+    pose(0, 0, 0.05);
+    const [stifleUp, hockUp] = joints();
+    assert.ok(stifleUp < stifle - 0.2 && hockUp < hock - 0.2, `folded ${(stifle - stifleUp).toFixed(2)} / ${(hock - hockUp).toFixed(2)}`);
   });
 
   it('holds the carried ball between the open jaws without burying the muzzle in it', () => {

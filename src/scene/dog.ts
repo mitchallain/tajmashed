@@ -172,6 +172,10 @@ export interface DogController {
   onGrowl: ((mouth: THREE.Vector3, dur: number) => void) | null;
   /** A seated ear-scratch began (head position), `dur` s. */
   onScratch: ((head: THREE.Vector3, dur: number) => void) | null;
+  /** The tongue met the water in the bowl (mouth position), a few times a second while he drinks. */
+  onLap: ((mouth: THREE.Vector3) => void) | null;
+  /** Over on his back in the grass (body centre), wriggling for about `dur` s. */
+  onRoll: ((body: THREE.Vector3, dur: number) => void) | null;
   /** The expression showing now ('' if none), e.g. 'bark', 'scratch', 'tilt' (see DogBehaviorController). */
   readonly expression: string;
   /** Debug: show an expression now if it can be. */
@@ -1691,7 +1695,7 @@ const TAIL_RADII = [0.019, 0.019, 0.017, 0.0135, 0.009];
 function bodySdf(x: number, y: number, z: number): number {
   const ax = Math.abs(x);
   // Deep chest / prosternum between the front legs
-  let d = sdEllipsoid(x, y, z, [0, 0.186, 0.068], [0.055, 0.066, 0.058]);
+  let d = sdEllipsoid(x, y, z, [0, 0.186, 0.068], [0.055, 0.069, 0.058]);
   // Long level trunk: ribcage into the loin with a slight tuck-up
   d = smin(d, sdRoundCone(x, y, z, [0, 0.198, 0.03], [0, 0.197, -0.13], 0.056, 0.054), 0.035);
   // Rump / croup
@@ -1699,31 +1703,35 @@ function bodySdf(x: number, y: number, z: number): number {
   // Neck rising forward into the head
   d = smin(d, sdRoundCone(x, y, z, [0, 0.222, 0.076], [0, 0.29, 0.108], 0.047, 0.035), 0.03);
 
-  // Short, sturdy front legs: upper arm (blends into the chest), forearm, pastern
-  let leg = sdRoundCone(ax, y, z, [0.043, 0.19, 0.074], [0.047, 0.116, 0.058], 0.026, 0.0195);
-  leg = smin(leg, sdRoundCone(ax, y, z, [0.047, 0.116, 0.058], [0.048, 0.045, 0.068], 0.019, 0.0145), 0.012);
-  leg = smin(leg, sdRoundCone(ax, y, z, [0.048, 0.045, 0.068], [0.048, 0.02, 0.082], 0.0145, 0.013), 0.01);
-  let paw = sdEllipsoid(ax, y, z, [0.048, 0.0125, 0.092], [0.02, 0.0125, 0.024]);
+  // Front legs: shoulder muscle over the blade, upper arm slanting back to the elbow, a straight
+  // forearm tapering to the wrist, short pastern
+  let leg = sdRoundCone(ax, y, z, [0.036, 0.222, 0.054], [0.044, 0.18, 0.082], 0.024, 0.026);
+  leg = smin(leg, sdRoundCone(ax, y, z, [0.045, 0.178, 0.084], [0.048, 0.122, 0.054], 0.0265, 0.0195), 0.012);
+  leg = smin(leg, sdRoundCone(ax, y, z, [0.048, 0.118, 0.054], [0.048, 0.047, 0.06], 0.0185, 0.0125), 0.01);
+  leg = smin(leg, sdRoundCone(ax, y, z, [0.048, 0.045, 0.06], [0.048, 0.02, 0.069], 0.0125, 0.0125), 0.008);
+  let paw = sdEllipsoid(ax, y, z, [0.048, 0.0125, 0.079], [0.02, 0.0125, 0.024]);
   for (let t = 0; t < 4; t++) {
     const tx = 0.048 + (t - 1.5) * 0.0085;
-    const tz = 0.108 - Math.abs(t - 1.5) * 0.004;
+    const tz = 0.095 - Math.abs(t - 1.5) * 0.004;
     paw = smin(paw, sdSphere(ax, y, z, [tx, 0.0075, tz], 0.0075), 0.0045);
   }
   leg = smin(leg, paw, 0.012);
-  d = smin(d, leg, 0.02);
+  d = smin(d, leg, 0.018);
 
-  // Hind legs: round thigh into the rump, gaskin back to the hock, short metatarsus
-  let hind = sdRoundCone(ax, y, z, [0.05, 0.178, -0.15], [0.054, 0.118, -0.112], 0.046, 0.027);
-  hind = smin(hind, sdRoundCone(ax, y, z, [0.054, 0.116, -0.112], [0.054, 0.056, -0.164], 0.02, 0.0145), 0.012);
-  hind = smin(hind, sdRoundCone(ax, y, z, [0.054, 0.054, -0.166], [0.054, 0.02, -0.152], 0.0135, 0.0125), 0.01);
-  let hindPaw = sdEllipsoid(ax, y, z, [0.054, 0.012, -0.139], [0.019, 0.012, 0.024]);
+  // Hind legs: deep thigh (quadriceps to the stifle, hamstrings down the back), gaskin tapering to
+  // the hock, upright metatarsus
+  let hind = sdRoundCone(ax, y, z, [0.047, 0.182, -0.156], [0.053, 0.126, -0.115], 0.044, 0.0255);
+  hind = smin(hind, sdRoundCone(ax, y, z, [0.046, 0.176, -0.186], [0.052, 0.112, -0.148], 0.037, 0.0185), 0.02);
+  hind = smin(hind, sdRoundCone(ax, y, z, [0.053, 0.12, -0.116], [0.054, 0.062, -0.171], 0.0215, 0.013), 0.012);
+  hind = smin(hind, sdRoundCone(ax, y, z, [0.054, 0.057, -0.176], [0.054, 0.02, -0.17], 0.0125, 0.012), 0.008);
+  let hindPaw = sdEllipsoid(ax, y, z, [0.054, 0.012, -0.157], [0.019, 0.012, 0.024]);
   for (let t = 0; t < 4; t++) {
     const tx = 0.054 + (t - 1.5) * 0.008;
-    const tz = -0.123 - Math.abs(t - 1.5) * 0.004;
+    const tz = -0.141 - Math.abs(t - 1.5) * 0.004;
     hindPaw = smin(hindPaw, sdSphere(ax, y, z, [tx, 0.007, tz], 0.007), 0.004);
   }
   hind = smin(hind, hindPaw, 0.012);
-  d = smin(d, hind, 0.025);
+  d = smin(d, hind, 0.034);
 
   // Bushy tail (4 bones) out of the top of the rump
   let tail = 1;
@@ -1889,7 +1897,7 @@ function createStandingBodyBake(strapPoints: THREE.Vector3[]): FurBake {
   const n = new THREE.Vector3();
   const tailS: FurSample = { r: 1, g: 1, b: 1, length: 0, combX: 0, combY: -1, combZ: 0, grizzle: 0 };
   return (x, y, z, nx, ny, nz, out) => {
-    blendBoneMatrices(sitMats, computeBodySkinWeights(x, y, z), m);
+    blendBoneMatrices(sitMats, computeBodySkinWeights(x, y, z, 'coat'), m);
     p.set(x, y, z).applyMatrix4(m);
     lin.setFromMatrix4(m);
     n.set(nx, ny, nz).applyMatrix3(lin).normalize();
@@ -2415,7 +2423,7 @@ function buildBodyTuftCards(): TuftCardSpec[] {
     for (let i = 0; i < 6; i++) {
       const u = i / 5;
       const y = mix(0.15, 0.05, u);
-      const root = surfaceRoot(bodySdf, [side * 0.047, y, mix(0.06, 0.068, u)], [side * 0.6, 0, -0.8]);
+      const root = surfaceRoot(bodySdf, [side * 0.047, y, mix(0.054, 0.06, u)], [side * 0.6, 0, -0.8]);
       cards.push({
         root,
         dir: [side * 0.2, -0.85, -0.45],
@@ -2432,8 +2440,8 @@ function buildBodyTuftCards(): TuftCardSpec[] {
     }
     // Shaggy toe tufts on all four paws
     for (const [px, pz] of [
-      [0.048, 0.094],
-      [0.054, -0.137],
+      [0.048, 0.081],
+      [0.054, -0.155],
     ]) {
       for (let i = 0; i < 3; i++) {
         const a = (i - 1) * 0.6;
@@ -2474,8 +2482,9 @@ function buildBodyTuftCards(): TuftCardSpec[] {
     // Shaggy black saddle fringe along the flank
     for (let i = 0; i < 9; i++) {
       const u = i / 8;
-      const z = mix(0.02, -0.19, u);
-      const y = 0.19 + rng() * 0.03;
+      const z = mix(0.02, -0.15, u);
+      // (over the haunch the saddle's edge runs higher, above the white thigh)
+      const y = 0.19 + 0.045 * smoothstep(-0.06, -0.12, z) + rng() * 0.03;
       const root = surfaceRoot(bodySdf, [0, y, z], [side, 0.15, -0.05]);
       cards.push({
         root,
@@ -2494,7 +2503,7 @@ function buildBodyTuftCards(): TuftCardSpec[] {
     // Feathered "trousers" on the back of the thigh
     for (let i = 0; i < 4; i++) {
       const u = i / 3;
-      const root = surfaceRoot(bodySdf, [side * 0.054, mix(0.14, 0.085, u), -0.15], [side * 0.6, 0, -0.8]);
+      const root = surfaceRoot(bodySdf, [side * 0.053, mix(0.15, 0.09, u), mix(-0.17, -0.155, u)], [side * 0.6, 0, -0.8]);
       cards.push({
         root,
         dir: [side * 0.35, -0.7, -0.6],
@@ -2540,6 +2549,8 @@ function buildTailTuftCards(): TuftCardSpec[] {
         else if (k === 2) out.copy(down);
         else out.copy(perp).multiplyScalar(k * 0.85).addScaledVector(up, -0.3).normalize();
         const root = surfaceRoot(bodySdf, c, [out.x, out.y, out.z]);
+        // (at the base the ray can come out through the haunch: those would swing with the thigh)
+        if (tailZone(root[0], root[1], root[2]) < 0.5) continue;
         const dir = new THREE.Vector3().addScaledVector(tan, 0.9).addScaledVector(out, k === 0 ? 0.15 : 0.32);
         cards.push({
           root,
@@ -2598,7 +2609,7 @@ function computeHarnessLayout(): HarnessLayout {
   const sitSkel = createDogSkeleton();
   applyPoseToSkeleton(sitSkel, createSitPose());
   const blendSit = (x: number, y: number, z: number, out: THREE.Matrix4): THREE.Matrix4 =>
-    blendBoneMatrices(sitSkel.boneMatrices, computeBodySkinWeights(x, y, z), out);
+    blendBoneMatrices(sitSkel.boneMatrices, computeBodySkinWeights(x, y, z, 'coat'), out);
   const mTmp = new THREE.Matrix4();
   /** Standing-rest point whose sit-pose image is the given seated point. */
   const seatedToStanding = (sp: Vec3): THREE.Vector3 => {
@@ -2835,7 +2846,7 @@ export async function createDog(
   root.position.copy(behavior.position);
   root.rotation.y = behavior.yaw;
 
-  const bodySkin: SkinBinding = { uniform: { value: skeleton.boneMatrices }, count: BODY_BONE_COUNT, key: 'body25' };
+  const bodySkin: SkinBinding = { uniform: { value: skeleton.boneMatrices }, count: BODY_BONE_COUNT, key: 'body27' };
   const headSkin: SkinBinding = { uniform: { value: skeleton.headBoneMatrices }, count: HEAD_BONE_COUNT, key: 'head2' };
 
   const furTime = { value: 0 };
@@ -2886,7 +2897,7 @@ export async function createDog(
     bodyWeights
   );
 
-  // Harness: the three straps merged into one skinned draw riding the thorax/neck only
+  // Harness: the three straps merged into one skinned draw riding the thorax / neck and the shoulders under it
   const harnessMaterial = new THREE.MeshStandardMaterial({ map: createHarnessTexture(), roughness: 0.78, metalness: 0.0 });
   harnessMaterial.onBeforeCompile = (shader) => injectSkinning(shader, bodySkin, { position: true, normal: true });
   harnessMaterial.customProgramCacheKey = () => 'tj-dog-harness-skinned';
@@ -3177,6 +3188,7 @@ outgoingLight *= 1.0 - 0.94 * cavity;
       controller.onGrowl(mouthPos, dur);
     },
     onScratch: (dur: number) => controller.onScratch?.(controller.getHeadPosition(mouthPos), dur),
+    onRoll: (dur: number) => controller.onRoll?.(hitProxy.getWorldPosition(mouthPos), dur),
   };
 
   // Body pill for ball collisions (pelvis → neck, legs down to the ground) and door clearance
@@ -3252,6 +3264,7 @@ outgoingLight *= 1.0 - 0.94 * cavity;
   let wasSniffing = false;
   let wasLying = false;
   let wasShaking = false;
+  let wasLapping = false;
   let lastDiag: ReturnType<typeof gait.update> | null = null;
   const rootVel = new THREE.Vector3();
   const contactA = new THREE.Vector3();
@@ -3287,6 +3300,9 @@ outgoingLight *= 1.0 - 0.94 * cavity;
       const shaking = (cmd.shakeWeight ?? 0) > 0.05;
       if (shaking && !wasShaking && controller.onShake) controller.onShake(hitProxy.getWorldPosition(footScratch));
       wasShaking = shaking;
+      const lapping = (cmd.drinkWeight ?? 0) > 0.9 && (cmd.lap ?? 0) > 0.7;
+      if (lapping && !wasLapping && controller.onLap) controller.onLap(ballSocket.getWorldPosition(footScratch));
+      wasLapping = lapping;
     }
     updateEyes(dt, cmd.petWeight ?? 0, debugPose === 'sleep' ? 1 : cmd.sleepWeight ?? 0, Math.max(0.9 * (cmd.yawnWeight ?? 0), 0.55 * (cmd.scratchWeight ?? 0)));
     lastDiag = diag;
@@ -3307,9 +3323,10 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     tagPivot.rotation.set(diag.tagRot.x, 0, diag.tagRot.z);
     // (curled up at the tip in a yawn)
     const yawn = cmd.yawnWeight ?? 0;
-    tongue.visible = (cmd.pantAmount > 0.12 || yawn > 0.25) && !behavior.carryingBall && !behavior.tuggingBall;
-    tongue.rotation.x = 1.15 - 0.55 * yawn;
-    tongue.position.z = 0.062 + 0.004 * yawn;
+    const lap = cmd.lap ?? 0;
+    tongue.visible = (cmd.pantAmount > 0.12 || yawn > 0.25 || lap > 0.08) && !behavior.carryingBall && !behavior.tuggingBall;
+    tongue.rotation.x = 1.15 - 0.55 * yawn + 0.35 * lap;
+    tongue.position.z = 0.062 + 0.004 * yawn + 0.016 * lap;
     hitProxy.matrix.multiplyMatrices(skeleton.boneMatrices[BONE.LUMBAR], hitRest);
     root.updateMatrixWorld(true);
     updateBallBlocker(dt);
@@ -3523,6 +3540,8 @@ outgoingLight *= 1.0 - 0.94 * cavity;
     onYawn: null,
     onGrowl: null,
     onScratch: null,
+    onLap: null,
+    onRoll: null,
     get expression() {
       return debugPose ? '' : behavior.expression;
     },

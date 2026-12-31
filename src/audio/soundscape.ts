@@ -83,6 +83,10 @@ export interface Soundscape {
   growl(pos: THREE.Vector3, dur: number): void;
   /** A seated ear-scratch: the paw thumping, the tag jingling in time, `dur` s. */
   scratch(pos: THREE.Vector3, dur: number): void;
+  /** One lap at the water bowl. */
+  lap(pos: THREE.Vector3): void;
+  /** Rolling on his back in the grass, `dur` s: the blades rustling, a snort or two, the tag. */
+  roll(pos: THREE.Vector3, dur: number): void;
 }
 
 type Species = 'cardinal' | 'wren' | 'chickadee' | 'titmouse';
@@ -1146,6 +1150,31 @@ export function createSoundscape(): Soundscape {
         noiseBurst(d, t + 0.004, 'bandpass', rand(2200, 3200), 1.3, 0.018 * env, 0.003, 0.03);
         if (i % 2 === 0) tagJingle(pos, 0.2 + 0.25 * env);
       }
+    },
+    lap(pos: THREE.Vector3) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      // The tongue slapping the surface, and the little gulp of water it flicks up
+      const d = at(pos, EVENT_REF);
+      const t = ctx.currentTime + 0.005;
+      noiseBurst(d, t, 'bandpass', rand(1300, 1900), 1.6, 0.05, 0.004, 0.035);
+      noiseBurst(d, t + 0.035, 'bandpass', rand(520, 760), 5, 0.075, 0.008, 0.06);
+      if (Math.random() < 0.12) tagJingle(pos, 0.15);
+    },
+    roll(pos: THREE.Vector3, dur: number) {
+      if (!ctx || !enabled || ctx.state !== 'running') return;
+      const d = at(pos, EVENT_REF);
+      const t0 = ctx.currentTime + 0.25;
+      const len = Math.min(8, Math.max(1, dur));
+      for (let t = 0; t < len; t += rand(0.2, 0.42)) {
+        noiseBurst(d, t0 + t, 'bandpass', rand(1500, 3400), 0.7, rand(0.018, 0.045), 0.06, rand(0.12, 0.26));
+        if (Math.random() < 0.3) noiseBurst(d, t0 + t, 'lowpass', rand(180, 320), 0.8, 0.05, 0.03, 0.12);
+      }
+      // Snorting with pleasure
+      for (const u of [rand(0.25, 0.4), rand(0.6, 0.8)]) {
+        noiseBurst(d, t0 + u * len, 'bandpass', rand(500, 760), 2.2, 0.06, 0.02, 0.13);
+        noiseBurst(d, t0 + u * len + 0.02, 'bandpass', 1900, 1.4, 0.025, 0.02, 0.1);
+      }
+      tagJingle(pos, 0.4);
     },
   };
   return api;

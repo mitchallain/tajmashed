@@ -24,6 +24,8 @@ import {
   createStandPose,
   createDogSkeleton,
   applyPoseToSkeleton,
+  aimScapula,
+  hindDistalDir,
   solveLeg,
   restLocalOffset,
   type DogPose,
@@ -31,7 +33,7 @@ import {
   type LegSolveSpec,
 } from './dogSkeleton.ts';
 import { SHED } from './dimensions.ts';
-import { getYardSurface, placePawInShed, STEP_POS, TOP_STEP } from './yard.ts';
+import { getShedSurface, getYardSurface, LOW_STEP, placePawInShed, STEP_POS, TOP_STEP } from './yard.ts';
 import { clamp, clamp01, lerp, smoothstep, wrapAngle } from './mathUtil.ts';
 
 export { solveTwoBoneIK } from './dogSkeleton.ts';
@@ -107,6 +109,20 @@ export interface GaitCommand {
   stalkWeight?: number;
   /** Tail held still 0..1 (listening). */
   tailStill?: number;
+  /** Drinking 0..1: standing, the chest dipped and the muzzle just over a bowl on the floor. */
+  drinkWeight?: number;
+  /** The current lap 0..1 (tongue out and down, back in), while drinking. */
+  lap?: number;
+  /** Long stretch, front half 0..1 (on top of the play bow): fore legs out, chest down, rump back. */
+  stretchFore?: number;
+  /** Long stretch, back half 0..1 (standing): the body slides forward over the paws, the loin hollows and the hind legs trail out one after the other. */
+  stretchHind?: number;
+  /** Rolled over 0..1 (from lying): 0.5 on his side, 1 flat on his back with the legs in the air. */
+  rollWeight?: number;
+  /** Which way: +1 over his right shoulder, -1 over his left. */
+  rollSide?: number;
+  /** Wriggling on his back 0..1: the spine snakes, the legs paddle. */
+  wriggleWeight?: number;
 }
 
 export interface JumpSpec {
@@ -200,10 +216,10 @@ interface Regime {
 }
 
 const REGIMES: Record<Exclude<GaitName, 'idle'>, Regime> = {
-  walk: { v0: 0.15, v1: 0.85, f0: 1.7, f1: 2.3, d0: 0.68, d1: 0.56, spine0: 0.02, spine1: 0.035, bounce0: 0.003, bounce1: 0.005, lift0: 0.026, lift1: 0.034 },
-  trot: { v0: 0.85, v1: 2.15, f0: 2.3, f1: 3.3, d0: 0.54, d1: 0.38, spine0: 0.04, spine1: 0.06, bounce0: 0.008, bounce1: 0.014, lift0: 0.038, lift1: 0.05 },
-  canter: { v0: 2.15, v1: 3.05, f0: 3.3, f1: 3.9, d0: 0.38, d1: 0.3, spine0: 0.16, spine1: 0.26, bounce0: 0.016, bounce1: 0.022, lift0: 0.05, lift1: 0.056 },
-  gallop: { v0: 3.05, v1: 4.7, f0: 3.9, f1: 4.8, d0: 0.3, d1: 0.21, spine0: 0.32, spine1: 0.42, bounce0: 0.022, bounce1: 0.03, lift0: 0.056, lift1: 0.064 },
+  walk: { v0: 0.15, v1: 0.85, f0: 1.7, f1: 2.5, d0: 0.68, d1: 0.57, spine0: 0.02, spine1: 0.035, bounce0: 0.003, bounce1: 0.005, lift0: 0.026, lift1: 0.034 },
+  trot: { v0: 0.85, v1: 2.15, f0: 2.5, f1: 3.6, d0: 0.55, d1: 0.4, spine0: 0.04, spine1: 0.06, bounce0: 0.008, bounce1: 0.014, lift0: 0.038, lift1: 0.05 },
+  canter: { v0: 2.15, v1: 3.05, f0: 3.6, f1: 4.0, d0: 0.4, d1: 0.31, spine0: 0.16, spine1: 0.26, bounce0: 0.016, bounce1: 0.022, lift0: 0.05, lift1: 0.056 },
+  gallop: { v0: 3.05, v1: 4.7, f0: 4.0, f1: 4.8, d0: 0.31, d1: 0.22, spine0: 0.32, spine1: 0.42, bounce0: 0.022, bounce1: 0.03, lift0: 0.056, lift1: 0.064 },
 };
 
 function regimeValues(r: Regime, speed: number): { f: number; d: number; spine: number; bounce: number; lift: number } {
@@ -288,9 +304,12 @@ function stepSpring(s: Spring, target: number, freqHz: number, damping: number, 
 const PAW_Y = 0.012;
 /** On the shed walk: how far into a swing a paw commits to its landing spot (tread, sill or floor). */
 const SHED_COMMIT = 0.35;
+/** Paw lift of each end relative to the regime's: hind paws skim, fore paws clear them. */
+const LIFT_HIND = 0.66;
+const LIFT_FORE = 0.9;
 /** Longest stance sweep (m) the short legs can hold without over-reaching. */
-const MAX_STANCE_SWEEP_FORE = 0.19;
-const MAX_STANCE_SWEEP_HIND = 0.178;
+const MAX_STANCE_SWEEP_FORE = 0.195;
+const MAX_STANCE_SWEEP_HIND = 0.195;
 const FORE_REACH = FORELIMB_LENGTHS[0] + FORELIMB_LENGTHS[1] + FORELIMB_LENGTHS[2];
 const HIND_REACH = HINDLIMB_LENGTHS[0] + HINDLIMB_LENGTHS[1] + HINDLIMB_LENGTHS[2];
 const TORSO_BONES = [BONE.PELVIS, BONE.LUMBAR, BONE.THORAX, BONE.NECK, BONE.HEAD_ANCHOR, BONE.TAIL0, BONE.TAIL1, BONE.TAIL2, BONE.TAIL3] as const;
@@ -304,9 +323,9 @@ const TURN_STEP_RADIUS = 0.3;
 // Sniffing / sleeping head carriage (rad, m), on top of the stand / lying pose: nose ~4 cm off the
 // ground just ahead of the fore paws, or the chin resting on the paws
 const SNIFF_THORAX = 0.28;
-const SNIFF_NECK_DROP = 0.055;
+const SNIFF_NECK_DROP = 0.07;
 const SNIFF_NECK = 1.15;
-const SNIFF_HEAD = 0.35;
+const SNIFF_HEAD = -0.2;
 // Lunge: the chest dives and the base of the neck reaches forward, the whole body dips, and the
 // head tips back against the neck so the open mouth, not the nose, meets the ball (~5 cm off the
 // ground, ~0.3 m ahead of the root: clear of the chest's ball-blocker capsule)
@@ -345,6 +364,22 @@ const LEAN_MAX_LAUNCH = 0.09;
 const LEAN_MAX_BRAKE = 0.1;
 /** Pelvis to withers (m, along the body): braking pitches the body about the withers. */
 const SHOULDER_ARM = 0.22;
+/** Pelvis (and shoulder-girdle) yaw toward the reaching leg (rad) at a walk and at a trot. */
+const GIRDLE_YAW_WALK = 0.085;
+const GIRDLE_YAW_TROT = 0.05;
+/** Hip / shoulder roll (rad): the side bearing the weight rides high, the swinging side drops. */
+const GIRDLE_ROLL_WALK = 0.045;
+const GIRDLE_ROLL_TROT = 0.03;
+/** Walk: each end of the trunk vaults over its supporting leg (m), the two ends in turn. */
+const VAULT = 0.003;
+/** Walking he carries himself a touch lower than he stands (m), so the legs have reach to spare. */
+const WALK_DIP = 0.006;
+/** Spine curve into a turn (rad per rad/s of yaw rate, and its limit), spread from the loin to the neck. */
+const TURN_CURVE = 0.075;
+const TURN_CURVE_MAX = 0.26;
+/** Neck reach (rad): how far the head comes forward and down off its standing carriage at a walk / trot. */
+const NECK_WALK = 0.26;
+const NECK_TROT = 0.3;
 /** Walk / trot lateral weight shift toward the supporting paws (m). */
 const WEIGHT_SHIFT_X = 0.009;
 /** Gallop whole-body pitch oscillation (rad): nose up off the hind push-off, down over the fore stance. */
@@ -369,6 +404,19 @@ const PREY_SHAKE_YAW = 0.42;
 /** Stalking crouch: how far the body sinks (m) and the chest tips down (rad). */
 const STALK_DIP = 0.03;
 const STALK_THORAX = 0.16;
+
+/** Drinking carriage: the nose ~5 cm off the floor, ~0.24 m ahead of the root. */
+const DRINK_THORAX = 0.26;
+const DRINK_NECK_DROP = 0.078;
+const DRINK_NECK_FWD = 0.05;
+const DRINK_NECK = 1.0;
+const DRINK_HEAD = -0.32;
+/** Height of the trunk's axis (m) lying on the belly, and how far it sinks lying on the back. */
+const ROLL_AXIS = 0.094;
+const ROLL_SINK = 0.004;
+/** How far over to the side a roll carries him (m). */
+const ROLL_TRAVEL = 0.11;
+const WRIGGLE_HZ = 1.15;
 
 interface PoseData {
   quats: THREE.Quaternion[];
@@ -429,9 +477,10 @@ export function createDogGaitEngine(): DogGaitEngine {
     neutral[c].copy(stand.paw[c]);
     neutral[c].y = 0;
   }
-  // Stance window centres while moving: hind paws land near the hip and push off well behind it
-  const strideNeutral: Quad<THREE.Vector3> = [0, 1, 2, 3].map((c) => neutral[c].clone().setZ(neutral[c].z + (LEG_CHAINS[c].hind ? -0.036 : 0.005))) as Quad<THREE.Vector3>;
-  const restShoulderLocal = [restLocalOffset(BONE.FL_SHOULDER), restLocalOffset(BONE.FR_SHOULDER)];
+  // Stance window centres while moving: hind paws land near the hip and push off well behind it; the
+  // fore stance is centred a little behind the standing spot, so the leg trails straight at push-off
+  const strideNeutral: Quad<THREE.Vector3> = [0, 1, 2, 3].map((c) => neutral[c].clone().setZ(neutral[c].z + (LEG_CHAINS[c].hind ? -0.02 : -0.008))) as Quad<THREE.Vector3>;
+  const restScapulaLocal = [restLocalOffset(BONE.FL_SCAPULA), restLocalOffset(BONE.FR_SCAPULA)];
   const restNeckLocal = restLocalOffset(BONE.NECK);
   const restLumbarLocal = restLocalOffset(BONE.LUMBAR);
   const restThoraxLocal = restLocalOffset(BONE.THORAX);
@@ -474,6 +523,8 @@ export function createDogGaitEngine(): DogGaitEngine {
   let prevYaw = 0;
   const vel = new THREE.Vector3();
   let yawRateS = 0;
+  /** Eased spine curve into the current turn (rad). */
+  let turnS = 0;
 
   // Pose weights (smoothed)
   let sitW = 0;
@@ -494,6 +545,15 @@ export function createDogGaitEngine(): DogGaitEngine {
   let preyClock = 0;
   let tailStillS = 0;
   let prevBarkW = 0;
+  let drinkS = 0;
+  let stretchF = 0;
+  let stretchH = 0;
+  /** Progress through the back half of a stretch (s): one hind leg, then the other. */
+  let stretchClock = 0;
+  let rollS = 0;
+  let rollSideS = 1;
+  let wriggleS = 0;
+  let wrigglePhase = 0;
   let twitchS = 0;
   let twitchPartS = -1;
   let shakeS = 0;
@@ -525,7 +585,6 @@ export function createDogGaitEngine(): DogGaitEngine {
   const earZ: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
   const tagX: Spring = { x: 0, v: 0 };
   const tagZ: Spring = { x: 0, v: 0 };
-  const scap: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
   const scapY: [Spring, Spring] = [{ x: 0, v: 0 }, { x: 0, v: 0 }];
   const headYawS: Spring = { x: 0, v: 0 };
   const headPitchS: Spring = { x: 0, v: 0 };
@@ -604,11 +663,15 @@ export function createDogGaitEngine(): DogGaitEngine {
   const groundStep = (out: THREE.Vector3): void => {
     if (shedFooting) {
       const p = placePawInShed(out.x, out.z);
+      // A pad coming down on the very edge of the mat would clip its lip: set it clear
+      if (getShedSurface(p.x, p.z)?.surface === 'floor' && getShedSurface(p.x, p.z - 0.008)?.surface === 'mat') p.z += 0.01;
       out.set(p.x, p.y + PAW_Y, p.z);
       return;
     }
     if (rootY === STEP_POS.y && getYardSurface(rootX, rootZ).surface === 'stepHigh') {
       out.z = clamp(out.z, TOP_STEP.minZ + 0.025, TOP_STEP.maxZ - 0.032);
+    } else if (rootY === SHED.steps.midY && getYardSurface(rootX, rootZ).surface === 'stepLow') {
+      out.z = Math.min(out.z, LOW_STEP.maxZ - 0.014);
     } else if (out.x > SHED.brickMinX && out.x < SHED.brickMaxX) {
       // A pad planted on the lawn right at the apron leaves its toes inside the bricks.
       const edge = SHED.halfD + SHED.brickDepth;
@@ -641,11 +704,15 @@ export function createDogGaitEngine(): DogGaitEngine {
     prevYaw = yaw;
     vel.set(0, 0, 0);
     yawRateS = 0;
+    turnS = 0;
     accelS = 0;
     prevFwdV = 0;
     shedFore = shedHind = NaN;
     initialized = true;
   };
+
+  /** (the sill needs the full lift) */
+  const liftShare = (hind: boolean): number => (shedFooting ? 1 : hind ? LIFT_HIND : LIFT_FORE);
 
   /** Swing arc: cycloid horizontal progress, early-peaking lift. */
   const swingPos = (from: THREE.Vector3, to: THREE.Vector3, s: number, lift: number, out: THREE.Vector3, quick = 0): THREE.Vector3 => {
@@ -716,7 +783,9 @@ export function createDogGaitEngine(): DogGaitEngine {
     // Never reach beyond what the leg can hold through stance (relative to the body now)
     toModel(out, _land);
     const hind = LEG_CHAINS[c].hind;
-    _land.z = clamp(_land.z, n.z - 0.1, n.z + (hind ? 0.085 : 0.092));
+    // (indoors the spot is settled early in the swing: judge it from where the body will be by then)
+    const adv = shedFooting ? (vel.x * sinY + vel.z * cosY) * tAhead : 0;
+    _land.z = clamp(_land.z, n.z - 0.1 + adv, n.z + (hind ? 0.092 : 0.095) + adv);
     _land.x = clamp(_land.x, n.x - 0.06, n.x + 0.06);
     _land.y = 0;
     toWorld(_land, out);
@@ -746,7 +815,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             if (leg.jumpFromAir || tmp.z < neutral[c].z - 0.02) {
               leg.jumpFromAir = true;
               tmp.copy(neutral[c]);
-              tmp.z += 0.025;
+              tmp.z += 0.043;
               toWorld(tmp, leg.plant);
               groundStep(leg.plant);
             }
@@ -768,7 +837,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       return jump !== null;
     },
     get poseWeight() {
-      return Math.max(sitW, bowW, lieW);
+      return Math.max(sitW, bowW, lieW, rollS);
     },
     resetFeetToWorld,
     setShedFooting(on: boolean) {
@@ -984,6 +1053,21 @@ export function createDogGaitEngine(): DogGaitEngine {
       if (twitchS < 1e-3) twitchS = 0;
       const twitchW = twitchS;
       const twitchPart = twitchS > 0 ? twitchPartS : -1;
+      drinkS += (clamp01(fin(cmd.drinkWeight ?? 0)) - drinkS) * (1 - Math.exp(-4 * dt));
+      if (drinkS < 1e-4) drinkS = 0;
+      stretchF += (clamp01(fin(cmd.stretchFore ?? 0)) - stretchF) * (1 - Math.exp(-4 * dt));
+      if (stretchF < 1e-4) stretchF = 0;
+      stretchH += (clamp01(fin(cmd.stretchHind ?? 0)) - stretchH) * (1 - Math.exp(-4 * dt));
+      if (stretchH < 1e-4) stretchH = 0;
+      stretchClock = stretchH > 0 ? stretchClock + dt : 0;
+      // (never further over than the lie carries him; getting up in a hurry, he flips straight back)
+      const wantRoll = Math.min(clamp01(fin(cmd.rollWeight ?? 0)), smoothstep(0.5, 0.85, lieW));
+      if (rollS < 0.02 && wantRoll > 0) rollSideS = fin(cmd.rollSide ?? 1) >= 0 ? 1 : -1;
+      rollS += (wantRoll - rollS) * (1 - Math.exp(-(wantRoll > rollS ? 9 : 11) * dt));
+      if (rollS < 1e-3) rollS = 0;
+      wriggleS += (clamp01(fin(cmd.wriggleWeight ?? 0)) * smoothstep(0.6, 0.95, rollS) - wriggleS) * (1 - Math.exp(-5 * dt));
+      if (wriggleS < 1e-3) wriggleS = 0;
+      wrigglePhase = rollS > 0 ? wrigglePhase + WRIGGLE_HZ * dt : 0;
       // A bark's onset bounces the shoulders up a touch (the chest's push)
       if (barkW > 0.05 && prevBarkW <= 0.05) for (const s of scapY) s.v += 0.22 * barkA;
       prevBarkW = barkW;
@@ -997,7 +1081,8 @@ export function createDogGaitEngine(): DogGaitEngine {
       // Vertical bounce: lowest at mid-stance of each footfall pair, highest in the suspensions
       const dutyFore = Math.max(0.12, Math.min(dutyS, (MAX_STANCE_SWEEP_FORE * freqS) / Math.max(stepSpeed, 1e-3)));
       const bounceWave = lerp(-Math.cos(TAU * 2 * (phase - dutyFore * 0.5)), Math.cos(TAU * 2 * (phase - 0.43)), gallopness + smoothstep(2.1, 2.4, speedS) * (1 - gallopness));
-      let bodyY = bounceS * runW * bounceWave - (0.022 * gallopness + 0.008 * trotness) * runW;
+      const strideWalk = runW * (1 - smoothstep(0.75, 1.0, speedS));
+      let bodyY = bounceS * runW * bounceWave * (1 - 0.7 * strideWalk) - (0.022 * gallopness + 0.008 * trotness) * runW;
       // Terrain: average ground under the four feet relative to the root
       let gFore = 0;
       let gHind = 0;
@@ -1035,9 +1120,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       }
       const terrainPitch = clamp(Math.atan2(gFore - gHind, 0.24), -0.45, 0.45);
       bodyY += clamp((gFore + gHind) * 0.5 - rootY, -0.2, 0.2);
-      // Walk: lateral hip sway / counter-yaw
-      const walkness = runW * (1 - smoothstep(0.75, 1.0, speedS));
-      const sway = Math.sin(TAU * phase) * walkness;
+      const walkness = strideWalk;
       // Banking into turns at speed
       const bank = clamp(-yawRateS * speedS * 0.09, -0.38, 0.38) * runW;
 
@@ -1101,18 +1184,44 @@ export function createDogGaitEngine(): DogGaitEngine {
       }
       const shiftW = runW * (1 - smoothstep(1.6, 2.3, speedS)) * poseFree;
       const weightShift = (WEIGHT_SHIFT_X * shiftW * (supC * Math.cos(TAU * phase) + supS * Math.sin(TAU * phase))) / 2.8;
-      // Trot: the hips roll with the hind stance and the withers with the fore stance (stance side up)
-      const hindRoll = Math.cos(TAU * (phase - offsetsS[0] - dutyS * 0.5));
-      const foreRoll = Math.cos(TAU * (phase - offsetsS[1] - dutyS * 0.5));
-      const trotRoll = 0.028 * trotness * runW;
-      const pelvisPitch = -terrainPitch - spineAmp * 0.65 * flexA + bodyPitchOsc + lean - jumpPitch * 0.6 + jumpStretch * -0.12;
+      // Hips and shoulder girdle follow their own pair of legs: each yaws toward the leg that's
+      // reaching (furthest at its touchdown) and rides high on the side in stance, the swinging side
+      // dropping. The loin takes up the difference: a walk ripples along the back, and a trot, whose
+      // girdles work against each other, bends it from side to side.
+      const trotW = trotness * runW;
+      const girdleYaw = GIRDLE_YAW_WALK * walkness + GIRDLE_YAW_TROT * trotW;
+      const girdleRoll = GIRDLE_ROLL_WALK * walkness + GIRDLE_ROLL_TROT * trotW;
+      const hindYaw = -girdleYaw * Math.cos(TAU * (phase - offsetsS[0]));
+      const foreYaw = -0.75 * girdleYaw * Math.cos(TAU * (phase - offsetsS[1]));
+      const hindWave = Math.cos(TAU * (phase - offsetsS[0] - dutyS * 0.5));
+      const foreWave = Math.cos(TAU * (phase - offsetsS[1] - dutyS * 0.5));
+      const hindRoll = girdleRoll * hindWave;
+      const foreRoll = 0.8 * girdleRoll * foreWave;
+      // Walk: each end vaults over its supporting leg, twice a stride and in turn, so the trunk rocks
+      const vault = shedFooting ? 0 : VAULT * walkness;
+      const hindVault = vault * Math.cos(2 * TAU * (phase - offsetsS[0] - dutyS * 0.5));
+      const foreVault = vault * Math.cos(2 * TAU * (phase - offsetsS[1] - dutyS * 0.5));
+      // (crossing the sill he crouches a touch, so a short leg can reach down off it)
+      bodyY += hindVault - WALK_DIP * walkness - (shedFooting ? 0.003 * runW : 0);
+      const vaultPitch = (hindVault - foreVault) / SHOULDER_ARM;
+      // Turning: the whole spine curves along the arc, the rump trailing and the head leading
+      turnS += (clamp(yawRateS * TURN_CURVE, -TURN_CURVE_MAX, TURN_CURVE_MAX) - turnS) * (1 - Math.exp(-7 * dt));
+      const turn = turnS * poseFree * (jumpU >= 0 ? 0 : 1) * (1 - 0.4 * gallopness);
+      // Standing about: the weight drifts from one hip to the other
+      const idleShift = Math.sin(time * 0.43 + 0.8 * Math.sin(time * 0.17)) * (1 - runW) * poseFree * (1 - tapW) * (1 - shakeS);
+      const pelvisPitch = -terrainPitch - spineAmp * 0.65 * flexA + bodyPitchOsc + lean - jumpPitch * 0.6 + jumpStretch * -0.12 + vaultPitch;
       const lumbarPitch = spineAmp * 0.95 * flexA + (0.006 + 0.016 * sleepS) * breath + jumpStretch * 0.1;
       const thoraxPitch = -spineAmp * 0.15 * flexA + jumpPitch * 0.3;
-      skel.localPos[BONE.PELVIS].set(BODY_BONES[0].restPos[0] + weightShift, BODY_BONES[0].restPos[1] + bodyY, BODY_BONES[0].restPos[2]);
-      qA.setFromEuler(eul.set(pelvisPitch, 0.05 * sway, bank + 0.035 * sway + trotRoll * hindRoll));
-      skel.localQuat[BONE.PELVIS].copy(qA);
-      skel.localQuat[BONE.LUMBAR].setFromEuler(eul.set(lumbarPitch, -0.04 * sway, -trotRoll * hindRoll * 0.5));
-      skel.localQuat[BONE.THORAX].setFromEuler(eul.set(thoraxPitch, -0.03 * sway, -bank * 0.25 + trotRoll * (foreRoll - hindRoll * 0.5)));
+      const pelvisYaw = hindYaw - 0.5 * turn;
+      const chestYaw = foreYaw + 0.5 * turn;
+      const pelvisRoll = bank + hindRoll + 0.022 * idleShift;
+      const chestRoll = 0.75 * bank + foreRoll + 0.004 * idleShift;
+      // (the trunk turns about its middle: yawing the pelvis alone would swing the chest sideways)
+      const yawShift = -0.105 * Math.sin((pelvisYaw + chestYaw) * 0.5);
+      skel.localPos[BONE.PELVIS].set(BODY_BONES[0].restPos[0] + weightShift + yawShift + 0.005 * idleShift, BODY_BONES[0].restPos[1] + bodyY, BODY_BONES[0].restPos[2]);
+      skel.localQuat[BONE.PELVIS].setFromEuler(eul.set(pelvisPitch, pelvisYaw, pelvisRoll));
+      skel.localQuat[BONE.LUMBAR].setFromEuler(eul.set(lumbarPitch, (chestYaw - pelvisYaw) * 0.55, (chestRoll - pelvisRoll) * 0.5));
+      skel.localQuat[BONE.THORAX].setFromEuler(eul.set(thoraxPitch, (chestYaw - pelvisYaw) * 0.45, (chestRoll - pelvisRoll) * 0.5));
       // The loin rises as it rounds and the trunk shortens gathered / lengthens extended
       skel.localPos[BONE.LUMBAR].copy(restLumbarLocal);
       skel.localPos[BONE.LUMBAR].y += 0.04 * spineAmp * Math.max(0, flexA);
@@ -1130,8 +1239,11 @@ export function createDogGaitEngine(): DogGaitEngine {
       // Reach gradually from a level walk into the gallop. A separate nose-up trot made
       // the head hitch back, then tip abruptly forward at the change of gait.
       const reach = 0.32 * smoothstep(1.55, 3.8, speedS) * runW;
+      // Walking and trotting the neck comes forward off its upright standing carriage
+      const amble = (NECK_WALK * walkness + NECK_TROT * smoothstep(0.75, 1.0, speedS) * (1 - 0.6 * canterW) * runW) * (1 - sniffS) * (1 - airS);
       const neckCarriage = (reach + jumpStretch * 0.2 + 0.1 * launch - 0.1 * brake) * (1 - lungeS);
-      const headSteady = -(0.85 * headBob + 0.6 * neckNod + 0.8 * bodyPitchOsc + 0.6 * lean);
+      const neckReach = amble * (1 - lungeS);
+      const headSteady = -neckReach - (0.85 * headBob + 0.6 * neckNod + 0.8 * bodyPitchOsc + 0.6 * lean);
       let lookYaw = 0;
       // Follow the next tread through the push and catch instead of staring up at the door.
       let lookPitch = jump?.stairYaw !== undefined ? -0.3 : 0;
@@ -1150,13 +1262,13 @@ export function createDogGaitEngine(): DogGaitEngine {
       const yawL = headYawS.x * lookAmt;
       // The lunge carriage aims the head down at the ball itself
       const pitchL = headPitchS.x * lookAmt * (1 - lungeS);
-      skel.localQuat[BONE.NECK].setFromEuler(eul.set(neckCarriage * 0.6 + headBob + neckNod - pitchL * 0.4, yawL * 0.45, 0, 'YXZ'));
+      skel.localQuat[BONE.NECK].setFromEuler(eul.set(neckCarriage * 0.6 + neckReach + headBob + neckNod - vaultPitch * 0.6 - pitchL * 0.4, yawL * 0.45 + 0.45 * turn - 0.6 * foreYaw, -0.6 * chestRoll, 'YXZ'));
       const tilt =
         Math.sin(time * 0.55) * 0.06 * (1 - runW) * (1 - sleepS) +
         Math.sin(time * 3.1) * 0.12 * excitement * tapW +
         clamp(fin(cmd.headTilt ?? 0), -0.5, 0.5) +
         0.16 * sleepS;
-      skel.localQuat[BONE.HEAD_ANCHOR].setFromEuler(eul.set(neckCarriage * 0.4 + headSteady - pitchL * 0.6 + terrainPitch * 0.5, yawL * 0.55, tilt, 'YXZ'));
+      skel.localQuat[BONE.HEAD_ANCHOR].setFromEuler(eul.set(neckCarriage * 0.4 + headSteady - pitchL * 0.6 + terrainPitch * 0.5, yawL * 0.55 + 0.25 * turn - 0.4 * foreYaw, tilt - 0.4 * chestRoll, 'YXZ'));
 
       // Tail: traveling wave; arousal raises it, speed streams it, turns swing it outward. The wag
       // phase is accumulated: `sin(time × rate)` with a rate that follows the excitement jumped the
@@ -1209,7 +1321,7 @@ export function createDogGaitEngine(): DogGaitEngine {
       // Happy rump wiggle: a fast wag swings the whole back end, the pelvis yawing against the tail
       // (a beat behind its base) and rolling with it; the loin takes most of it back so the chest
       // stays put. On top of any pose (a wiggling play bow), softer sitting.
-      const wiggle = smoothstep(0.55, 0.95, excitement) * (1 - runW) * (1 - lieW) * (1 - sleepS) * (1 - 0.55 * sitW) * (1 - shakeS);
+      const wiggle = smoothstep(0.55, 0.95, excitement) * (1 - runW) * (1 - stretchF) * (1 - stretchH) * (1 - lieW) * (1 - sleepS) * (1 - 0.55 * sitW) * (1 - shakeS);
       if (wiggle > 1e-3) {
         const w = Math.sin(TAU * wagPhase - 1.0) * wiggle;
         qA.setFromEuler(eul.set(0, -WIGGLE_YAW * w, WIGGLE_ROLL * w));
@@ -1222,6 +1334,9 @@ export function createDogGaitEngine(): DogGaitEngine {
       // rig's neck is short, so the chest dips and the base of the neck reaches forward and down
       // (the cervical spine stretching) for the nose to get there.
       skel.localPos[BONE.NECK].copy(restNeckLocal);
+      // (the base of the neck comes forward with the reach)
+      skel.localPos[BONE.NECK].z += 0.05 * neckReach;
+      skel.localPos[BONE.NECK].y -= 0.03 * neckReach;
       if (sniffS > 1e-3 || sleepS > 1e-3 || lungeS > 0) {
         const bob = sniffBobS * sniffS * 0.06 * Math.sin(time * TAU * 5.5);
         // (the lunge and the sniff never overlap for long: the lunge takes over the carriage)
@@ -1281,6 +1396,64 @@ export function createDogGaitEngine(): DogGaitEngine {
         }
       }
 
+      // Drinking, with a small dip of the head to each lap
+      if (drinkS > 0) {
+        const lap = clamp01(fin(cmd.lap ?? 0)) * drinkS;
+        qA.setFromEuler(eul.set(drinkS * DRINK_THORAX, 0, 0));
+        skel.localQuat[BONE.THORAX].multiply(qA);
+        skel.localPos[BONE.NECK].y -= drinkS * DRINK_NECK_DROP + 0.003 * lap;
+        skel.localPos[BONE.NECK].z += drinkS * DRINK_NECK_FWD;
+        qA.setFromEuler(eul.set(drinkS * DRINK_NECK, 0, 0));
+        skel.localQuat[BONE.NECK].multiply(qA);
+        qA.setFromEuler(eul.set(drinkS * DRINK_HEAD + 0.035 * lap, 0, 0));
+        skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+      }
+      // The long stretch: rump back and up over straight fore legs, the head sinking between them...
+      if (stretchF > 0) {
+        skel.localPos[BONE.PELVIS].z -= 0.02 * stretchF;
+        skel.localPos[BONE.PELVIS].y += 0.004 * stretchF;
+        qA.setFromEuler(eul.set(0.16 * stretchF, 0, 0));
+        skel.localQuat[BONE.LUMBAR].multiply(qA);
+        qA.setFromEuler(eul.set(-0.06 * stretchF, 0, 0));
+        skel.localQuat[BONE.THORAX].multiply(qA);
+        qA.setFromEuler(eul.set(0.5 * stretchF, 0, 0));
+        skel.localQuat[BONE.NECK].multiply(qA);
+        qA.setFromEuler(eul.set(0.12 * stretchF, 0, 0));
+        skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+      }
+      // ...then forward over the paws, the back hollow and the chin up
+      if (stretchH > 0) {
+        skel.localPos[BONE.PELVIS].z += 0.036 * stretchH;
+        skel.localPos[BONE.PELVIS].y -= 0.02 * stretchH;
+        qA.setFromEuler(eul.set(0.1 * stretchH, 0, 0));
+        skel.localQuat[BONE.PELVIS].multiply(qA);
+        qA.setFromEuler(eul.set(-0.24 * stretchH, 0, 0));
+        skel.localQuat[BONE.LUMBAR].multiply(qA);
+        qA.setFromEuler(eul.set(0.12 * stretchH, 0, 0));
+        skel.localQuat[BONE.THORAX].multiply(qA);
+        qA.setFromEuler(eul.set(0.12 * stretchH, 0, 0));
+        skel.localQuat[BONE.NECK].multiply(qA);
+        qA.setFromEuler(eul.set(-0.34 * stretchH, 0, 0));
+        skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+      }
+      // On his back: the neck stretches out along the ground, the nose to the sky, and the spine
+      // snakes from hips to head. (The turning over itself comes last, with the legs already posed.)
+      if (rollS > 0) {
+        const w = smoothstep(0.2, 0.9, rollS);
+        const wp = TAU * wrigglePhase;
+        const wr = wriggleS;
+        qA.setFromEuler(eul.set(0, 0.2 * wr * Math.sin(wp), 0));
+        skel.localQuat[BONE.PELVIS].multiply(qA);
+        qA.setFromEuler(eul.set(-0.08 * w, -0.3 * wr * Math.sin(wp - 0.5), 0.12 * wr * Math.sin(wp - 0.8)));
+        skel.localQuat[BONE.LUMBAR].multiply(qA);
+        qA.setFromEuler(eul.set(-0.04 * w, -0.22 * wr * Math.sin(wp - 1.1), 0.12 * wr * Math.sin(wp - 1.4)));
+        skel.localQuat[BONE.THORAX].multiply(qA);
+        qA.setFromEuler(eul.set(1.25 * w, 0, 0.3 * wr * Math.sin(wp - 1.8)));
+        skel.localQuat[BONE.NECK].multiply(qA);
+        qA.setFromEuler(eul.set(0.28 * w, 0.16 * wr * Math.sin(wp - 2.2), 0.2 * wr * Math.sin(wp - 2.2)));
+        skel.localQuat[BONE.HEAD_ANCHOR].multiply(qA);
+      }
+
       // Shake-off: each spine bone rolls about the body's long axis, the wave travelling from the
       // head back; the body crouches a touch over its planted paws
       shakeRollRate = 0;
@@ -1293,18 +1466,16 @@ export function createDogGaitEngine(): DogGaitEngine {
         shakeRollRate = Math.cos(shakeW * shakeClock) * 0.5 * shakeS * shakeW;
       }
 
-      // Scapula slide (forelimb reach) + landing shock absorption
+      // Shoulder blades: their swing with the paw is in the leg solver (aimScapula). Here, the blade
+      // slides on the ribs: up over the back while its leg bears weight, down as it swings, with a
+      // springy drop at touchdown.
       for (let f = 0; f < 2; f++) {
         const c = f === 0 ? 1 : 3;
-        const id = f === 0 ? BONE.FL_SHOULDER : BONE.FR_SHOULDER;
-        toModel(legs[c].foot, tmp);
-        // The scapula glides forward on the reach and back + down under the shoulder on push-off
-        const reach = clamp((tmp.z - neutral[c].z) * 0.3, -0.025, 0.03) * runW;
-        stepSpring(scap[f], reach, 7, 0.8, dt, 0, -0.04, 0.04);
+        const id = f === 0 ? BONE.FL_SCAPULA : BONE.FR_SCAPULA;
+        const load = Math.cos(TAU * (phase - offsetsS[c] - dutyS * 0.5));
         stepSpring(scapY[f], 0, 5, 0.45, dt, 0, -0.03, 0.02);
-        skel.localPos[id].copy(restShoulderLocal[f]);
-        skel.localPos[id].z += scap[f].x;
-        skel.localPos[id].y += -Math.abs(scap[f].x) * 0.6 - 0.008 * runW + scapY[f].x;
+        skel.localPos[id].copy(restScapulaLocal[f]);
+        skel.localPos[id].y += (0.0025 * walkness + 0.002 * trotW) * load + scapY[f].x;
       }
 
       skel.updateBodyMatrices();
@@ -1330,7 +1501,7 @@ export function createDogGaitEngine(): DogGaitEngine {
           const cy = Math.cos(jump.stairYaw);
           const sy = Math.sin(jump.stairYaw);
           // A neutral hind stance would leave the trailing pad over the tread edge.
-          const z = n.z + (hind ? 0.04 : 0.008);
+          const z = n.z + (hind ? 0.044 : 0.021);
           const reaching = !hind && leg.jumpFromAir;
           const off = hind ? 0.28 : reaching ? 0 : 0.13;
           // Leave at least one 50 ms frame for the fore catch and another for
@@ -1342,6 +1513,8 @@ export function createDogGaitEngine(): DogGaitEngine {
           const reachStart = jump.initialLoad > 0 ? 0.34 : reaching ? 0.1 : 0.24;
           const travel = smoothstep(hind ? 0.33 : reachStart, down, jumpU);
           tmp.set(jump.to.x + n.x * cy + z * sy, jump.to.y + PAW_Y, jump.to.z - n.x * sy + z * cy);
+          // (a tread is barely longer than he is: the trailing pads stay on it)
+          tmp.z = Math.min(tmp.z, jump.to.y === STEP_POS.y ? TOP_STEP.maxZ - 0.032 : LOW_STEP.maxZ - 0.014);
           const gather = 0.16;
           leg.foot.copy(leg.lift);
           if (hind && leg.jumpFromAir) leg.foot.lerp(leg.plant, smoothstep(0, gather, jumpU));
@@ -1419,7 +1592,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             swingS = s;
             tmp.set(n.x, PAW_Y, n.z - L * 0.5);
             tmp2.set(n.x, PAW_Y, n.z + L * 0.5);
-            swingPos(tmp, tmp2, s, liftS, pawM[c], hind ? 0.6 * gallopness + 0.3 : 0);
+            swingPos(tmp, tmp2, s, liftS * liftShare(hind), pawM[c], hind ? 0.6 * gallopness + 0.3 : 0);
             if (!hind) pawM[c].z += foreReach(s, speedS);
             grounded[c] = false;
           }
@@ -1443,8 +1616,8 @@ export function createDogGaitEngine(): DogGaitEngine {
               else predictLanding(c, (1 - s) * swingTime, stanceTime, tmp);
               toModel(tmp, leg.idleTargetM);
               leg.idleSwingT = s;
-              leg.idleLift = liftS;
-              leg.idleQuick = hind ? 0.6 * gallopness + 0.3 : 0;
+              leg.idleLift = liftS * liftShare(hind);
+              leg.idleQuick = hind && !shedFooting ? 0.6 * gallopness + 0.3 : 0;
               leg.idleRate = 1 / clamp(swingTime, 0.12, 0.3);
             }
             if (leg.idleSwingT >= 0) swingS = stepIdleSwing(leg, dt);
@@ -1464,7 +1637,7 @@ export function createDogGaitEngine(): DogGaitEngine {
             if (leg.planted && stance && moving && p > duty * 0.3) {
               toModel(leg.plant, tmp);
               limbRootM(skel, chain.bones[0], rootJoint);
-              if (tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * 0.985 && tmp.z < rootJoint.z) stance = false;
+              if (tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * (shedFooting ? 0.95 : 0.98) && tmp.z < rootJoint.z) stance = false;
               // Likewise once a trailing paw reaches the slip clamp's radius (below): a lowered
               // shoulder (sprint lean, gallop pitch) keeps it within reach longer, and when it's the
               // only paw down the clamp would drag it
@@ -1477,7 +1650,10 @@ export function createDogGaitEngine(): DogGaitEngine {
               // clamp below, as long as another paw holds the ground
               toModel(leg.plant, tmp);
               const n = locoWeight > 0.5 ? strideNeutral[c] : neutral[c];
-              if (Math.hypot(tmp.x - n.x, tmp.z - n.z) > (hind ? 0.13 : 0.12) * 0.85) {
+              // (likewise one the leg can't reach any more: setting off out of a turn it would hang in the air)
+              limbRootM(skel, chain.bones[0], rootJoint);
+              const taut = tmp.z < rootJoint.z && tmp.distanceTo(rootJoint) > (hind ? HIND_REACH : FORE_REACH) * 0.985;
+              if (taut || Math.hypot(tmp.x - n.x, tmp.z - n.z) > (hind ? 0.13 : 0.12) * 0.85) {
                 let others = 0;
                 for (let k = 0; k < 4; k++) if (k !== c && legs[k].planted) others++;
                 if (others >= 1) stance = false;
@@ -1508,7 +1684,7 @@ export function createDogGaitEngine(): DogGaitEngine {
                 if (s <= SHED_COMMIT || leg.lift.equals(leg.foot)) predictLanding(c, tRem, stanceTime, leg.idleTarget);
                 tmp.copy(leg.idleTarget);
               } else predictLanding(c, tRem, stanceTime, tmp);
-              swingPos(leg.lift, tmp, s, liftS, leg.foot, hind ? 0.6 * gallopness + 0.3 : 0);
+              swingPos(leg.lift, tmp, s, liftS * liftShare(hind), leg.foot, hind && !shedFooting ? 0.6 * gallopness + 0.3 : 0);
               if (!hind) {
                 const r = foreReach(s, stepSpeed);
                 leg.foot.x += sinY * r;
@@ -1566,27 +1742,31 @@ export function createDogGaitEngine(): DogGaitEngine {
         if (jumpU < 0 && !debugGait) toModel(leg.foot, pawM[c]);
 
         // Distal segment direction (pastern / metatarsus) and toes
-        const restDistal = hind ? tmp.set(0, 0.934, -0.356) : tmp.set(0, 0.906, -0.423);
-        distalM[c].copy(restDistal);
-        {
+        distalM[c].set(0, 0.942, -0.334);
+        if (hind) {
+          // Stifle and hock fold and straighten together
+          limbRootM(skel, chain.bones[0], rootJoint);
+          hindDistalDir(rootJoint, pawM[c], distalM[c]);
+        } else {
+          aimScapula(skel, c, pawM[c]);
           limbRootM(skel, chain.bones[0], rootJoint);
           tmp2.subVectors(rootJoint, pawM[c]);
           // Pendulum: as the paw reaches forward of the hip/shoulder the whole limb swings with it,
-          // so the hock/carpus trail behind the paw instead of the stifle jutting forward
-          const swingAng = Math.atan2(tmp2.z, tmp2.y) - (hind ? 0.03 : -0.067);
+          // so the carpus trails behind the paw
+          const swingAng = Math.atan2(tmp2.z, tmp2.y) - 0.115;
           if (swingAng < 0) {
-            const a = Math.atan2(distalM[c].z, distalM[c].y) + swingAng * (hind ? 1.5 : 0.6);
+            const a = Math.atan2(distalM[c].z, distalM[c].y) + swingAng * 0.6;
             distalM[c].set(0, Math.cos(a), Math.sin(a));
           }
           // Near full extension (push-off) the distal segment lines up with the leg
-          const ext = hind ? smoothstep(0.17, 0.205, tmp2.length()) : smoothstep(0.165, 0.19, tmp2.length());
-          distalM[c].lerp(tmp2.normalize(), ext * (hind ? 0.85 : 0.7)).normalize();
+          const ext = smoothstep(0.158, 0.176, tmp2.length());
+          distalM[c].lerp(tmp2.normalize(), ext * 0.75).normalize();
         }
         if (hind) {
           // Hock flexes mid-swing (the paw trails straight back right after push-off)
           const hfold = swingS >= 0 ? Math.sin(Math.PI * clamp01((swingS - 0.15) / 0.75)) * (jumpU >= 0 ? 0 : 1) : 0;
           const hf = Math.max(hfold, jumpU >= 0 ? fold : 0);
-          distalM[c].lerp(tmp2.set(0, 0.75, 0.66), hf * 0.45).normalize();
+          distalM[c].lerp(tmp2.set(0, 0.75, 0.66), hf * 0.25).normalize();
           toeM[c].set(0, -0.08, 1).lerp(tmp2.set(0, -0.9, 0.45), hf).normalize();
         } else {
           // Carpal fold: the paw folds back under the forearm in early swing (pads turned back and
@@ -1696,17 +1876,68 @@ export function createDogGaitEngine(): DogGaitEngine {
           }
         }
 
+        // Stretching: the fore paws reach out; each hind leg in turn lifts and trails out behind.
+        // On his back: the legs come up off the ground, folded, and paddle. All of it rides on top of
+        // the planted spots, like the taps.
+        if (stretchF > 0 && !hind && !moving) pawM[c].z += 0.012 * stretchF;
+        if (stretchH > 0 && hind && !moving) {
+          const u = (stretchClock - (c === 0 ? 0.35 : 1.15)) / 0.85;
+          const out = stretchH * Math.sin(Math.PI * clamp01(u));
+          pawM[c].z -= 0.075 * out;
+          pawM[c].y += 0.034 * out;
+          distalM[c].lerp(tmp2.set(0, 0.5, 0.87), 0.8 * out).normalize();
+          toeM[c].lerp(tmp2.set(0, -0.62, -0.78), 0.85 * out).normalize();
+          if (out > 0.05) grounded[c] = false;
+        }
+        if (rollS > 0) {
+          const w = smoothstep(0.04, 0.36, rollS);
+          const wp = TAU * wrigglePhase * (hind ? 1 : 1.35) + c * 1.7;
+          const wr = wriggleS;
+          if (hind) {
+            tmp.set(chain.side * 0.082, 0.012 + 0.016 * wr * Math.sin(wp), -0.115 + 0.034 * wr * Math.cos(wp));
+            tmp2.set(0, 0.35, -0.94);
+          } else {
+            tmp.set(chain.side * 0.056, 0.024 + 0.014 * wr * Math.sin(wp), 0.118 + 0.022 * wr * Math.cos(wp));
+            tmp2.set(0, 0.72, 0.69);
+          }
+          // (tucked in under him while he's going over the shoulder)
+          tmp.x *= 1 - 0.7 * Math.sin(Math.PI * smoothstep(0, 1, rollS));
+          pawM[c].lerp(tmp, w);
+          distalM[c].lerp(tmp2.normalize(), w).normalize();
+          toeM[c].lerp(tmp2.set(0, -0.75, hind ? 0.66 : -0.4).normalize(), w).normalize();
+          grounded[c] = false;
+        }
+
         legSpec.paw = pawM[c];
         legSpec.distalDir = distalM[c];
         legSpec.toeDir = toeM[c];
         solveLeg(skel, c, legSpec, achieved);
         toWorld(achieved, diag.footWorldPos[c]);
       }
+      if (rollS > 0) {
+        // Turn the whole posed body about its long axis: down on one shoulder, over the spine
+        const a = rollSideS * Math.PI * (smoothstep(0, 1, rollS) + 0.09 * wriggleS * Math.sin(Math.PI * wrigglePhase));
+        const u = Math.min(1, Math.abs(a) / Math.PI);
+        const cr = Math.cos(a);
+        const sr = Math.sin(a);
+        const root = skel.localPos[BONE.PELVIS];
+        const px = root.x;
+        const py = root.y - ROLL_AXIS;
+        root.x = px * cr - py * sr - rollSideS * ROLL_TRAVEL * smoothstep(0, 1, u);
+        root.y = px * sr + py * cr + ROLL_AXIS + 0.03 * Math.sin(Math.PI * u) - ROLL_SINK * smoothstep(0.5, 1, u);
+        skel.localQuat[BONE.PELVIS].premultiply(qA.set(0, 0, Math.sin(a / 2), Math.cos(a / 2)));
+      }
       skel.updateBodyMatrices();
+      if (rollS > 0) {
+        for (let c = 0; c < 4; c++) {
+          skel.getBoneWorldPos(LEG_CHAINS[c].bones[3], tmp);
+          toWorld(tmp, diag.footWorldPos[c]);
+        }
+      }
 
       // ---------------- Jaw / pant ----------------
       const pant = clamp01(fin(cmd.pantAmount));
-      const jawTarget = clamp(fin(cmd.jawOpenRad), 0, 0.7) + pant * (0.2 + 0.05 * Math.sin(time * TAU * 3.2));
+      const jawTarget = clamp(fin(cmd.jawOpenRad), 0, 0.7) + 0.2 * drinkS * clamp01(fin(cmd.lap ?? 0)) + 0.14 * wriggleS + pant * (0.2 + 0.05 * Math.sin(time * TAU * 3.2));
       jawS += (jawTarget - jawS) * (1 - Math.exp(-14 * dt));
       // A bark pops the jaw open and shut faster than the smoothing above (crisp, in time with the sound)
       skel.updateHeadMatrices(barkW > 0 || yawnS > 0 ? Math.max(jawS, barkW * lerp(BARK_JAW_MIN, BARK_JAW_MAX, barkI), yawnS * 0.66) : jawS);
@@ -1754,12 +1985,17 @@ export function createDogGaitEngine(): DogGaitEngine {
       const backW = clamp01(fin(cmd.earBack ?? 0));
       const relaxW = clamp01(fin(cmd.earRelax ?? 0));
       const asym = clamp(fin(cmd.earAsym ?? 0), -1, 1);
+      // The ears hang: as the head tips down they fall forward over the cheeks, tipped back they trail
+      // (a little of the way: the ear leather is stiff at its root and rests against the skull)
+      tmp.set(0, 0, 1).applyQuaternion(skel.worldQuat[BONE.HEAD_ANCHOR]);
+      const headDown = Math.asin(clamp(-tmp.y, -1, 1));
+      const earHang = -0.55 * (headDown - clamp(headDown, -0.25, 0.25));
       for (let e = 0; e < 2; e++) {
         const side = e === 0 ? 1 : -1;
         const flick = Math.max(clamp01(fin((e === 0 ? cmd.earFlickL : cmd.earFlickR) ?? 0)), twitchPart === 4 + e ? twitchW * 0.6 : 0);
         const moodX = -0.2 * perkW + 0.38 * backW + 0.1 * relaxW - side * asym * 0.16 - 0.1 * barkA + 0.06 * yawnS;
         const moodZ = 0.05 * perkW + 0.14 * relaxW + 0.12 * barkA + side * asym * 0.04;
-        stepSpring(earX[e], sweep - perk + Math.max(petW * 0.5, sleepS * 0.35) + moodX, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25) - 45 * flick, -0.6, 1.0);
+        stepSpring(earX[e], sweep - perk + Math.max(petW * 0.5, sleepS * 0.1) + moodX + earHang, 3.2, 0.32, dt, clamp(-accFwd * 0.6, -25, 25) - 45 * flick, -1.25, 1.0);
         stepSpring(earZ[e], 0.04 * excitement + moodZ, 3.0, 0.28, dt, clamp(-accY * 1.1 + side * headYawRate * 2.5 + side * shakeRollRate * 2.2, -40, 40) + 30 * flick, -0.25, 0.9);
       }
       diag.earRotL.x = earX[0].x;

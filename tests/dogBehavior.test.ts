@@ -704,6 +704,59 @@ describe('stochastic fetch AI state machine', () => {
     assert.equal(beh.state, 'IDLE_STOOP');
   });
 
+  it('rolls in the grass: goes to the lawn, sniffs, over on his back for a wriggle, up, a shake, and home', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    for (const seed of [2, 3, 9]) {
+      const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+      const beh = createDogBehavior(makeRng(seed), { idleAfter: [1000, 1000], expressive: true });
+      run(beh, ball, cam, 1, 0);
+      assert.ok(beh.startActivity('roll'));
+      const phases: string[] = [];
+      let over = 0;
+      let wriggle = 0;
+      let rubbed = 0;
+      const r = run(beh, ball, cam, 30, 1, {
+        onFrame: (cmd) => {
+          if (beh.state === 'ROLLING' && phases[phases.length - 1] !== beh.activity) phases.push(beh.activity);
+          if (beh.activity === 'roll:roll') {
+            assert.equal(getYardSurface(beh.position.x, beh.position.z).surface, 'lawn');
+            assert.ok(beh.canPet, 'belly up: rub it');
+            // Rub his belly for three seconds: he stays over for it
+            if (rubbed < 180) beh.setPetting({ hand: beh.position.clone().setY(0.15), onHead: false, rub: 0.8 });
+            else if (rubbed === 180) beh.setPetting(null);
+            rubbed++;
+          }
+          over = Math.max(over, cmd.rollWeight ?? 0);
+          wriggle = Math.max(wriggle, cmd.wriggleWeight ?? 0);
+        },
+        until: () => beh.state === 'RETURNING',
+      });
+      assert.deepEqual(phases, ['roll:go', 'roll:sniff', 'roll:down', 'roll:roll', 'roll:up', 'roll:shake'], `${beh.state} at ${r.t}`);
+      assert.ok(over === 1 && wriggle > 0.5 && rubbed > 180, `${over} ${wriggle} ${rubbed}`);
+    }
+  });
+
+  it('stretches front, then back', () => {
+    const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
+    const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };
+    const beh = createDogBehavior(makeRng(3), { idleAfter: [1000, 1000], napSpot: () => ({ x: 1.6, z: 5.2 }) });
+    beh.startActivity('nap');
+    const r = run(beh, ball, cam, 90, 0, { until: () => beh.activity === 'nap:stretch' });
+    let fore = -1;
+    let hind = -1;
+    let frame = 0;
+    run(beh, ball, cam, 8, r.t, {
+      onFrame: (c) => {
+        frame++;
+        assert.ok(!((c.stretchFore ?? 0) > 0.3 && (c.stretchHind ?? 0) > 0.3));
+        if ((c.stretchFore ?? 0) > 0.95 && fore < 0) fore = frame;
+        if ((c.stretchHind ?? 0) > 0.95 && hind < 0) hind = frame;
+      },
+      until: () => beh.state !== 'NAPPING',
+    });
+    assert.ok(fore > 0 && hind > fore, `fore at ${fore}, hind at ${hind}`);
+  });
+
   it('a grab wakes a napping pup straight into a round of fetch', () => {
     const cam = new THREE.Vector3(-0.3, 1.55, 11.8);
     const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3, 0.068, 7), vel: new THREE.Vector3() };

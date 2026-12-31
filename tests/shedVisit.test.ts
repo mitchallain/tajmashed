@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type BehaviorCallbacks } from '../src/scene/dogBehavior.ts';
 import { createDogGaitEngine, type GaitCommand } from '../src/scene/dogGait.ts';
-import { createDogSkeleton } from '../src/scene/dogSkeleton.ts';
-import { DOOR_MAT } from '../src/scene/interiorLayout.ts';
+import { BONE, createDogSkeleton } from '../src/scene/dogSkeleton.ts';
+import { DOOR_MAT, FLOOR_Y, WATER_BOWL } from '../src/scene/interiorLayout.ts';
 import { ASIDE_POS, STEP_POS, canWalkInShed, getShedSurface } from '../src/scene/yard.ts';
 
 const CAM = new THREE.Vector3(-0.3, 1.55, 11.8);
@@ -55,7 +55,10 @@ function rig(seed = 11, dt = 1 / 60, idleAfter: [number, number] = [1e6, 1e6]) {
   };
   beh.setDoorsOpen(true);
   assert.ok(run(20, () => beh.state === 'IDLE_STOOP'));
-  return { beh, ball, phases, run, cmd: () => last!, pose: () => gait.poseWeight, time: () => t };
+  return { beh, ball, phases, run, cmd: () => last!,
+    /** Between the lips, world space. */
+    mouth: () => new THREE.Vector3(0, 0.012, 0.08).applyMatrix4(skel.worldMat[BONE.HEAD_ANCHOR]).applyAxisAngle(new THREE.Vector3(0, 1, 0), beh.yaw).add(beh.position),
+    pose: () => gait.poseWeight, time: () => t };
 }
 
 describe('A visit to the shed', () => {
@@ -67,7 +70,7 @@ describe('A visit to the shed', () => {
       assert.ok(run(5, () => beh.canPet) && run(3) === false);
       assert.ok(Math.hypot(beh.position.x - DOOR_MAT.x, beh.position.z - DOOR_MAT.z) < 0.01);
       assert.ok(run(90, () => beh.state === 'IDLE_STOOP'), phases.join());
-      assert.equal(phases.join(), 'go,climb,up,face,in,rest,turn,out,off');
+      assert.match(phases.join(), /^go,climb,up,face,in,rest,(stretch,)?turn,out,off$/); // (a stretch if he slept)
       assert.ok(Math.hypot(beh.position.x - ASIDE_POS.x, beh.position.z - ASIDE_POS.z) < 0.1);
       assert.ok(!beh.holdsDoors);
     }
@@ -197,7 +200,8 @@ describe('Going into the shed by himself', () => {
       const { beh, run, cmd } = rig(seed, 1 / 60, [10, 25]);
       beh.setRaining(true);
       assert.ok(run(25, () => beh.activity === 'shed:rest'), beh.state);
-      assert.ok(run(60, () => (cmd().sleepWeight ?? 0) === 1), 'never slept');
+      // (he may have a drink and a look at the rain from the doorway first)
+      assert.ok(run(110, () => (cmd().sleepWeight ?? 0) === 1), 'never slept');
       let n = 0;
       let inN = 0;
       let trips = 0;
@@ -250,7 +254,7 @@ describe('Going into the shed by himself', () => {
       run(600, () => {
         if (beh.state !== was) {
           if (beh.state === 'SHED_VISIT') visits++;
-          else if (['WANDERING', 'NAPPING', 'ZOOMIES'].includes(beh.state)) other++;
+          else if (['WANDERING', 'NAPPING', 'ZOOMIES', 'ROLLING'].includes(beh.state)) other++;
           was = beh.state;
         }
         return false;
@@ -294,5 +298,69 @@ describe('Going into the shed by himself', () => {
     beh.setDoorSwing(0);
     assert.ok(run(25, () => beh.state === 'IDLE_STOOP'));
     assert.ok(Math.hypot(beh.position.x - STEP_POS.x, beh.position.z - STEP_POS.z) < 0.15);
+  });
+});
+
+describe('Errands on a visit', () => {
+  it('walks round the bed to the water bowl, laps with his mouth over it, and comes back to the mat', () => {
+    for (const [seed, dt] of [[1, 1 / 120], [2, 1 / 60], [3, 1 / 20]]) {
+      const { beh, phases, run, cmd, mouth } = rig(seed, dt);
+      assert.ok(beh.startActivity('drink'));
+      assert.ok(run(40, () => beh.activity === 'shed:drink'), phases.join());
+      let laps = 0;
+      let out = false;
+      let off = 0;
+      assert.ok(
+        run(14, () => {
+          const c = cmd();
+          if ((c.drinkWeight ?? 0) === 1 && (c.lap ?? 0) > 0) {
+            const m = mouth();
+            off = Math.max(off, Math.hypot(m.x - WATER_BOWL.x, m.z - WATER_BOWL.z));
+            assert.ok(m.y - FLOOR_Y > 0.03, `muzzle in the bowl, ${(m.y - FLOOR_Y).toFixed(3)}`);
+          }
+          const o = (c.lap ?? 0) > 0.5 && (c.drinkWeight ?? 0) > 0.9;
+          if (o && !out) laps++;
+          out = o;
+          return beh.activity !== 'shed:drink';
+        })
+      );
+      assert.ok(laps >= 8, `${laps} laps`);
+      assert.ok(off < 0.1, `mouth ${off.toFixed(3)} from the bowl`);
+      assert.ok(run(20, () => beh.activity === 'shed:rest'), phases.join());
+      assert.ok(Math.hypot(beh.position.x - DOOR_MAT.x, beh.position.z - DOOR_MAT.z) < 0.01);
+      assert.equal(phases.join(), 'go,climb,up,face,in,toBowl,drink,fromBowl,rest');
+    }
+  });
+
+  it('leaves the bowl for a thrown ball', () => {
+    for (const at of ['toBowl', 'drink', 'fromBowl']) {
+      const { beh, ball, run, time } = rig();
+      beh.startActivity('drink');
+      assert.ok(run(60, () => beh.activity === 'shed:' + at));
+      run(0.6);
+      ball.pos.set(2, 0.068, 6);
+      beh.onBallReleased(ball.pos);
+      const t0 = time();
+      assert.ok(run(12, () => beh.state === 'CHASING'), `${at}: ${beh.activity}`);
+      assert.ok(time() - t0 < 9, `${at}: took ${(time() - t0).toFixed(1)} s`);
+    }
+  });
+
+  it('stands in the doorway watching the rain, shakes off a drip, and backs in again', () => {
+    let drips = 0;
+    for (const seed of [1, 2, 3]) {
+      const { beh, phases, run, cmd } = rig(seed);
+      assert.ok(beh.startActivity('watch'));
+      beh.setRaining(true);
+      assert.ok(run(60, () => beh.activity === 'shed:watch'), `${beh.activity}: ${phases.join()}`);
+      assert.ok(beh.position.z > 1.5 && Math.cos(beh.yaw) > 0.8, `facing out from the doorway: ${beh.position.z}, ${beh.yaw}`);
+      let shook = false;
+      assert.ok(run(20, () => ((shook ||= (cmd().headShakeWeight ?? 0) > 0.5), beh.activity !== 'shed:watch')));
+      if (shook) drips++;
+      const yaw = beh.yaw;
+      assert.ok(run(6, () => beh.activity === 'shed:rest'), phases.join());
+      assert.ok(Math.abs(beh.yaw - yaw) < 0.2, 'backed in without turning');
+    }
+    assert.ok(drips >= 1);
   });
 });

@@ -1287,6 +1287,8 @@ async function boot(): Promise<void> {
   };
   dog.onGrowl = (mouth, dur) => sound.growl(mouth, dur);
   dog.onScratch = (head, dur) => sound.scratch(head, dur);
+  dog.onLap = (mouth) => sound.lap(mouth);
+  dog.onRoll = (body, dur) => sound.roll(body, dur);
   dog.onShake = (body) => {
     sound.shake(body, rain.coat);
     if (xmas.coat > 0.04) xmas.snowfall.spray(body, Math.round(15 + 85 * xmas.coat));
@@ -1793,7 +1795,7 @@ async function boot(): Promise<void> {
       },
       setDebugPose: (pose: Parameters<typeof dog.setDebugPose>[0], speed?: number, phase?: number) => dog.setDebugPose(pose, speed, phase),
       getDrawCalls: () => quality.stats.drawCalls,
-      /** Start an idle activity now ('wander' | 'nap' | 'zoomies' | 'snow' | 'shake'), or drop a leaf to chase. */
+      /** Start an idle activity now (see IdleActivityKind), or drop a leaf to chase. */
       startActivity: (kind: Parameters<typeof dog.startActivity>[0]) => dog.startActivity(kind),
       call: callTuck,
       /** Show an expression now: 'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'. */

@@ -343,6 +343,73 @@ describe('canine gait biomechanics and analytical IK', () => {
     assert.ok(avg(phases.brake) > avg(phases.cruise) + 0.02, `brake ${avg(phases.brake).toFixed(3)} vs cruise ${avg(phases.cruise).toFixed(3)}`);
   });
 
+  it('keeps the fore leg a near-straight strut through the stance, with no paw slipping, at every pace', () => {
+    for (const speed of [0.3, 0.6, 0.8, 1.5, 2.6, 4.0]) {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      const root = new THREE.Vector3(4, 0, 2);
+      gait.resetFeetToWorld(root, 0);
+      const dt = 1 / 120;
+      const p = [0, 1, 2].map(() => new THREE.Vector3());
+      let prev: THREE.Vector3[] | null = null;
+      let was: boolean[] = [];
+      let slip = 0;
+      let bent = Math.PI;
+      for (let i = 0; i < 600; i++) {
+        root.z += speed * dt;
+        const d = gait.update(dt, i * dt, root, 0, baseCmd({ speed }), skel);
+        if (i > 240) {
+          for (let c = 0; c < 4; c++) if (prev && d.groundedFeet[c] && was[c]) slip = Math.max(slip, d.footWorldPos[c].distanceTo(prev[c]));
+          if (d.groundedFeet[1] && speed < 0.85) {
+            [BONE.FL_SHOULDER, BONE.FL_ELBOW, BONE.FL_WRIST].forEach((b, k) => skel.getBoneWorldPos(b, p[k]));
+            bent = Math.min(bent, p[0].sub(p[1]).angleTo(p[2].sub(p[1])));
+          }
+        }
+        prev = d.footWorldPos.map((q) => q.clone());
+        was = [...d.groundedFeet];
+      }
+      assert.ok(slip < 5e-4, `${speed} m/s: a planted paw slid ${(slip * 1000).toFixed(2)} mm in a frame`);
+      assert.ok(bent > 1.75, `${speed} m/s: elbow buckled to ${((bent * 180) / Math.PI).toFixed(0)} deg in stance`);
+    }
+  });
+
+  it('rolls right over onto his back above the ground, and back onto his feet', () => {
+    for (const side of [1, -1]) {
+      const skel = createDogSkeleton();
+      const gait = createDogGaitEngine();
+      const root = new THREE.Vector3(2, 0, 5);
+      gait.resetFeetToWorld(root, 0.4);
+      const dt = 1 / 60;
+      const up = new THREE.Vector3();
+      const at = new THREE.Vector3();
+      let t = 0;
+      let still: number = 0;
+      const step = (secs: number, cmd: Partial<GaitCommand>): ReturnType<typeof gait.update> => {
+        let d!: ReturnType<typeof gait.update>;
+        for (let i = 0; i < secs * 60; i++) {
+          d = gait.update(dt, (t += dt), root, 0.4, baseCmd({ rollSide: side, ...cmd }), skel);
+          for (const m of skel.boneMatrices) assert.ok(m.elements.every(Number.isFinite));
+          // (bone centres: the trunk, legs and skull stay out of the ground all the way over)
+          for (let b = 0; b < BODY_BONES.length; b++) assert.ok(skel.getBoneWorldPos(b, at).y > (b >= BONE.TAIL0 && b <= BONE.TAIL3 ? -0.015 : 0), `bone ${b} at ${at.y.toFixed(3)}`);
+          still = d.groundedFeet.filter((g) => g).length;
+        }
+        return d;
+      };
+      step(2, { lieWeight: 1 });
+      step(1.5, { lieWeight: 1, rollWeight: 1 });
+      up.set(0, 1, 0).applyQuaternion(skel.worldQuat[BONE.THORAX]);
+      assert.ok(up.y < -0.95, `on his back: ${up.y.toFixed(2)}`);
+      assert.equal(still, 0, 'legs in the air');
+      assert.ok(gait.poseWeight > 0.9);
+      for (const paw of [BONE.FL_PAW, BONE.HR_PAW]) assert.ok(skel.getBoneWorldPos(paw, at).y > 0.1);
+      step(3, { lieWeight: 1, rollWeight: 1, wriggleWeight: 1 });
+      step(3, {});
+      up.set(0, 1, 0).applyQuaternion(skel.worldQuat[BONE.THORAX]);
+      assert.ok(up.y > 0.95, 'the right way up');
+      assert.equal(Number(still), 4, 'on his feet');
+    }
+  });
+
   it('remains strictly finite at dt=0.05 with extreme yaw reversal and gallop speed', () => {
     const skel = createDogSkeleton();
     const gait = createDogGaitEngine();
