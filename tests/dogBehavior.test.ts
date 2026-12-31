@@ -115,7 +115,7 @@ describe('stochastic fetch AI state machine', () => {
         }
         gait.update(dt, t, beh.position, beh.yaw, cmd, skel);
         t += dt;
-        if (free && ball.state === 'carried' && snap < 0) {
+        if (free && (ball.state as BallSnapshot['state']) === 'carried' && snap < 0) {
           // ball socket (model frame) vs the ball (world -> model frame)
           sock.set(...BALL_SOCKET).applyMatrix4(skel.worldMat[BONE.HEAD_ANCHOR]);
           const dx = ball.pos.x - beh.position.x;
@@ -241,7 +241,7 @@ describe('stochastic fetch AI state machine', () => {
         let caughtAt = -1;
         for (let i = 0; i < 60 * 6 && caughtAt < 0; i++) {
           step(1 + i / 60);
-          if (ball.state === 'carried') caughtAt = i / 60;
+          if ((ball.state as BallSnapshot['state']) === 'carried') caughtAt = i / 60;
         }
         assert.ok(caughtAt >= 0 && caughtAt < 4, `ball on step (${spot.x}, ${spot.z}) doors=${doors} seed ${seed}: caught at ${caughtAt.toFixed(2)} s (state ${beh.state})`);
         // ...and tears off into the yard from there, never through the shed wall
@@ -436,7 +436,7 @@ describe('stochastic fetch AI state machine', () => {
       beh.onBallDragCancelled();
       assert.equal(beh.state, 'RETURNING');
       let lastSpeed = 0;
-      for (let i = 0; i < 60 * 15 && beh.state !== 'IDLE_STOOP'; i++) {
+      for (let i = 0; i < 60 * 15 && String(beh.state) !== 'IDLE_STOOP'; i++) {
         if (jumpRemain > 0) {
           jumpRemain = Math.max(0, jumpRemain - 1 / 60);
           if (jumpRemain === 0) beh.position.copy(jumpTarget);
@@ -582,15 +582,15 @@ describe('stochastic fetch AI state machine', () => {
     const offer = { x: 0.4, z: 6.2 };
     const beh = createDogBehavior(makeRng(11), { selfFetchAfter: 3, offerSpot: () => offer });
     const ball: BallSnapshot = { state: 'free', pos: new THREE.Vector3(-3.2, 0.068, 4.6), vel: new THREE.Vector3() };
-    let droppedAt: THREE.Vector3 | null = null;
-    const r = run(beh, ball, cam, 40, 0, { onDrop: (p) => (droppedAt = p.clone()), until: () => beh.state === 'BEGGING' });
+    const drop = { pos: null as THREE.Vector3 | null };
+    const r = run(beh, ball, cam, 40, 0, { onDrop: (p) => (drop.pos = p.clone()), until: () => beh.state === 'BEGGING' });
     assert.deepEqual(
       r.states.filter((s) => s !== 'LEAP_OFF_STOOP'),
       ['IDLE_STOOP', 'CHASING', 'DROP_BALL', 'BEGGING'],
       r.states.join(' > ')
     );
-    assert.ok(droppedAt, 'ball dropped');
-    assert.ok(Math.hypot(droppedAt!.x - offer.x, droppedAt!.z - offer.z) < 0.7, `dropped ${droppedAt!.x},${droppedAt!.z}`);
+    assert.ok(drop.pos, 'ball dropped');
+    assert.ok(Math.hypot(drop.pos.x - offer.x, drop.pos.z - offer.z) < 0.7, `dropped ${drop.pos.x},${drop.pos.z}`);
     // Settles into a sit facing the camera
     const r2 = run(beh, ball, cam, 3, r.t);
     assert.equal(beh.state, 'BEGGING');
@@ -654,7 +654,7 @@ describe('stochastic fetch AI state machine', () => {
       assert.equal(bad, '', `seed ${seed}: ${bad}`);
       assert.ok(seen.size >= 1, `seed ${seed}: did nothing (${r.states.join(' > ')})`);
       // Every outing ends back at rest on the step (the last may still be going on)
-      const outings = r.states.filter((st, i) => i > 0 && r.states[i - 1] === 'IDLE_STOOP').length;
+      const outings = r.states.filter((_st, i) => i > 0 && r.states[i - 1] === 'IDLE_STOOP').length;
       const homecomings = r.states.filter((st, i) => st === 'IDLE_STOOP' && i > 0).length;
       assert.ok(outings >= 2 && homecomings >= outings - 1, `seed ${seed}: ${r.states.join(' > ')}`);
       // and turning them off brings it home

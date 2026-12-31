@@ -81,7 +81,7 @@ describe('Peeking round the doorframe', () => {
           if (Math.abs(cmd.headTilt ?? 0) > 0.05) tilted = true;
           if ((cmd.stalkWeight ?? 0) > 0.2) leaned = true;
           if ((cmd.earPerk ?? 0) > 0.8) perked = true;
-          if (cmd.sniffWeight > 0.3) sniffed = true;
+          if ((cmd.sniffWeight ?? 0) > 0.3) sniffed = true;
         }
         return beh.state === 'IDLE_STOOP';
       }),

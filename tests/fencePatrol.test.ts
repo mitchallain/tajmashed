@@ -117,8 +117,8 @@ describe('Sniffing along the fence', () => {
             reachedFence = true;
             stretchesSeen.add(beh.position.x > 0 ? 'back-right' : 'back-left');
           }
-          if (act === 'fence:patrol' && cmd.sniffWeight > 0.7 && cmd.speed > 0.1) sawPatrolNoseDown = true;
-          if (act === 'fence:sniff' && cmd.sniffWeight > 0.9 && cmd.sniffing) sawSniffBurst = true;
+          if (act === 'fence:patrol' && (cmd.sniffWeight ?? 0) > 0.7 && cmd.speed > 0.1) sawPatrolNoseDown = true;
+          if (act === 'fence:sniff' && (cmd.sniffWeight ?? 0) > 0.9 && cmd.sniffing) sawSniffBurst = true;
           return beh.state === 'IDLE_STOOP';
         }),
         `seed ${seed} did not finish fence patrol (stuck in ${beh.state} / ${beh.activity})`
