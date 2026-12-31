@@ -3,6 +3,38 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Session 55 — 2026-12-30 — cleanups, visual polish, and parallel/cached fur bake
+
+**Note:** `HANDOFF.md` was retired in `9ec856d` in favour of `AGENTS.md` (repo invariants and dev guide),
+`README.md` (controls and layout), and `TODO.md` (living backlog).
+
+**Commits (`0bf1e18..082c52f`, pushed to `master`, no deploy):**
+- `9ec856d` docs: replace `HANDOFF.md` with `AGENTS.md`, `README.md`, and `LOOP.md`.
+- `67a572e` fix: consolidate duplicated shed/step/liriope dimensions into `SHED` / `LIRIOPE_CLUMPS`
+  (`src/scene/dimensions.ts`); FOV-aware world-pixel plane/depth tolerances + symmetric plane check +
+  `depthPhi: 0.028` for half-res telephoto GTAO (`src/quality.ts`); near-black diffuse float glass
+  (`color: 0x05080b`, `opacity: 0.52`, `specularIntensity: 0.45` in `src/scene/shed.ts`);
+  `INDOOR_SKY_DOORS_CLOSED: 0.16`, closed-door `-Z` room-return bounce for recessed inner door leaves,
+  and warm upward gable daylight behind the transom (`src/scene/interiorLightMask.ts`); snow coat
+  `COAT_FILL: 45 → 20` (`src/scene/snowCoat.ts`); mobile `.compact .quality-panel` z-index (`src/style.css`).
+- `3f64709` chore: add `@types/node`, include `"tests"` in `tsconfig.json`, and fix test narrowing checks.
+- `082c52f` perf: remove dead `MC_NARROW_BAND` branch and wasted fur attribute bake in `polygonizePlain`;
+  split `body` marching cubes across 2–3 parallel z-slab workers alongside `head + ears` and cache prod
+  bakes in IndexedDB (`tajmashed.dogFur.v1`) keyed by `__DOG_FUR_HASH__` (`src/scene/dogFurMesh.ts`,
+  `src/scene/dog.ts`, `src/scene/dogFur.worker.ts`, `vite.config.ts`, `tests/dogFurMesh.test.ts`).
+
+**Verified:** 231/231 tests, strict `tsc` across `src/` and `tests/`, clean `npm run build` and
+`git diff --check`. Headless Chrome prod (`vite preview`): cold boot 2,929 ms → 1,967 ms, warm IDB
+cache hit ~1,260–1,315 ms, exact `11,764` body triangles, 0 console errors; visual checks on front
+facade, transom close-up, closed/open interior, night facade, telephoto half-vs-full GTAO diffs, and
+Tuck close-up.
+
+**Next (from `TODO.md`):**
+- User review of automatic shed pacing, fence sniffing patrols, doorframe peeking, jump-snap / tug-of-war
+  feel + audio, and real-phone mobile test.
+- Optional UX/behaviour polish: keyboard petting equivalent, idle/nap timing tuning, optional trample
+  trail visibility, puddle reflections of the shed, Christmas plaid scarf / lit tree.
+
 ### Loop 3, session 13/20 (session 53) — 2026-12-29 — Tuck uses the shed by himself
 
 **Loop goal (`LOOP.md`):** work through `TODO.md` in any sensible order; commit **and push to

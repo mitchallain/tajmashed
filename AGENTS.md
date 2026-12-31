@@ -7,8 +7,8 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 ## Development & Verification
 
 - **Checks:** run from repo root (use `nix develop` if tools are missing):
-  - `npm test` (228+ Node tests in `tests/*.test.ts`)
-  - `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`
+  - `npm test` (231+ Node tests in `tests/*.test.ts`)
+  - `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` (checks both `src/` and `tests/`)
   - `npm run build`
   - `git diff --check`
 - **Deployments:** `npm run deploy` (`scripts/deploy-pages.sh`) force-pushes `gh-pages`. Never deploy
@@ -97,6 +97,11 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 ### Dog, Ball, Doors & Tests (`src/scene/dog*.ts`, `src/scene/yard.ts`, `tests/`)
 - `vFurRest` stays unskinned so fur patterns never swim; every skinned shadow caster carries a skinned
   `customDepthMaterial`.
+- **Fur bake workers & cache (`src/scene/dogFurMesh.ts`, `vite.config.ts`):** on cold boot, `body`
+  marching cubes splits across 2–3 parallel z-slab workers alongside `head + ears`; in prod builds,
+  baked buffers are cached in IndexedDB (`tajmashed.dogFur.v1`) keyed by `__DOG_FUR_HASH__` (SHA-256
+  of `dog.ts`, `dogFurMesh.ts`, `dogSkeleton.ts`, `noise.ts`, `mathUtil.ts`). If a new module affects
+  dog SDF/fur baking, add it to `computeDogFurHash()` in `vite.config.ts`.
 - Keep `tests/dogSkeleton.test.ts` carry-fit invariants green (`BALL_SOCKET`, `NOSE_CENTER`,
   `EYE_CENTER`, `MOUTH_SLIT_Y`) whenever head landmarks change.
 - `behavior.update` takes `gait.poseWeight` as its 7th argument so Tuck stands up before turning/walking.

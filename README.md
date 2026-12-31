@@ -83,7 +83,7 @@ npm run deploy
   `rainShader.ts`, `rainUniforms.ts`, `rainfall.ts`, `rainGlass.ts`, `canopyDrips.ts`, `wetCoat.ts`,
   `snowShader.ts`, `snowUniforms.ts`, `snowfall.ts`, `snowCoat.ts`, `breath.ts`, `breathPuffs.ts`,
   `xmasLights.ts`, `xmasDecor.ts`, `santaHat.ts`.
-- **Dog & Fetch:** `src/scene/dog.ts`, `dogFur.worker.ts`, `dogHair.ts`, `dogSkeleton.ts`,
+- **Dog & Fetch:** `src/scene/dog.ts`, `dogFur.worker.ts`, `dogFurMesh.ts`, `dogHair.ts`, `dogSkeleton.ts`,
   `dogGait.ts`, `dogBehavior.ts`, `ball.ts`, `mathUtil.ts` — detailed architecture in
   [docs/ball-fetch-and-gaits.md](docs/ball-fetch-and-gaits.md).
 - **Audio:** `src/audio/soundscape.ts`, `acoustics.ts`, `wind.ts`, `thunder.ts`, `vocalClips.ts`,
