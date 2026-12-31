@@ -41,6 +41,7 @@
 
 import * as THREE from 'three';
 import type { BallState } from './ball.ts';
+import type { Bird } from './birds.ts';
 import type { Flyer } from './butterflyFlight.ts';
 import type { GaitCommand, JumpSpec } from './dogGait.ts';
 import { SHED } from './dimensions.ts';
@@ -124,6 +125,7 @@ export interface DogBehaviorOptions {
   idleAfter?: readonly [number, number];
   /** Live flight slots to watch when sitting quietly (idle activities + expressions). */
   butterflies?: readonly Flyer[];
+  bird?: Bird;
   /** A sunny spot to nap in (in view of the camera), or null to nap by the steps. */
   napSpot?: (dogPos: THREE.Vector3) => XZ | null;
   /**
@@ -519,8 +521,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
   let flickIn = 4;
   let flickT = -1;
   let flickEar = 0;
-  let butterfly: Flyer | null = null;
-  let butterflySince = -Infinity;
+  let flyer: Flyer | Bird | null = null;
+  let flyerSince = -Infinity;
   // Sitting at rest: now and then an ear-scratch, a sniff of the breeze, or a yawn
   type RestAct = 'scratch' | 'scent' | 'yawn';
   let restAct: RestAct | null = null;
@@ -659,8 +661,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
       fenceListen = 0;
     }
     restAct = null;
-    butterfly = null;
-    butterflySince = -Infinity;
+    flyer = null;
+    flyerSince = -Infinity;
     listenT = -1;
     preyT = -1;
     twitchT = -1;
@@ -1277,7 +1279,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
 
   // Follow one fluttering across the lawn, not whichever happens to be closest each frame.
   // Keep it in sight a little farther and wider than we'd first notice it (head yaw limit 1.15 rad).
-  const butterflyRange = (f: Flyer, following: boolean): number => {
+  const flyerRange = (f: Flyer | Bird, following: boolean): number => {
     if (f.state !== 'fly' || f.scale < 0.5) return Infinity;
     const dx = f.at.x - position.x;
     const dz = f.at.z - position.z;
@@ -1288,22 +1290,26 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     return Math.hypot(flat, f.at.y - (position.y + 0.4));
   };
 
-  const watchButterfly = (): void => {
-    const age = stateTime - butterflySince;
-    if (butterfly && (age >= 4 || butterflyRange(butterfly, true) > 3.8)) butterfly = null;
-    if (!butterfly && age >= 9 && opts.butterflies) {
-      let nearest = 3;
-      for (const f of opts.butterflies) {
-        const d = butterflyRange(f, false);
-        if (d < nearest) {
-          butterfly = f;
-          butterflySince = stateTime;
-          nearest = d;
+  const watchFlyer = (): void => {
+    const age = stateTime - flyerSince;
+    if (flyer && (age >= 4 || flyerRange(flyer, true) > (flyer === opts.bird ? 6.5 : 3.8))) flyer = null;
+    if (!flyer && age >= 9) {
+      // The red flash of a cardinal catches his eye from farther across the lawn.
+      if (opts.bird && flyerRange(opts.bird, false) < 5.5) flyer = opts.bird;
+      else if (opts.butterflies) {
+        let nearest = 3;
+        for (const f of opts.butterflies) {
+          const d = flyerRange(f, false);
+          if (d < nearest) {
+            flyer = f;
+            nearest = d;
+          }
         }
       }
+      if (flyer) flyerSince = stateTime;
     }
-    if (butterfly) {
-      cmd.headLookWorld = look.copy(butterfly.at);
+    if (flyer) {
+      cmd.headLookWorld = look.copy(flyer.at);
       cmd.earPerk = 0.8;
     }
   };
@@ -1541,7 +1547,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
     get expression() {
       if (barkT >= 0 && !barkMuffled) return 'bark';
       if (restAct) return restAct;
-      if (butterfly) return 'butterfly';
+      if (flyer) return flyer === opts.bird ? 'bird' : 'butterfly';
       if (preyT >= 0) return 'preyShake';
       if (listenT >= 0) return 'listen';
       if (twitchT >= 0) return 'twitch';
@@ -2069,8 +2075,8 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
                 applyRestAct(0);
               }
             }
-            if (calm && !restAct && !raining && !snowing && barkT < 0 && barkLeft <= 0) watchButterfly();
-            else butterfly = null;
+            if (calm && !restAct && !raining && !snowing && barkT < 0 && barkLeft <= 0) watchFlyer();
+            else flyer = null;
           }
           break;
         }
@@ -3478,7 +3484,7 @@ export function createDogBehavior(rng: () => number = Math.random, opts: DogBeha
         if (happyTimer > 0) back = Math.max(back, 0.55);
         if (state === 'ZOOMIES' || state === 'RETURNING') back = Math.max(back, 0.45 * smoothstep(2, 4, speed));
         let relax = cmd.earRelax ?? 0;
-        if (state === 'IDLE_STOOP' && sitting && excitement < 0.35 && !petting && !butterfly) relax = Math.max(relax, 0.3);
+        if (state === 'IDLE_STOOP' && sitting && excitement < 0.35 && !petting && !flyer) relax = Math.max(relax, 0.3);
         cmd.earPerk = Math.max(perk, Math.min(1, Math.abs(tiltS) * 2.2));
         cmd.earBack = back;
         cmd.earRelax = relax;

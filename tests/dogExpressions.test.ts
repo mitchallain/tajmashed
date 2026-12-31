@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createDogBehavior, type BallSnapshot, type BehaviorCallbacks, type DogBehaviorOptions } from '../src/scene/dogBehavior.ts';
 import { createDogGaitEngine, type GaitCommand, type JumpSpec } from '../src/scene/dogGait.ts';
 import { createDogSkeleton } from '../src/scene/dogSkeleton.ts';
+import { createBirds } from '../src/scene/birds.ts';
 import { createButterflies } from '../src/scene/butterflies.ts';
 import { createButterflyFlight } from '../src/scene/butterflyFlight.ts';
 
@@ -46,6 +47,32 @@ function rig(opts: DogBehaviorOptions = {}, seed = 11) {
   };
   return { beh, gait, skel, ball, log, step, get t() { return t; }, get cmd() { return last!; }, get diag() { return diag!; } };
 }
+
+describe('Watching a cardinal', () => {
+  it('tracks the first pass while seated but immediately yields to fetch', () => {
+    const birds = createBirds();
+    const r = rig({ idleAfter: [100, 100], bird: birds.bird });
+    const sky = { season: 'winter' as const, sunny: 1, threats: [{ ...r.beh.position, r: 0.75 }, { ...r.ball.pos, r: 0.3 }] };
+    let watched = 0;
+    for (let i = 0; i < 6 * 60 && watched < 24; i++) {
+      birds.update(DT, sky);
+      r.step();
+      if (r.beh.expression !== 'bird') continue;
+      assert.ok(r.cmd.headLookWorld!.equals(birds.bird.at));
+      assert.ok(r.cmd.earPerk! > 0.5 && !r.cmd.earRelax);
+      assert.equal(r.cmd.sitWeight, 1);
+      assert.equal(r.cmd.speed, 0);
+      watched++;
+    }
+    assert.equal(watched, 24);
+    r.ball.state = 'dragging';
+    r.beh.onBallDragStart(r.ball.pos);
+    r.step();
+    assert.equal(r.beh.state, 'ANTICIPATING');
+    assert.notEqual(r.beh.expression, 'bird');
+    assert.ok(!r.cmd.headLookWorld?.equals(birds.bird.at));
+  });
+});
 
 describe('Watching a butterfly', () => {
   function seated() {

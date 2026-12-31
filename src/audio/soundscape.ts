@@ -36,6 +36,8 @@ export interface SoundFrame {
   elapsed: number;
   /** Birdsong level 0..1 (daylight). */
   day: number;
+  /** The nearby cardinal sings from the fence when perched, otherwise from the oak. */
+  cardinalPerch: THREE.Vector3 | null;
   /** Cricket level 0..1 (darkness). */
   night: number;
   /** Eased door swing 0..1. */
@@ -130,8 +132,9 @@ const YARD_WET = 0.3;
 const DOOR_POS: [number, number, number] = [SHED.door.centerX, 1.1, SHED.halfD + 0.05];
 
 /** Perches in the yard's trees (see environment.ts): live oak, right tree, pecan, camellia, far line. */
+const CARDINAL: Bird = { pos: [-7.2, 6.6, -3.6], species: 'cardinal', level: 1, nextAt: 1.5 };
 const BIRDS: Bird[] = [
-  { pos: [-7.2, 6.6, -3.6], species: 'cardinal', level: 1, nextAt: 1.5 },
+  CARDINAL,
   { pos: [7.6, 6.2, -3.2], species: 'wren', level: 1, nextAt: 4 },
   { pos: [0.8, 7.5, -5.5], species: 'chickadee', level: 0.8, nextAt: 7 },
   { pos: [-6.6, 3.0, 11.6], species: 'titmouse', level: 0.85, nextAt: 10 },
@@ -235,6 +238,7 @@ export function createSoundscape(): Soundscape {
   let dripAt = 0;
   /** When the next roll of thunder starts (0: not raining). */
   let thunderAt = 0;
+  let wasPerched = false;
 
   const rand = (a: number, b: number): number => a + Math.random() * (b - a);
 
@@ -245,6 +249,11 @@ export function createSoundscape(): Soundscape {
     p.refDistance = ref;
     p.maxDistance = 80;
     p.rolloffFactor = 1;
+    positionPanner(p, x, y, z);
+    return p;
+  }
+
+  function positionPanner(p: PannerNode, x: number, y: number, z: number): void {
     if (p.positionX) {
       p.positionX.value = x;
       p.positionY.value = y;
@@ -252,7 +261,6 @@ export function createSoundscape(): Soundscape {
     } else {
       p.setPosition(x, y, z);
     }
-    return p;
   }
 
   function noiseSource(loop = false): AudioBufferSourceNode {
@@ -897,8 +905,16 @@ export function createSoundscape(): Soundscape {
 
       // Birds by day (a few, in the snow; none in the rain)
       birdBus.gain.setTargetAtTime(f.day * (1 - 0.6 * snow) * (1 - 0.92 * rain), now, 0.5);
+      // Bring the next phrase forward on landing; never move a call already in progress.
+      const perch = f.cardinalPerch;
+      if (perch && !wasPerched) CARDINAL.nextAt = Math.min(CARDINAL.nextAt, now + 2.5);
+      wasPerched = !!perch;
       for (const b of BIRDS) {
         if (now < b.nextAt - 0.1) continue;
+        if (b === CARDINAL) {
+          if (perch) positionPanner(b.panner!, perch.x, perch.y + 0.12, perch.z);
+          else positionPanner(b.panner!, ...b.pos);
+        }
         const start = Math.max(now + 0.05, b.nextAt);
         const len = f.day > 0.08 ? sing(b, start) : 0;
         b.nextAt = start + len + rand(4, 14) / Math.max(0.3, f.day);

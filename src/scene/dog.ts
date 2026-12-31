@@ -50,6 +50,7 @@ import {
 } from './dogBehavior';
 import type { XZ } from './yard';
 import type { BallBlocker } from './ball';
+import type { Bird } from './birds';
 import type { Flyer } from './butterflyFlight';
 import { getYardSurface, inDoorSweep as pointInDoorSweep } from './yard';
 
@@ -2810,7 +2811,8 @@ function bakeTaskInWorker(task: DogFurTask): Promise<Partial<DogFurBake>> {
  */
 export async function createDog(
   fur: Promise<DogFurBake> | DogFurBake = bakeDogFur() as DogFurBake,
-  butterflies?: readonly Flyer[]
+  butterflies?: readonly Flyer[],
+  bird?: Bird
 ): Promise<DogController> {
   const root = new THREE.Group();
   root.name = 'CorgiTerrierPup';
@@ -2825,6 +2827,7 @@ export async function createDog(
     offerSpot: (p) => offerProvider?.(p) ?? null,
     idleAfter: IDLE_AFTER,
     butterflies,
+    bird,
     napSpot: (p) => napProvider?.(p) ?? null,
     preferFence: () => preferFenceFn?.() ?? false,
     expressive: true,

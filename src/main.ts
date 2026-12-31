@@ -13,9 +13,11 @@ import { shaftStrength } from './lightShafts';
 import { createDustMotes } from './scene/dustMotes';
 import { createFireflies } from './scene/fireflies';
 import { createButterflies } from './scene/butterflies';
+import { createBirds } from './scene/birds';
 import { enableSnowPrints, excludeFromSnow, installSnowShader, markSnowCoat, snowState } from './scene/snowShader';
 import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
+import { createPuddleReflection } from './scene/puddleReflection';
 import { isSeason, nextSeason, type Season } from './scene/season';
 import { coatState, enablePools, enablePuddles, excludeFromRain, installRainShader, markSoftWet, markWetCoat, rainState } from './scene/rainShader';
 import { VISIBLE_YARD_BOUNDS, getPawSurface, getYardSurface, resolveYardCollision, sampleVisibleYardPoint, type XZ } from './scene/yard';
@@ -181,6 +183,10 @@ async function boot(): Promise<void> {
   excludeFromSnow(butterflies.group);
   excludeFromRain(butterflies.group);
   scene.add(butterflies.group);
+  const birds = createBirds();
+  excludeFromSnow(birds.group);
+  excludeFromRain(birds.group);
+  scene.add(birds.group);
   const dustMotes = createDustMotes(lighting.sunLight);
   scene.add(dustMotes.points);
 
@@ -210,10 +216,12 @@ async function boot(): Promise<void> {
     enablePools(m);
   }
 
+  const puddleReflection = createPuddleReflection(scene, shed.group, [...shed.snowPrintMaterials, ...environment.snowPrintMaterials]);
+
   // While the fur worker finishes: compile the shed/yard shaders and upload their textures
   await loader.step(0.62, 'Grooming the pup');
   const [fur] = await Promise.all([dogFur, warmUp(renderer, scene, camera)]);
-  const dog = await createDog(fur, butterflies.flight.flyers);
+  const dog = await createDog(fur, butterflies.flight.flyers, birds.bird);
   scene.add(dog.group);
   excludeFromSnow(dog.group);
   // Rain mode: the pup has a coat that gets wet instead (the fur, the tufts and the harness)
@@ -1214,10 +1222,10 @@ async function boot(): Promise<void> {
   });
 
   // Dog <-> ball frame sync
-  // The butterflies keep off these
+  // Butterflies and the cardinal steer clear of these.
   const pupThreat = { x: 0, z: 0, r: 0.75 };
   const ballThreat = { x: 0, z: 0, r: 0.3 };
-  const butterflySky = { sunny: 0, season: environment.season, threats: [pupThreat, ballThreat] };
+  const flightSky = { sunny: 0, season: environment.season, threats: [pupThreat, ballThreat] };
   const ballSnapshot = {
     state: ball.state,
     pos: ball.position,
@@ -1470,7 +1478,9 @@ async function boot(): Promise<void> {
   // (Christmas mode's pieces are hidden while it's off, and hidden objects aren't compiled)
   const unprewarm = xmas.prewarm();
   const unprewarmRain = rain.prewarm();
+  birds.group.visible = true;
   await compileForComposer(renderer, scene, camera);
+  birds.group.visible = false;
   unprewarmRain();
   unprewarm();
   console.debug(`[tajmashed] shaders compiled in ${(performance.now() - compileStart).toFixed(0)} ms`);
@@ -1511,6 +1521,7 @@ async function boot(): Promise<void> {
     camera,
     elapsed: 0,
     day: 1,
+    cardinalPerch: null as THREE.Vector3 | null,
     night: 0,
     doorSwing: 0,
     dogHead: new THREE.Vector3(),
@@ -1658,13 +1669,17 @@ async function boot(): Promise<void> {
     setSnowmanBlocker(xmas.decor.snowman, xmas.state.decor);
     // Rain mode: the sky, the rain, the wet yard and the wet pup
     rain.update(dt, elapsed, camera, soffitLevel);
-    butterflySky.sunny = (1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.34, 0.5)) * (1 - Math.max(xmas.state.weather, xmas.cover)) * (1 - rain.weather);
-    butterflySky.season = environment.season;
+    const clearSky = (1 - Math.max(xmas.state.weather, xmas.cover)) * (1 - rain.weather);
+    flightSky.season = environment.season;
     pupThreat.x = dog.group.position.x;
     pupThreat.z = dog.group.position.z;
     ballThreat.x = ball.position.x;
     ballThreat.z = ball.position.z;
-    butterflies.update(dt, butterflySky);
+    flightSky.sunny = clearSky * (1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.34, 0.5));
+    butterflies.update(dt, flightSky);
+    // The cardinal still visits in the golden hour after the butterflies have gone.
+    flightSky.sunny = clearSky * (1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.74));
+    birds.update(dt, flightSky);
     // Interactive grass: the pup's paws (and naps) press the lawn down (in snow: footprints)
     grassDt = dt;
     dog.forEachGroundContact(stampGrass, xmas.printing);
@@ -1683,6 +1698,7 @@ async function boot(): Promise<void> {
       sound.setRain(rain.fall, rain.drip);
       soundFrame.elapsed = elapsed;
       soundFrame.day = 1 - THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.74);
+      soundFrame.cardinalPerch = birds.bird.state === 'perch' ? birds.bird.at : null;
       soundFrame.night = THREE.MathUtils.smoothstep(currentTimeVal, 0.6, 0.85);
       soundFrame.doorSwing = shed.doorSwing;
       dog.getHeadPosition(soundFrame.dogHead);
@@ -1707,7 +1723,9 @@ async function boot(): Promise<void> {
       // Paused and at rest, photo mode refines the picture instead
       if (!photo.paused) refiner.stop();
       // Include every state that can change the picture while paused, or refined stills won't restart.
-      const scenery = `${currentTimeVal} ${firefliesFade} ${soffitLevel} ${shed.doorSwing}`;
+      const shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows}`;
+      puddleReflection.update(renderer, camera.position, shedView, rainState);
+      const scenery = `${shedView} ${firefliesFade} ${rainState[0]} ${rainState[1]}`;
       if (!photo.paused || !refiner.update(wallDt, scenery)) quality.render(dt, frameMs);
       photo.setRefined(refiner.progress);
     }
@@ -1806,6 +1824,7 @@ async function boot(): Promise<void> {
         sound,
         fireflies,
         butterflies,
+        birds,
         dustMotes,
         xmas,
         snowState,
