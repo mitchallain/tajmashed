@@ -3,6 +3,28 @@
 Moved out of `HANDOFF.md` unedited (newest first). "Next" lists here are superseded, and "session N below"
 or "§N" means this file or the matching section of `HANDOFF.md`.
 
+### Session 57 — 2026-12-31 — Tuck's rig and gait, and four new behaviours
+
+Session 56's work was committed and pushed (`0677477`, `dac1e47`). This session's work was reviewed by
+the user ("all looks good"), then committed and pushed to `master`. **Not deployed:** the live site is still
+`befabdd`, without the cardinals, puddle reflections, new rig or new behaviours. Do not deploy without approval.
+
+**Rig and gait:** 27 bones (two shoulder blades), new limb landmarks, leg SDFs and skin weights, pantograph hind
+leg, girdle yaw / roll, spine curve in turns, neck reach, quicker trot cadence. See "Dog rig" and "Gait engine"
+in `docs/ball-fetch-and-gaits.md`. **Behaviours:** drink, roll, stretch, watch (same doc). The seated ear-scratch
+already existed; with the new rig the paw reaches the ear.
+
+**Measured** (treadmill-style sweep, 0.3–4.1 m/s): no slip running straight, at most 1.1 mm in a frame on a 1.2 rad/s
+curve at 1 m/s. Tightest elbow angle at a trot (1.5 m/s) 67 deg, was 51. Trot airborne share at 1.5 m/s 29 %, was 25 %.
+Gait engine 7.1 µs a frame, was 6.5. Coming out of a pivot a planted fore paw can still peel up ~1.5 cm for a few frames.
+
+**Verified:** 248 tests, strict TypeScript, production build. Looked at in headless Chrome: every pose and gait in
+`doglab.html`, and live walk, run, lunge, roll, drink and doorway shots. The user approved the result. Not
+confirmed specifically: the lapping and rolling sounds by ear, and a real phone.
+
+**Next:** ask whether to deploy. Then the open items in `TODO.md` (sounds by ear, a real phone, the cardinals and
+puddles at dusk). Possible polish: the paw peel after a pivot, slip on tight curves near 1 m/s.
+
 ### Session 56 — 2026-12-31 — Pages deploy, northern cardinals and puddle reflections
 
 At the user's request we deployed `befabdd` **before** adding the birds and reflections. Remote `gh-pages` is `b80cef3` (verified

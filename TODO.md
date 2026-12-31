@@ -1,6 +1,8 @@
 ## Open Polish & Backlog
 
 ### Review & Polish
+- [ ] Deploy to Pages when approved: the live site predates the cardinals, puddle reflections, Tuck's new rig and the new behaviours
+- [ ] Listen to the lapping and rolling sounds (`__tj.fetch.startActivity('drink' | 'roll')` with `?debug`)
 - [ ] Review the cardinals' flight, Tuck's gaze and the perched call by ear; check puddle reflections in motion at dusk (local preview URLs in [session 56](docs/handoff-archive.md#session-56--2026-12-31--pages-deploy-northern-cardinals-and-puddle-reflections))
 - [ ] User review of automatic shed pacing, fence sniffing patrols, doorframe peeking, and jump-snap / tug-of-war feel + growl/clack audio by ear
 - [ ] Test on a real phone (mobile UI & performance)
@@ -10,6 +12,8 @@
 
 ## Closed Todos
 
+- [x] Tuck's rig (reviewed): shoulder blades, real joint angles, linked stifle and hock, thigh and shoulder muscle that moves with the leg, girdle motion, spine curving into turns, ears that hang
+- [x] Drinking from the water bowl, rolling in the grass (belly rubs welcome), a two-part stretch after sleep, watching the rain from the doorway
 - [x] Northern cardinals: low flights across the yard, perching and singing on the cedar fence, Tuck watching, and takeoff when he or the ball gets close
 - [x] Puddle reflections of the shed and its lights, distorted by raindrop rings on the lawn and brick apron
 

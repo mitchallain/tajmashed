@@ -188,11 +188,19 @@ only bring him out (he turns on the mat, never on the sill), then take effect. `
 
 ## Dog rig
 
-- Standing rest pose (withers ~0.245 m), separated limbs for clean armpits/groin. 25 body bones:
-  pelvis, lumbar, thorax, neck, head anchor, tail0–3, four 4-bone legs; head + jaw as a 2-bone
+- Standing rest pose (withers ~0.245 m), separated limbs for clean armpits/groin. 27 body bones:
+  pelvis, lumbar, thorax, neck, head anchor, tail0–3, four 4-bone legs, two shoulder blades (ids 25–26,
+  parents of the fore limbs, so `UPDATE_ORDER` visits them before the legs); head + jaw as a 2-bone
   skinned head mesh. Tail and harness straps are folded into single skinned draws.
 - Analytic 4-weight skinning from bone capsules with region affinity (legs never pull across,
-  harness only thorax + neck, tufts weighted at their root).
+  tufts weighted at their root). The thigh and shoulder muscle over the trunk moves with the femur /
+  scapula + humerus (`thighZone`, `shoulderZone`). `mask: 'harness'` is the coat's own weighting minus
+  the free legs, so straps never sink into a moving shoulder; `mask: 'coat'` leaves the sliding muscle
+  out and is what the saddle markings and strap layout are baked with.
+- **Limbs:** the point of the shoulder sits forward, the elbow back under the withers, the forearm
+  vertical; stifle forward, hock back, metatarsus upright. `aimScapula` turns the blade with its paw
+  (60 % of the limb's swing, −0.5…+0.36 rad; it gives some back at full forward reach so the paw stays
+  down), and `hindDistalDir` treats thigh + metatarsus as one rigid link, so stifle and hock fold together.
 - Skinning is injected into skin, fur-shell, tuft, harness and depth materials. **`vFurRest` stays
   the unskinned rest position** so the Worley fur pattern never swims. Every skinned caster has a
   skinned `customDepthMaterial`. GTAO's normal pre-pass draws the scene with one override
@@ -235,16 +243,16 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
 
 | Gait | m/s | Stride Hz | Footfalls (LH, LF, RH, RF) | Duty β (table) |
 |------|-----|-----------|----------------------------|----------------|
-| Walk | 0.15–0.85 | 1.7–2.3 | 0, .25, .5, .75 (4-beat lateral) | 0.68 → 0.56 |
-| Trot | 0.85–2.15 | 2.3–3.3 | 0, .5, .5, 0 (diagonal) | 0.54 → 0.38 |
-| Canter | 2.15–3.05 | 3.3–3.9 | right lead 0, .28, .28, .58 | 0.38 → 0.30 |
-| Rotary gallop | 3.05–4.70 | 3.9–4.8 | right lead 0, .62, .14, .48 | 0.30 → 0.21 |
+| Walk | 0.15–0.85 | 1.7–2.5 | 0, .25, .5, .75 (4-beat lateral) | 0.68 → 0.57 |
+| Trot | 0.85–2.15 | 2.5–3.6 | 0, .5, .5, 0 (diagonal) | 0.55 → 0.40 |
+| Canter | 2.15–3.05 | 3.6–4.0 | right lead 0, .28, .28, .58 | 0.40 → 0.31 |
+| Rotary gallop | 3.05–4.70 | 4.0–4.8 | right lead 0, .62, .14, .48 | 0.31 → 0.22 |
 
 - Inside-lead switching on curves; ±4% per-stride jitter.
-- **Effective duty factor = min(β, stance sweep · f / v)** with stance sweeps fore 0.19 m / hind
-  0.178 m: the table's speeds imply ~0.28 m sweeps for 0.19 m legs, which would force foot
+- **Effective duty factor = min(β, stance sweep · f / v)** with stance sweeps of
+  0.195 m: the table's speeds imply ~0.28 m sweeps for 0.19 m legs, which would force foot
   sliding. Consequence: canter/gallop show more airborne time than the table. Hind stride spots
-  sit 3.6 cm behind the standing spots, so the hind paws push off well behind the hip. A trailing
+  sit 2 cm (fore: 0.8 cm) behind the standing spots, so the hind paws push off well behind the hip. A trailing
   planted paw lifts when it leaves the leg's reach **or** reaches the slip clamp's radius (fore
   0.12 m / hind 0.13 m from its stride spot): otherwise a paw that is the only one down (gallop)
   was dragged by the clamp. Measured slip (`/tmp/tjsim/fetchslide.ts`, 8 seeds of fetches):
@@ -256,8 +264,16 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
   body ±0.055 rad (`GALLOP_BODY_PITCH`: nose up off the hind push-off, down over the fore stance).
   At walk and trot the body shifts ≤ 9 mm toward the supporting paws (`WEIGHT_SHIFT_X`, the sum of
   each paw's pull toward its side around mid-stance: walk only in practice, the trot's diagonal
-  pairs cancel) and the trot rolls the hips / withers ±0.028 rad with the hind / fore stance.
-- **Head carriage:** the neck reaches progressively forward from walk to gallop. It dips
+  pairs cancel).
+- **Girdles:** hips and shoulders each yaw toward their reaching leg (`GIRDLE_YAW_*`) and ride high on
+  the stance side (`GIRDLE_ROLL_*`); the loin takes up the difference, so a walk ripples along the
+  back and a trot bends it from side to side. Walking, each end also vaults over its supporting leg
+  in turn (`VAULT`, 3 mm) from a carriage 6 mm lower than standing (`WALK_DIP`): **the short fore leg
+  has ~1.3 cm of reach to spare**, so more vault or blade lift pulls it taut and cuts the stance short.
+  Turning curves the whole spine along the arc (`TURN_CURVE`), and standing about, his weight drifts
+  from hip to hip.
+- **Head carriage:** walking and trotting the neck comes 0.26–0.3 rad forward off its standing carriage
+  (`NECK_WALK`, `NECK_TROT`) with the head held level, then further into the gallop. It dips
   twice a stride with fore stance at a walk, but in suspension at a trot to absorb the larger
   bounce. At canter / gallop the neck reaches out with the extended suspension (`neckNod`).
   The head counter-pitches to steady the gaze.
@@ -330,8 +346,8 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
     rests on the fore paws, head rolled a little, ears relaxed, no wag, slower and deeper breaths.
     `dog.ts` closes the eyes with it (they droop shut over ~1 s, open fast).
   - `sniffWeight` (standing or ambling): the rig's neck is short, so the chest dips 0.28 rad and the
-    base of the neck slides 5.5 cm down / 3.3 cm forward (the cervical spine stretching) before the
-    neck (+1.15) and head (+0.35) pitch the nose to ~5 cm off the ground just ahead of the fore
+    base of the neck slides 7 cm down / 4.2 cm forward (the cervical spine stretching) before the
+    neck (+1.15) and head (−0.2) bring the nose to ~5 cm off the ground just ahead of the fore
     paws. `sniffing` adds quick 5.5 Hz nose bobs.
   - `lungeWeight` (standing or on the run; eases in at 16 s⁻¹, out at 9 s⁻¹): the chest dives
     0.55 rad, the body dips 2.2 cm and the base of the neck slides 4 cm down / 8 cm forward; the neck
@@ -341,6 +357,14 @@ Speed regimes (`REGIMES` in `dogGait.ts`, interpolated continuously):
     chest's ball-blocker capsule.
   - Measured (`tests/dogGait.test.ts`): lying lowers the chest > 8 cm; asleep and sniffing the nose
     is < 8 cm off the ground. Debug poses `lie`, `sleep`, `sniff` (also in `doglab.html`).
+- **Drinking, stretching, rolling** (optional `GaitCommand` fields):
+  - `drinkWeight` + `lap` 0..1: chest dipped, nose ~8 cm up and 0.26 m ahead (over the bowl's rim), the
+    head nodding and the tongue out with each lap.
+  - `stretchFore` on top of the play bow (rump back, head low between long fore legs), then
+    `stretchHind` standing (body forward over the planted paws, loin hollow, one hind leg trailing and then the other).
+  - `rollWeight` / `rollSide` / `wriggleWeight`, only from the lie: the legs are posed in the unrolled body
+    frame, then the finished skeleton is turned about its long axis at the pelvis. `poseWeight` includes it.
+- **Ears hang:** past ±0.25 rad of head pitch they swing forward (head down) or trail (head up).
 - **Shake-off** (optional `GaitCommand` field `shakeWeight` 0..1, standing still): rolls the spine
   about the body's long axis at 4.6 Hz (`SHAKE_HZ`) with a travelling phase lag from `HEAD_ANCHOR`
   (0.5 rad, lag 0) through `NECK` (0.26, 0.45), `THORAX` (0.3, 0.95), `LUMBAR` (0.2, 1.5) to
@@ -602,6 +626,19 @@ IDLE_STOOP ─left alone 40 s→ [LEAP_OFF_STOOP →] CHASING ─catch→ DROP_B
   liriope bed and (doors open) door zone; endpoints inside a padded margin are tested against the
   bare obstacle (250-seed fuzz: no stuck dogs).
 
+### Drinking, watching the rain, rolling, stretching
+
+- **Drink** (`shed:toBowl` → `drink` → `fromBowl`): from the mat round the dog bed by `BOWL_CORNER` to
+  `BOWL_SPOT` at 0.5 m/s, 5–9 s of laps at 3.4 Hz with a pause to lick his chops. `thirst` builds with
+  running; visits he chooses himself may include it. Wanted outside, he walks back to the mat at 1 m/s first.
+- **Watch** (`shed:toDoor` → `watch` → `back`): sheltering from rain or snow, he often gets up from the mat to
+  stand with his fore paws on the sill, looks at the eaves, puddles and yard, sniffs, and shakes his head at
+  a drip on the nose; then he backs in without turning.
+- **Roll** (`ROLLING`: `go`, `sniff`, `down`, `roll`, `up`, `shake`): on the lawn on dry days, likelier in snow. While
+  he's over he can be stroked (a belly rub keeps him there); a grab or a throw breaks it off.
+- **Stretch:** `applyStretch`, after naps in the yard and (when he slept) on the mat.
+- An explicit `startActivity('shed')` is a plain visit with no errands; `'drink'` and `'watch'` ask for one.
+
 ### Whistling for Tuck
 
 `W` or the whistle in the top toolbar calls the pup even when muted. `callTuck()` picks a place in
@@ -661,7 +698,8 @@ view as for self-fetch, falling back to the apron from inside the shed or a poin
   incl. the petting and shake fields) and `window.__tj.fetch`: `getState()`, `dropBallAt(x, z)`,
   `startDrag(x, z)`, `moveDrag(x, z)`, `release()`, `setDebugPose(pose, speed?, phase?)`
   (`sit|stand|playBow|lie|sleep|sniff|walk|trot|canter|gallop|jump`), `getDrawCalls()`,
-  `startActivity(kind)` (`'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek'`),
+  `startActivity(kind)` (`'wander' | 'fence' | 'nap' | 'zoomies' | 'snow' | 'shake' | 'shed' | 'peek' |`
+  `'drink' | 'watch' | 'roll' | 'stretch'`),
   `express(kind)` (`'bark' | 'tilt' | 'flick' | 'scratch' | 'scent' | 'yawn' | 'twitch' | 'listen'`),
   `dropLeaf(x?, y?, z?)`, `dropPetal()`, `setIdle(on)`; `getState()` includes `activity` and `expression`.
   `dog.setDebugCommand(fields)` holds extra gait fields in a debug pose (`doglab.html?cmd={...}`).

@@ -104,6 +104,9 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
   dog SDF/fur baking, add it to `computeDogFurHash()` in `vite.config.ts`.
 - Keep `tests/dogSkeleton.test.ts` carry-fit invariants green (`BALL_SOCKET`, `NOSE_CENTER`,
   `EYE_CENTER`, `MOUTH_SLIT_Y`) whenever head landmarks change.
+- Shoulder blades are bones 25–26 but parent the fore limbs: walk bones in `UPDATE_ORDER`, not by id.
+- The fore leg has only ~1.3 cm of spare reach at a walk. Raising the trunk or shoulder (`VAULT`,
+  `WALK_DIP`, blade lift) pulls it taut and cuts the stance short; `tests/dogGait.test.ts` checks slip.
 - `behavior.update` takes `gait.poseWeight` as its 7th argument so Tuck stands up before turning/walking.
 - `DOOR_MAX_ANGLE` is owned by `src/scene/yard.ts` and imported by `shed.ts`.
 - Do not replace `src/scene/mathUtil.ts` `smoothstep` with `THREE.MathUtils.smoothstep` (different

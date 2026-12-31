@@ -3,7 +3,9 @@
 Interactive Three.js (r187, TypeScript, Vite) 3D showcase of a backyard shed ("Taj Ma-Shed") with a
 procedural, GPU-skinned dog (Tuck) who plays fetch, explores the yard, shelters from rain and snow,
 and naps on the mat. In dry daylight two northern cardinals take turns swooping across the lawn
-and singing from fence posts. In rain, look low across the puddles for the shed and its lights in the ripples.
+and singing from fence posts. Tuck drinks from his bowl in the shed,
+rolls in the grass (rub his belly while he's over) and watches the rain from the doorway. In rain, look
+low across the puddles for the shed and its lights in the ripples.
 
 Live site: https://mitchallain.github.io/tajmashed/
 
