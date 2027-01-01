@@ -5,6 +5,7 @@ import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { brickPieces, createScannedBrickMaterial, layOutBrick, type BrickScan } from './scannedBrick';
 import { layOutPine, layOutPlywood, type WoodScan } from './scannedWood';
+import { createGravelMeshes, layGravel, PIER, PIER_XS, PIER_ZS, ROCK_BED } from './gravel';
 import { mergeStaticMeshes } from './merge';
 import { BENCH, FLOOR_Y, SILL } from './interiorLayout';
 import { PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
@@ -52,6 +53,31 @@ function subtractInterval(intervals: Interval[], cutA: number, cutB: number): In
     }
   }
   return out;
+}
+
+/** A concrete block with worn edges: each shows its own part of the texture, at its real size, in its own shade. */
+function blockGeometry(w: number, h: number, d: number, rng: () => number): THREE.BufferGeometry {
+  const g = new RoundedBoxGeometry(w, h, d, 2, 0.004);
+  const p = g.attributes.position;
+  const n = g.attributes.normal;
+  const uv = g.attributes.uv;
+  const tile = 0.4;
+  const u0 = rng();
+  const v0 = rng();
+  const shade = 0.86 + rng() * 0.2;
+  const color = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const nx = Math.abs(n.getX(i));
+    const ny = Math.abs(n.getY(i));
+    const nz = Math.abs(n.getZ(i));
+    const flat = ny > nx && ny > nz;
+    // (dark into the joints: the porch lights have no shadows, and lit the worn edges as thin lines)
+    color.fill(shade * (1 - 0.9 * ny), i * 3, i * 3 + 3);
+    const u = nx > ny && nx > nz ? p.getZ(i) : p.getX(i);
+    uv.setXY(i, u0 + u / tile, v0 + (flat ? p.getZ(i) : p.getY(i)) / tile);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(color, 3));
+  return g;
 }
 
 function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
@@ -170,6 +196,7 @@ export function createShed(
 
   const cinderMat = new THREE.MeshStandardMaterial({
     map: textures.cinderblockColor,
+    vertexColors: true,
     bumpMap: textures.cinderblockBump,
     bumpScale: 0.55,
     roughness: 0.92,
@@ -355,13 +382,10 @@ export function createShed(
   foundationGroup.add(brickMesh);
 
   // --- White river-rock bed at the front-left corner around the liriope (IMG_3781) ---
-  const rockBedX0 = -SHED.halfW - 0.95;
-  const rockBedX1 = SHED.brickMinX - 0.01;
-  const rockBedZ0 = SHED.halfD - 0.55;
-  const rockBedZ1 = SHED.halfD + 0.62;
+  const { x0: rockBedX0, x1: rockBedX1, z0: rockBedZ0, z1: rockBedZ1 } = ROCK_BED;
   const rockBase = new THREE.Mesh(
     new THREE.BoxGeometry(rockBedX1 - rockBedX0, 0.02, rockBedZ1 - rockBedZ0),
-    new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 1 })
+    gravelMat
   );
   rockBase.position.set((rockBedX0 + rockBedX1) * 0.5, 0.0, (rockBedZ0 + rockBedZ1) * 0.5);
   rockBase.receiveShadow = true;
@@ -377,55 +401,26 @@ export function createShed(
   edging.receiveShadow = true;
   foundationGroup.add(edging);
 
-  const pebbleGeo = new THREE.IcosahedronGeometry(1, 1);
-  const pebbleCount = 900;
-  const pebbleMesh = new THREE.InstancedMesh(
-    pebbleGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62 }),
-    pebbleCount
-  );
-  {
-    const m = new THREE.Object3D();
-    const c = new THREE.Color();
-    for (let i = 0; i < pebbleCount; i++) {
-      // Rock bed in front of the corner plus a narrow drip strip along the left wall
-      let px: number;
-      let pz: number;
-      if (i < pebbleCount * 0.72) {
-        px = rockBedX0 + brng() * (rockBedX1 - rockBedX0);
-        pz = rockBedZ0 + brng() * (rockBedZ1 - rockBedZ0);
-      } else {
-        px = -SHED.halfW - 0.05 - brng() * 0.3;
-        pz = -SHED.halfD + brng() * (SHED.depth - 0.5);
-      }
-      const s = 0.012 + Math.pow(brng(), 2) * 0.022;
-      m.position.set(px, s * 0.45, pz);
-      m.rotation.set(brng() * 6.28, brng() * 6.28, brng() * 6.28);
-      m.scale.set(s * (1 + brng() * 0.5), s * 0.62, s * (0.8 + brng() * 0.4));
-      m.updateMatrix();
-      pebbleMesh.setMatrixAt(i, m.matrix);
-      const v = 0.72 + brng() * 0.22;
-      c.setRGB(v, v * (0.97 + brng() * 0.03), v * (0.92 + brng() * 0.06));
-      pebbleMesh.setColorAt(i, c);
-    }
-    pebbleMesh.instanceMatrix.needsUpdate = true;
-    if (pebbleMesh.instanceColor) pebbleMesh.instanceColor.needsUpdate = true;
-  }
-  pebbleMesh.castShadow = true;
-  pebbleMesh.receiveShadow = true;
-  foundationGroup.add(pebbleMesh);
+  // Loose stones. They cast no shadows: at this size it hardly shows, and it would draw them all again
+  const stoneMat = new THREE.MeshStandardMaterial({ map: textures.cinderblockColor, color: new THREE.Color().setScalar(2.8), vertexColors: true, roughness: 0.85 });
+  const gravel = layGravel();
+  foundationGroup.add(...createGravelMeshes(gravel.pale, stoneMat, 1, 4), ...createGravelMeshes(gravel.crawl, stoneMat, 1, 3));
 
-  // Cinderblock piers (4 across × 3 deep), visible in the dark gap under the skirt
-  const pierXs = [-SHED.halfW + 0.26, -0.72, 0.72, SHED.halfW - 0.26];
-  const pierZs = [-SHED.halfD + 0.26, 0, SHED.halfD - 0.22];
-  const pierGeo = new THREE.BoxGeometry(0.4, SHED.wallBaseY - 0.005, 0.2);
-  for (const px of pierXs) {
-    for (const pz of pierZs) {
-      const pier = new THREE.Mesh(pierGeo, cinderMat);
-      pier.position.set(px, (SHED.wallBaseY - 0.005) * 0.5 + 0.004, pz);
-      pier.castShadow = true;
-      pier.receiveShadow = true;
-      foundationGroup.add(pier);
+  // Piers: two courses of solid concrete block, dry-stacked a little out of line (IMG_0576)
+  {
+    const course = (SHED.wallBaseY - 0.005) / 2;
+    const prng = mulberry32(816);
+    for (const px of PIER_XS) {
+      for (const pz of PIER_ZS) {
+        for (let c = 0; c < 2; c++) {
+          const block = new THREE.Mesh(blockGeometry(PIER.width, course - 0.0015, PIER.depth, prng), cinderMat);
+          block.position.set(px + (prng() - 0.5) * 0.008, 0.004 + course * (c + 0.5), pz + (prng() - 0.5) * 0.008);
+          block.rotation.y = (prng() - 0.5) * 0.016;
+          block.castShadow = true;
+          block.receiveShadow = true;
+          foundationGroup.add(block);
+        }
+      }
     }
   }
 

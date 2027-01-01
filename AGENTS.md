@@ -81,6 +81,9 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
   (`scripts/bake-wood.py`). Call it per board: a shared geometry repeats the same knots. Faces wider than a plank show
   whole planks with their seams.
 
+- Gravel and piers (`src/scene/gravel.ts`) are geometry, not scans. Stones are only laid where they can be seen (the shed's
+  edges), cast no shadows, and carry their own shading in vertex colours. `tests/gravel.test.ts` caps their triangles.
+
 ### Interior Lighting & Doorway Geometry (`src/scene/interiorLightMask.ts`, `src/scene/shed.ts`)
 - The hanging bulb has no shadow map; `interiorLightMask.ts` analytically clips it to shed openings and
   dims indoor skylight (`tjInteriorLight` shared `Float32Array` uniform). **Assumes this is the scene's
