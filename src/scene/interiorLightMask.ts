@@ -21,8 +21,8 @@
 //
 // The same idea dims daylight indoors: the sky IBL, the hemisphere light and the shadowless
 // directional fill stand in for skylight, which only reaches the room through its openings.
-// Fragments inside the room (and room-facing faces within the front wall) get them scaled down
-// while the doors are shut, and in full once the doors are open. The shadowed sun is left alone:
+// Inside the room, replace them with the baked light (roomBounce.ts), or scale them by the
+// openings and door swing if the bake is unavailable. The shadowed sun is left alone:
 // its shadow map already lets it in only through the openings. (Per-material envMapIntensity
 // can't do this: three overrides it with scene.environmentIntensity for every material that
 // takes its env map from scene.environment.)
@@ -317,11 +317,24 @@ vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
       ( p.z < ${f(transomGlassZ)} && tjTransom( e, 0.005 ) > 0.5 );
     if ( ! behind ) return vec3( 1.0 );
   }
+  // Ease the change of skylight over the open sill: a hard cut at the back of the
+  // door leaf draws a line across Tuck's coat as he walks through it.
+  float outside = tjInteriorLight.x * smoothstep( ${f(leafBackZ - 0.35)}, ${f(leafBackZ)}, p.z ) *
+    tjRect( p.xy, vec4( ${f(d.leftX)}, ${f(d.bottomY)}, ${f(d.rightX)}, ${f(d.topY)} ), 0.005 );
+  // The grid underestimates daylight coming up through the narrow transom (IMG_3781).
+  // Favour the sheathing over the king-post; leave the plaster facing into the room alone.
+  float gableZone = smoothstep( ${f(SHED.wallTopY)}, ${f(gw.baseY + 0.08)}, p.y ) *
+    smoothstep( -0.4, ${f(innerHalfD)}, p.z ) *
+    ( 1.0 - smoothstep( ${f(gw.innerHalfW * 0.85)}, ${f(gw.innerHalfW * 1.45)}, abs( p.x ) ) );
+  float gableFacing = smoothstep( -0.8, 0.0, n.z ) * mix( 0.75, 1.65, clamp( - n.y, 0.0, 1.0 ) );
+  vec3 transomWarm = ${f(TRANSOM_GABLE_BOUNCE)} * gableZone * gableFacing * vec3( 1.22, 1.02, 0.78 );
 #ifdef TJ_ROOM_BOUNCE
   tjRoomBounce( p, n );
-  return vec3( 0.0 ); // replace, rather than add to, the outdoor light
+  tjDiffuse *= 1.0 - outside;
+  tjSpecular *= 1.0 - outside;
+  return vec3( outside ) + transomWarm;
 #else
-  tjFromFloor = clamp( - n.y, 0.0, 1.0 );
+  tjFromFloor = ( 1.0 - outside ) * clamp( - n.y, 0.0, 1.0 );
   float level = 1.0 - tjInteriorLight.y;
   float direct = level * tjOpening( p, n, vec3( ${f(d.centerX)}, ${f((d.bottomY + d.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(d.width * d.height)} );
   direct += 0.8 * tjOpening( p, n, vec3( ${f(w.centerX)}, ${f((w.bottomY + w.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(w.width * w.height)} );
@@ -332,16 +345,9 @@ vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
   // The recessed closed door leaves (p.z > innerHalfD + 0.01) need a touch more to match the wall.
   float inDoorRecess = step( ${f(innerHalfD + 0.01)}, p.z );
   float frontReturn = mix( ${f(CLOSED_FRONT_BOUNCE)}, ${f(CLOSED_DOOR_BOUNCE)}, inDoorRecess ) * tjInteriorLight.y * max( - n.z, 0.0 );
-  // Bright upward daylight through the triangular transom warms the exposed rafters & roof deck
-  // directly behind it (matching IMG_3781's warm tan transom; scales with sky so zero at night).
-  // Weighted toward the downward-facing sheathing (-n.y) so the vertical king-post doesn't blow out.
-  float gableZone = smoothstep( ${f(SHED.wallTopY)}, ${f(gw.baseY + 0.08)}, p.y ) *
-    smoothstep( -0.4, ${f(innerHalfD)}, p.z ) *
-    ( 1.0 - smoothstep( ${f(gw.innerHalfW * 0.85)}, ${f(gw.innerHalfW * 1.45)}, abs( p.x ) ) );
-  float gableFacing = mix( 0.75, 1.65, clamp( - n.y, 0.0, 1.0 ) );
-  vec3 transomWarm = ${f(TRANSOM_GABLE_BOUNCE)} * gableZone * gableFacing * vec3( 1.22, 1.02, 0.78 );
   // Bounced light picks up the warm floor and lumber
-  return ( ${f(INDOOR_BOUNCE)} * level + frontReturn ) * vec3( 1.06, 1.0, 0.9 ) + ${f(INDOOR_DIRECT)} * direct + transomWarm;
+  vec3 indoor = ( ${f(INDOOR_BOUNCE)} * level + frontReturn ) * vec3( 1.06, 1.0, 0.9 ) + ${f(INDOOR_DIRECT)} * direct + transomWarm;
+  return mix( indoor, vec3( 1.0 ), outside );
 #endif
 }
 `;
@@ -351,7 +357,7 @@ let installed = false;
 
 /**
  * Patch three's point-light chunk and the lit ShaderLib entries. Must run before the first lit
- * material compiles. The opt-in baked variant replaces all three sources of indoor skylight.
+ * material compiles. Without the bake, estimate indoor skylight from the openings instead.
  */
 export function installInteriorLightMask(bounce?: THREE.Data3DTexture): void {
   if (installed) return;

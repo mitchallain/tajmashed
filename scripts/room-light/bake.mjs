@@ -1,5 +1,5 @@
-// PROTOTYPE (TODO.md, photorealism item 7): path-traces the indirect light in the shed onto a coarse
-// grid. Preview with ?bounce after packing and rebuilding.
+// Path-trace the indirect light in the shed onto a coarse grid. Pack and rebuild to see
+// the result; compare with ?bounce=off for analytic skylight.
 //
 //   node scripts/room-light/dump.mjs shed.json     (needs a server: WEB=port, see chrome.mjs)
 //   RAYS=8192 node scripts/room-light/bake.mjs shed.json room.f32  (LIST=1 names the filled points)

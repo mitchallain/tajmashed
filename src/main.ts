@@ -134,11 +134,11 @@ async function boot(): Promise<void> {
   await loader.step(0.03, 'Starting the renderer');
   const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
   const urlParams = new URLSearchParams(window.location.search);
-  // Opt-in prototype. Like the wood scans, fall back to the original look on failure or timeout.
-  const roomBake = urlParams.has('bounce') ? scanOrNull(fetch(roomLightUrl).then(async response => {
+  // Choose the shader once at boot. A late or missing bake (or ?bounce=off) uses analytic skylight.
+  const roomBake = urlParams.get('bounce') === 'off' ? null : scanOrNull(fetch(roomLightUrl).then(async response => {
     if (!response.ok) throw Error(`Room light: ${response.status}`);
     return new RoomBounce(new Uint8Array(await response.arrayBuffer()));
-  })) : null;
+  }));
 
   let renderer: THREE.WebGLRenderer;
   try {

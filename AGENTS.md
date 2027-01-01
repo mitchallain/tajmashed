@@ -87,11 +87,12 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 - The hanging bulb has no shadow map; `interiorLightMask.ts` analytically clips it to shed openings and
   dims indoor skylight (`tjInteriorLight` shared `Float32Array` uniform). **Assumes this is the scene's
   only `PointLight`** (Christmas bulbs are emissive + analytic `tjXmasGlowAt`, not `PointLight`s).
-- `tjFloorBounce` (same file) replaces the lawn's green in the diffuse sky light on downward faces indoors with the
-  floor's tint, keeping its brightness. New analytic indoor sky light terms need it too.
-- `?bounce` previews baked indirect light instead (`src/scene/roomBounce.ts`); see `scripts/room-light/bake.mjs` for
-  rebuilding after layout changes. `installInteriorLightMask` runs once at boot after the optional download: the 3D
-  texture is shared by all lit materials, including the dog. Its inputs belong in `shedView`.
+- Baked indirect light (`src/scene/roomBounce.ts`): see `scripts/room-light/bake.mjs` for rebuilding after layout
+  changes. `installInteriorLightMask` runs once at boot; the 3D texture is shared by all lit materials, including
+  the dog. Its inputs belong in `shedView`. Keep the skylight transition across the open sill soft for Tuck.
+- `?bounce=off`, a missing bake or a 5 s timeout selects the analytic fallback. There, `tjFloorBounce` replaces
+  the lawn's green in the diffuse sky light on downward faces indoors with the floor's tint at the same brightness.
+  Both paths boost the daylight on the wood behind the transom, not the wall facing into the room.
 - Doorway stack: floor subframe stays 1 cm clear of floor and wall bottoms; door sill runs 2 mm proud of
   the floor. Do not re-introduce coplanar faces on `y = floorTopY` or `wallBaseY`.
 

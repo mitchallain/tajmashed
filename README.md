@@ -40,6 +40,7 @@ Parameters override defaults for a single visit without overwriting saved `local
 - `hud=hidden` — start with HUD hidden
 - `quality=low|medium|high|ultra` — quality preset override
 - `cycle=1` — start with the day/night cycle running
+- `bounce=off` — skip the 421 KB room light download and use the simpler indoor lighting
 - `attract=off|<seconds>` — disable attract mode or set idle delay (off by default with `debug`)
 - `idle=on|off` — toggle Tuck's autonomous idle activities and blowing leaves (off by default with `debug`)
 - `season=winter|spring|fall` — season override
@@ -77,7 +78,8 @@ npm run deploy
   `src/attract.ts`, `src/ui/` (`hud.ts`, `loader.ts`, `photoMode.ts`, `settingsPanel.ts`).
 - **Shed & Interior:** `src/scene/dimensions.ts`, `shed.ts`, `interiorFurnishings.ts`,
   `interiorLayout.ts`, `interiorProps.ts`, `propGeometry.ts`, `interiorLightMask.ts`,
-  `roomShadows.ts`, `dustMotes.ts`.
+  `roomShadows.ts`, `roomBounce.ts`, `dustMotes.ts`. The room's indirect light is baked offline
+  (`scripts/room-light/bake.mjs`), then mixed in real time as the sun, sky, doors and bulb change.
 - **Yard, Foliage & Seasons:** `src/scene/yard.ts`, `environment.ts`, `grass.ts`, `trample.ts`,
   `fence.ts`, `foliage.ts`, `trees.ts`, `camellia.ts`, `blowingLeaves.ts`, `butterflies.ts`,
   `butterflyFlight.ts`, `birds.ts`, `cardinal.ts`, `fireflies.ts`, `lighting.ts`, `sunArc.ts`, `season.ts`,
