@@ -138,6 +138,8 @@ async function boot(): Promise<void> {
   }
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Neutral, not AgX: compared on the same frames, AgX greys the winter sky and the Christmas bulbs, and
+  // there are next to no clipped highlights for it to save. Materials and lights are tuned for this.
   renderer.toneMapping = THREE.NeutralToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.outputColorSpace = THREE.SRGBColorSpace;

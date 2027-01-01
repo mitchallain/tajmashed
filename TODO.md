@@ -1,16 +1,31 @@
 ## Open Polish & Backlog
 
 ### Review & Polish
-- [ ] Deploy to Pages when approved: the live site predates the cardinals, puddle reflections, Tuck's new rig and the new behaviours
 - [ ] Listen to the lapping and rolling sounds (`__tj.fetch.startActivity('drink' | 'roll')` with `?debug`)
 - [ ] Review the cardinals' flight, Tuck's gaze and the perched call by ear; check puddle reflections in motion at dusk (local preview URLs in [session 56](docs/handoff-archive.md#session-56--2026-12-31--pages-deploy-northern-cardinals-and-puddle-reflections))
 - [ ] User review of automatic shed pacing, fence sniffing patrols, doorframe peeking, and jump-snap / tug-of-war feel + growl/clack audio by ear
 - [ ] Test on a real phone (mobile UI & performance)
 
+### Photorealism — recommended order
+
+Compare against the current look from matching cameras and times of day. Preserve the default winter view from `IMG_3781` and check performance on lower presets before enabling new effects by default.
+
+1. [x] **AgX vs. Neutral tone mapping** (`src/main.ts`): keeping Neutral. Same-frame stills on High (afternoon, midday, golden hour, night, inside looking out, rainy dusk, Christmas night) with AgX at exposure 1.0 and matched at 0.61: matched AgX cuts mean chroma by 32–48%, greys the winter sky and washes out the Christmas bulbs, while Neutral clips at most 0.05% of pixels. Neutral's sunlit siding is within 3/255 of `IMG_3781`.
+2. [ ] **Exterior reflections and window glass** (`src/scene/lighting.ts`, `src/scene/shed.ts`): try a local reflection probe near the facade so the panes reflect the actual canopy, fence and lawn as the camera orbits. Keep the furnished room visible through the existing Fresnel glass. Check the metal roof and hardware too.
+3. [ ] **Interior reflections**: try a box-projected probe fitted to the shed for the water bowl, hardware and subtle doorway reflections on the vinyl floor. Start both probes on High / Ultra, keep sky-only reflections on lower presets, and cache captures rather than rendering every frame. Measure refresh cost and check for stale reflections as doors, lights, time, weather and seasons change.
+4. [ ] **Interior / exterior exposure balance** (`src/main.ts`, `src/quality.ts`, `src/scene/interiorLightMask.ts`): test smooth camera adaptation and local highlight compression in the HDR pipeline using known shed bounds and openings. Keep the yard readable from inside and shadow detail visible from outside, without abrupt brightness changes or a second full yard render.
+5. [ ] **Seasonal sun angles** (`src/scene/lighting.ts`, `src/main.ts`): vary the existing sun arc with season using South Louisiana solar elevations as a guide. Preserve winter framing; check tree shadows, sunlight through the openings and Tuck's sunny nap spots.
+6. [ ] **Selective scanned CC0 PBR textures**: compare brick, gravel, wood and concrete close-ups with the procedural originals. Tune roughness per material and try normal-derived occlusion for fine detail where GTAO misses it. Track download size and cold boot time.
+7. [ ] **Baked indirect light prototype** (`src/scene/interiorLightMask.ts`): compare a coarse irradiance grid (~9 in spacing) with the current analytic bounce. Bake open / closed skylight, bulb bounce and representative sun angles separately; blend at runtime while keeping direct light and shadows dynamic. Check colour bleed, ceiling light, shelf and bench shadows, and Tuck moving through the room. Measure bake size and runtime cost.
+
+**Keep unless profiling or comparisons show a problem:** fixed yard-centred sun shadows (no camera snapping needed), GTAO contact shading, shadow-map ray-marched sunbeams rather than radial blur, distance fog, real 3D views through the windows, existing LOD and leaf cards, and 64-sample refinement for paused photos. Profile distant interior props before adding window-based culling; avoid visible pop-in.
+
 ### Optional Ideas
 - [ ] UX / behaviour polish: keyboard petting equivalent, idle/nap timing tuning (`IDLE_AFTER`, weights in `startIdleActivity`, nap lengths), optional trample trail visibility, Christmas plaid scarf / lit tree
 
 ## Closed Todos
+
+- [x] Deployed `cbf2d53` to [GitHub Pages](https://mitchallain.github.io/tajmashed/) (`gh-pages` commit `a70ee2f`): cardinals, puddle reflections, Tuck's new rig and behaviours. Verified the live bundle and desktop boot.
 
 - [x] Tuck's rig (reviewed): shoulder blades, real joint angles, linked stifle and hock, thigh and shoulder muscle that moves with the leg, girdle motion, spine curving into turns, ears that hang
 - [x] Drinking from the water bowl, rolling in the grass (belly rubs welcome), a two-part stretch after sleep, watching the rain from the doorway
