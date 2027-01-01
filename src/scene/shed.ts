@@ -4,6 +4,7 @@ import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
 import { brickPieces, createScannedBrickMaterial, layOutBrick, type BrickScan } from './scannedBrick';
+import { layOutPine, layOutPlywood, type WoodScan } from './scannedWood';
 import { mergeStaticMeshes } from './merge';
 import { BENCH, FLOOR_Y, SILL } from './interiorLayout';
 import { PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
@@ -63,8 +64,12 @@ function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
   });
 }
 
-/** `brickScan`: null paints the pavers instead. */
-export function createShed(textures: TextureBundle, brickScan: BrickScan | null): ShedController {
+/** `brickScan`, `woodScan`: null paints the pavers or the interior wood instead. */
+export function createShed(
+  textures: TextureBundle,
+  brickScan: BrickScan | null,
+  woodScan: WoodScan | null
+): ShedController {
   // The unshadowed interior light must not reach the outside through the walls (before any lit
   // material compiles)
   installInteriorLightMask();
@@ -196,16 +201,25 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
     metalness: 0.0,
   });
 
-  const rafterMat = new THREE.MeshStandardMaterial({
-    map: textures.rafterWoodColor,
-    bumpMap: textures.rafterWoodBump,
-    bumpScale: 0.45,
-    roughness: 0.76,
-    metalness: 0.02,
-  });
+  const rafterMat = woodScan
+    ? new THREE.MeshStandardMaterial({ map: woodScan.pine, roughness: 0.76 })
+    : new THREE.MeshStandardMaterial({
+        map: textures.rafterWoodColor,
+        bumpMap: textures.rafterWoodBump,
+        bumpScale: 0.45,
+        roughness: 0.76,
+        metalness: 0.02,
+      });
+  const woodRng = mulberry32(90210);
+  /** A board of interior wood: each one is cut from its own part of the scanned planks. */
+  const board = (w: number, h: number, depth: number): THREE.BoxGeometry => {
+    const g = new THREE.BoxGeometry(w, h, depth);
+    if (woodScan) layOutPine(g, woodRng);
+    return g;
+  };
 
   const sheathingMat = new THREE.MeshStandardMaterial({
-    map: textures.sheathingColor,
+    map: woodScan ? woodScan.plywood : textures.sheathingColor,
     roughness: 0.82,
     metalness: 0.02,
   });
@@ -1362,7 +1376,7 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
 
   // Interior exposed natural wood framing behind the triangular transom (visible through glass!)
   const interiorGableSill = new THREE.Mesh(
-    new THREE.BoxGeometry(gw.innerHalfW * 2.1, 0.045, 0.085),
+    board(gw.innerHalfW * 2.1, 0.045, 0.085),
     rafterMat
   );
   interiorGableSill.position.set(0, gw.baseY - 0.024, innerHalfD - 0.045);
@@ -1389,10 +1403,9 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
     slopePivot.rotation.z = -side * roofAngle;
 
     // 1. Structural roof deck (wood sheathing underside visible from inside!)
-    const deck = new THREE.Mesh(
-      new THREE.BoxGeometry(slopeLen, SHED.roofDeckThickness, totalRoofZ),
-      sheathingMat
-    );
+    const deckGeo = new THREE.BoxGeometry(slopeLen, SHED.roofDeckThickness, totalRoofZ);
+    if (woodScan) layOutPlywood(deckGeo, -side * slopeLen * 0.5);
+    const deck = new THREE.Mesh(deckGeo, sheathingMat);
     deck.position.set(side * slopeLen * 0.5, -SHED.roofDeckThickness * 0.5, 0);
     deck.castShadow = true;
     deck.receiveShadow = true;
@@ -1678,16 +1691,15 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
 
   // Solid 2x8 ridge beam running front-to-back along the interior peak
   const ridgeBeam = new THREE.Mesh(
-    new THREE.BoxGeometry(0.055, 0.19, innerHalfD * 2 + 0.02),
+    board(0.055, 0.19, innerHalfD * 2 + 0.02),
     rafterMat
   );
   ridgeBeam.position.set(0, gablePeakY - 0.105, 0);
   raftersGroup.add(ridgeBeam);
 
   // Exposed double top-plates along left and right interior wall tops
-  const topPlateGeo = new THREE.BoxGeometry(0.11, 0.078, innerHalfD * 2);
   for (const side of [-1, 1]) {
-    const tp = new THREE.Mesh(topPlateGeo, rafterMat);
+    const tp = new THREE.Mesh(board(0.11, 0.078, innerHalfD * 2), rafterMat);
     tp.position.set(side * (innerHalfW - 0.02), SHED.wallTopY - 0.035, 0);
     raftersGroup.add(tp);
   }
@@ -1695,7 +1707,6 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
   // Angled 2x6 rafters spaced ~20" OC + horizontal collar ties / rafter ties
   const rafterCount = 7;
   const innerSlopeSpan = (innerHalfW + 0.02) / Math.cos(roofAngle);
-  const rafterGeo = new THREE.BoxGeometry(innerSlopeSpan, 0.135, 0.044);
 
   for (let i = 0; i < rafterCount; i++) {
     const rz = -innerHalfD + 0.08 + (i / (rafterCount - 1)) * (innerHalfD * 2 - 0.16);
@@ -1705,7 +1716,7 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
       rPivot.position.set(0, gablePeakY - 0.02, rz);
       rPivot.rotation.z = -side * roofAngle;
 
-      const rBeam = new THREE.Mesh(rafterGeo, rafterMat);
+      const rBeam = new THREE.Mesh(board(innerSlopeSpan, 0.135, 0.044), rafterMat);
       rBeam.position.set(side * innerSlopeSpan * 0.5, -0.068, 0);
       rPivot.add(rBeam);
       raftersGroup.add(rPivot);
@@ -1716,7 +1727,7 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
       const tieY = SHED.wallTopY + 0.14;
       const tieSpan = ((gablePeakY - tieY) / SHED.roofPitch) * 2 - 0.04;
       const tieBeam = new THREE.Mesh(
-        new THREE.BoxGeometry(tieSpan, 0.115, 0.044),
+        board(tieSpan, 0.115, 0.044),
         rafterMat
       );
       tieBeam.position.set(0, tieY, rz);
@@ -1725,7 +1736,7 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
       // Vertical king-post strut from tie-beam up to ridge beam
       const kingH = gablePeakY - 0.12 - tieY;
       const kingPost = new THREE.Mesh(
-        new THREE.BoxGeometry(0.055, kingH, 0.044),
+        board(0.055, kingH, 0.044),
         rafterMat
       );
       kingPost.position.set(0, tieY + kingH * 0.5, rz);
@@ -1735,7 +1746,7 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
 
   // Front gable wood king-post/studs just behind the triangular window (gives authentic depth through transom!)
   const transomKing = new THREE.Mesh(
-    new THREE.BoxGeometry(0.044, 0.34, 0.065),
+    board(0.044, 0.34, 0.065),
     rafterMat
   );
   transomKing.position.set(0, gw.baseY + 0.17, innerHalfD - 0.08);
@@ -1789,24 +1800,24 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
   interiorGroup.add(switchPlate);
 
   // --- WORKBENCH, PEGBOARD & WALL SHELVES (what stands and hangs on them: interiorFurnishings.ts) ---
-  // Butcher-block workbench along the back wall
+  // Plank-topped workbench along the back wall
   const benchGroup = new THREE.Group();
   const benchW = BENCH.width;
   const benchD = BENCH.depth;
   const benchH = 0.88;
-  const butcherTopMat = new THREE.MeshStandardMaterial({
-    map: textures.rafterWoodColor,
+  const benchWoodMat = new THREE.MeshStandardMaterial({
+    map: woodScan ? woodScan.pine : textures.rafterWoodColor,
     roughness: 0.42,
     metalness: 0.03,
   });
-  const benchTop = new THREE.Mesh(new THREE.BoxGeometry(benchW, 0.055, benchD), butcherTopMat);
+  const benchTop = new THREE.Mesh(board(benchW, 0.055, benchD), benchWoodMat);
   benchTop.position.set(0, benchH, 0);
   benchGroup.add(benchTop);
 
   // Lower shelf
   const benchShelf = new THREE.Mesh(
-    new THREE.BoxGeometry(benchW - 0.12, 0.028, benchD - 0.12),
-    butcherTopMat
+    board(benchW - 0.12, 0.028, benchD - 0.12),
+    benchWoodMat
   );
   benchShelf.position.set(0, 0.24, 0);
   benchGroup.add(benchShelf);
@@ -1841,13 +1852,13 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
   benchGroup.add(pegboard);
 
   // Subtle wood frame around pegboard (all four sides)
-  const pegFrameTop = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.028, 0.026), butcherTopMat);
+  const pegFrameTop = new THREE.Mesh(board(1.76, 0.028, 0.026), benchWoodMat);
   pegFrameTop.position.set(0, benchH + 0.94, -benchD * 0.5 + 0.022);
   benchGroup.add(pegFrameTop);
   const pegFrameBot = pegFrameTop.clone();
   pegFrameBot.position.y = benchH + 0.22;
   benchGroup.add(pegFrameBot);
-  const pegFrameSide = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.72, 0.026), butcherTopMat);
+  const pegFrameSide = new THREE.Mesh(board(0.028, 0.72, 0.026), benchWoodMat);
   pegFrameSide.position.set(-0.866, benchH + 0.58, -benchD * 0.5 + 0.022);
   benchGroup.add(pegFrameSide);
   const pegFrameRight = pegFrameSide.clone();
@@ -1858,11 +1869,11 @@ export function createShed(textures: TextureBundle, brickScan: BrickScan | null)
   setShadow(benchGroup, true, true);
   interiorGroup.add(benchGroup);
 
-  // Oak shelves on the right wall
+  // Pine shelves on the right wall
   for (const sy of WALL_SHELVES.ys) {
     const shelf = new THREE.Mesh(
-      new THREE.BoxGeometry(WALL_SHELVES.depth, WALL_SHELVES.thickness, WALL_SHELVES.length),
-      butcherTopMat
+      board(WALL_SHELVES.depth, WALL_SHELVES.thickness, WALL_SHELVES.length),
+      benchWoodMat
     );
     shelf.position.set(WALL_SHELVES.x, sy, WALL_SHELVES.z);
     shelf.castShadow = true;

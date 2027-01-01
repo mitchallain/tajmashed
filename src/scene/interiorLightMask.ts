@@ -292,6 +292,15 @@ vec3 tjRoomGlowView( vec3 posView, vec3 normalView ) {
   return tjRoomGlow( toWorld * ( posView - viewMatrix[ 3 ].xyz ), toWorld * normalView, 1.0 );
 }
 
+// How far this fragment faces the room's floor (0 outdoors), set by tjIndoorSky
+float tjFromFloor = 0.0;
+
+// The sky's lower half is the lawn: indoors, what a rafter or the roof deck sees below it is the wood
+// floor and white walls. Same brightness, without the green.
+vec3 tjFloorBounce( vec3 irradiance ) {
+  return mix( irradiance, dot( irradiance, vec3( 0.2126, 0.7152, 0.0722 ) ) * vec3( 1.08, 0.99, 0.88 ), tjFromFloor );
+}
+
 vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
   mat3 toWorld = transpose( mat3( viewMatrix ) );
   vec3 p = toWorld * ( posView - viewMatrix[ 3 ].xyz );
@@ -306,6 +315,7 @@ vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
       ( p.z < ${f(transomGlassZ)} && tjTransom( e, 0.005 ) > 0.5 );
     if ( ! behind ) return vec3( 1.0 );
   }
+  tjFromFloor = clamp( - n.y, 0.0, 1.0 );
   float level = 1.0 - tjInteriorLight.y;
   float direct = level * tjOpening( p, n, vec3( ${f(d.centerX)}, ${f((d.bottomY + d.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(d.width * d.height)} );
   direct += 0.8 * tjOpening( p, n, vec3( ${f(w.centerX)}, ${f((w.bottomY + w.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(w.width * w.height)} );
@@ -391,11 +401,11 @@ export function installInteriorLightMask(): void {
         '\t\tdirectLight.color *= tjSky;\n\t\t#endif\n'
     )
     .replace(ambientCall, `${ambientCall}\n\tirradiance += tjRoomGlowView( geometryPosition, geometryNormal );`)
-    .replace(hemiCall, 'irradiance += tjSky * getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );');
+    .replace(hemiCall, 'irradiance += tjSky * tjFloorBounce( getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal ) );');
   // The sky IBL (diffuse and specular); lights_fragment_maps only ever adds the env map's share
   THREE.ShaderChunk.lights_fragment_maps =
     maps +
-    '\n#if defined( RE_IndirectDiffuse )\n\tiblIrradiance *= tjSky;\n#endif\n' +
+    '\n#if defined( RE_IndirectDiffuse )\n\tiblIrradiance = tjSky * tjFloorBounce( iblIrradiance );\n#endif\n' +
     '#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\n\tradiance *= tjSky;\n#endif\n';
   // Built-in materials take their uniforms from a clone of these; the typed array is shared by
   // reference (cloneUniforms copies non-three objects as is), so one write reaches every material

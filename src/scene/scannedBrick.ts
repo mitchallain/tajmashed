@@ -1,14 +1,13 @@
 import * as THREE from 'three';
+import { loadScanTexture, scanOrNull } from './scans.ts';
 
 // The apron's pavers wear pieces of a scanned brick floor (Poly Haven, CC0: see scans/CREDITS.md): 16
 // bricks in a 4x4 atlas, each paver showing one of them, turned or mirrored, so few look alike.
-// If the files don't arrive in time the pavers keep their painted texture (textures.ts).
 
 const COLS = 4;
 const ROWS = 4;
 /** Kept clear round each piece, as a fraction of it: mipmaps blend neighbouring pieces. */
 const INSET = 0.03;
-const TIMEOUT_MS = 5000;
 
 export interface BrickScan {
   color: THREE.Texture;
@@ -17,22 +16,14 @@ export interface BrickScan {
   arm: THREE.Texture;
 }
 
-/** Start early in the boot: it only costs the wait that's left when the shed is built. */
-export async function loadBrickScan(): Promise<BrickScan | null> {
-  const loader = new THREE.TextureLoader();
-  const load = async (url: string, colorSpace: THREE.ColorSpace): Promise<THREE.Texture> => {
-    const t = await loader.loadAsync(url);
-    t.colorSpace = colorSpace;
-    t.anisotropy = 8;
-    return t;
-  };
-  const files = Promise.all([
-    load(new URL('./scans/brick-color.webp', import.meta.url).href, THREE.SRGBColorSpace),
-    load(new URL('./scans/brick-normal.webp', import.meta.url).href, THREE.NoColorSpace),
-    load(new URL('./scans/brick-arm.webp', import.meta.url).href, THREE.NoColorSpace),
-  ]).then(([color, normal, arm]) => ({ color, normal, arm }));
-  const late = new Promise<null>((resolve) => setTimeout(() => resolve(null), TIMEOUT_MS));
-  return Promise.race([files, late]).catch(() => null);
+export function loadBrickScan(): Promise<BrickScan | null> {
+  return scanOrNull(
+    Promise.all([
+      loadScanTexture(new URL('./scans/brick-color.webp', import.meta.url).href, THREE.SRGBColorSpace),
+      loadScanTexture(new URL('./scans/brick-normal.webp', import.meta.url).href, THREE.NoColorSpace),
+      loadScanTexture(new URL('./scans/brick-arm.webp', import.meta.url).href, THREE.NoColorSpace),
+    ]).then(([color, normal, arm]) => ({ color, normal, arm }))
+  );
 }
 
 /** Each paver picks its piece with the `aPiece` attribute (see `brickPieces`). */

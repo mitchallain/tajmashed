@@ -73,15 +73,20 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
   leaves use `shadowSide: FrontSide`; window glass casts no shadow; **never toggle `castShadow`
   dynamically** (it recompiles every lit shader).
 
-### Scanned Textures (`src/scene/scannedBrick.ts`, `src/scene/scans/`)
+### Scanned Textures (`src/scene/scans.ts`, `scannedBrick.ts`, `scannedWood.ts`, `src/scene/scans/`)
 - CC0 only; list source and licence in `scans/CREDITS.md`. Loading starts at the top of `boot()`; if a file fails or takes
   over 5 s, `createShed` gets `null` and uses the painted texture from `textures.ts`, so keep both paths working.
 - The brick atlas is made by `scripts/bake-brick-atlas.py`. Turning a piece of a normal map also means turning its vectors.
+- Interior boards come from `board(w, h, d)` in `shed.ts`, which cuts each from its own part of the pine scan
+  (`scripts/bake-wood.py`). Call it per board: a shared geometry repeats the same knots. Faces wider than a plank show
+  whole planks with their seams.
 
 ### Interior Lighting & Doorway Geometry (`src/scene/interiorLightMask.ts`, `src/scene/shed.ts`)
 - The hanging bulb has no shadow map; `interiorLightMask.ts` analytically clips it to shed openings and
   dims indoor skylight (`tjInteriorLight` shared `Float32Array` uniform). **Assumes this is the scene's
   only `PointLight`** (Christmas bulbs are emissive + analytic `tjXmasGlowAt`, not `PointLight`s).
+- `tjFloorBounce` (same file) replaces the lawn's green in the diffuse sky light on downward faces indoors with the
+  floor's tint, keeping its brightness. New indoor sky light terms need it too.
 - Doorway stack: floor subframe stays 1 cm clear of floor and wall bottoms; door sill runs 2 mm proud of
   the floor. Do not re-introduce coplanar faces on `y = floorTopY` or `wallBaseY`.
 
