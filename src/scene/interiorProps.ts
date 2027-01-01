@@ -93,8 +93,8 @@ function waterBowl(): PropPart[] {
   const water = new THREE.CircleGeometry(0.0825, 32).rotateX(-Math.PI / 2).translate(x, FLOOR_Y + 0.046, z);
   finishGeometry(water, () => c.set(0x3f4d52));
   return [
-    { name: 'waterBowl', finish: 'satin', geometry: bowl },
-    { name: 'water', finish: 'satin', geometry: water },
+    { name: 'waterBowl', finish: 'gloss', geometry: bowl },
+    { name: 'water', finish: 'gloss', geometry: water },
   ];
 }
 

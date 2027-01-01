@@ -1,17 +1,16 @@
 import * as THREE from 'three';
 import { SHED } from './dimensions.ts';
-import { markDefine } from './shaderDefines.ts';
+import { createCubeProbe, showInProbe, type CubeProbe } from './cubeProbe.ts';
 
 // The yard reflected in the window glass and the door hardware (High / Ultra): a cube map of the
 // yard and sky taken from in front of the facade, in linear HDR. It holds still things only (no pup,
 // ball, birds or falling leaves, which would leave stale images behind) and not the shed itself,
-// whose materials sample it. Redrawn one face per frame when the light, weather or season changes,
-// never for the camera: the shader corrects each ray for where on the facade it starts.
+// whose materials sample it. The shader corrects each ray for where on the facade it starts.
 //
-// It replaces only the specular sky light of these materials. Their diffuse light, and the glass
-// seen from indoors, keep the sky map.
+// It replaces only the specular sky light of these materials, out in the yard. Their diffuse light
+// keeps the sky map; indoors roomProbe.ts takes over.
 
-const PROBE_LAYER = 2;
+export const YARD_LAYER = 2;
 const SIZE = 512;
 const ORIGIN = new THREE.Vector3(0.2, 1.7, SHED.halfD + 0.3);
 const DEFINE = 'TJ_YARD_PROBE';
@@ -76,15 +75,6 @@ if ( tjYardSide ) {
 #endif
 `;
 
-export interface YardProbe {
-  /** Use the probe (on) or the plain sky map. Off: no texture, no cost. */
-  setEnabled: (on: boolean) => void;
-  /** Redraw what's out of date. `key` names the light, weather and season the yard is in. */
-  update: (renderer: THREE.WebGLRenderer, key: string) => void;
-  /** Goes up with every face drawn. */
-  readonly version: number;
-}
-
 /**
  * `still`: what the glass reflects, without the subtrees in `moving`. `receivers`: the materials
  * that reflect it (window glass among them, see markRainGlass), all on things not in `still`.
@@ -94,101 +84,16 @@ export function createYardProbe(
   still: readonly THREE.Object3D[],
   moving: readonly THREE.Object3D[],
   receivers: readonly THREE.Material[],
-): YardProbe {
-  const rig = new THREE.CubeCamera(0.1, 120, new THREE.WebGLCubeRenderTarget(1));
-  rig.coordinateSystem = THREE.WebGLCoordinateSystem;
-  rig.updateCoordinateSystem();
-  rig.position.copy(ORIGIN);
-  rig.layers.set(PROBE_LAYER);
-  rig.updateMatrixWorld();
-  const faces = rig.children as THREE.PerspectiveCamera[];
-  const map: { value: THREE.Texture | null } = { value: null };
-  let target: THREE.WebGLCubeRenderTarget | null = null;
-  const drawn: (string | null)[] = faces.map(() => null);
-  let next = 0;
-  let version = 0;
-
-  const show = (o: THREE.Object3D): void => {
-    if (moving.includes(o)) return;
-    o.layers.enable(PROBE_LAYER);
-    o.children.forEach(show);
-  };
-  still.forEach(show);
-  // (the same lights as the main pass: a different count would compile new shaders)
-  scene.traverse((o) => {
-    if (o instanceof THREE.Light) o.layers.enable(PROBE_LAYER);
-  });
-
-  for (const m of receivers) {
-    const prev = m.onBeforeCompile;
-    const key = m.customProgramCacheKey();
-    m.onBeforeCompile = function (shader, renderer) {
-      prev.call(this, shader, renderer);
-      // (not in ShaderLib: cloning its uniforms drops render-target textures)
-      shader.uniforms.tjYardMap = map;
-      shader.fragmentShader = shader.fragmentShader
+): CubeProbe {
+  showInProbe(YARD_LAYER, still, moving);
+  return createCubeProbe(
+    scene,
+    { name: 'Yard in the windows', layer: YARD_LAYER, size: SIZE, origin: ORIGIN, define: DEFINE, receivers },
+    'tjYardMap',
+    (shader) =>
+      shader
         .replace('#include <clipping_planes_pars_fragment>', `#include <clipping_planes_pars_fragment>\n${PARS}`)
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>\n${APPLY}`)
-        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${APPLY_GLASS}`);
-    };
-    m.customProgramCacheKey = () => key + '|tj-yard-probe';
-    m.needsUpdate = true;
-  }
-
-  return {
-    get version() {
-      return version;
-    },
-    setEnabled(on: boolean) {
-      if (on === (target !== null)) return;
-      if (on) {
-        target = new THREE.WebGLCubeRenderTarget(SIZE, {
-          type: THREE.HalfFloatType,
-          generateMipmaps: true,
-          minFilter: THREE.LinearMipmapLinearFilter,
-        });
-        target.texture.name = 'Yard in the windows';
-        drawn.fill(null);
-      } else {
-        target?.dispose();
-        target = null;
-      }
-      map.value = target?.texture ?? null;
-      for (const m of receivers) {
-        if (on) markDefine(m, DEFINE);
-        else if (m.defines) {
-          delete m.defines[DEFINE];
-          m.needsUpdate = true;
-        }
-      }
-    },
-    update(renderer: THREE.WebGLRenderer, key: string) {
-      if (!target) return;
-      // All of it the first time, then a face per frame
-      let budget = drawn.includes(null) ? faces.length : 1;
-      const previous = renderer.getRenderTarget();
-      const shadows = renderer.shadowMap;
-      // Leave the scheduled shadow update for the main camera
-      const pending = shadows.needsUpdate;
-      for (let i = 0; i < faces.length && budget > 0; i++) {
-        const face = next;
-        next = (next + 1) % faces.length;
-        if (drawn[face] === key) continue;
-        budget--;
-        try {
-          shadows.needsUpdate = false;
-          // (mipmaps are made for the whole cube: once per batch)
-          target.texture.mipmapsAutoUpdate = budget === 0;
-          renderer.setRenderTarget(target, face);
-          renderer.render(scene, faces[face]);
-          // At boot the shadow map may still be empty: take these again
-          drawn[face] = pending && shadows.enabled ? '' : key;
-          version++;
-        } finally {
-          renderer.setRenderTarget(previous);
-          shadows.needsUpdate = pending;
-        }
-      }
-    },
-  };
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${APPLY_GLASS}`),
+  );
 }

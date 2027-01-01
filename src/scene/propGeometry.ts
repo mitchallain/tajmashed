@@ -4,8 +4,8 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 
-/** matte: cloth, coir, leather, rubber. satin: glazed, painted or plastic. metal: bare steel. */
-export type PropFinish = 'matte' | 'satin' | 'metal';
+/** matte: cloth, coir, leather, rubber. satin: painted or plastic. gloss: glazed, or water. metal: bare steel. */
+export type PropFinish = 'matte' | 'satin' | 'gloss' | 'metal';
 
 export interface PropPart {
   name: string;

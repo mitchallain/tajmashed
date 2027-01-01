@@ -74,15 +74,18 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 - Doorway stack: floor subframe stays 1 cm clear of floor and wall bottoms; door sill runs 2 mm proud of
   the floor. Do not re-introduce coplanar faces on `y = floorTopY` or `wallBaseY`.
 
-### Yard Reflections (`src/scene/yardProbe.ts`)
-- A cached cube map of the yard (layer 2, High / Ultra, `reflections` knob) replaces only the *specular* sky light
-  of `shed.mirrorMaterials` (window glass, door hardware) behind the `TJ_YARD_PROBE` define. No explicit `envMap`,
-  so diffuse IBL and `scene.environmentIntensity` work as before.
-- The shed must stay out of the capture: its materials sample the cube (feedback loop). Moving things (pup, ball,
-  birds, leaves) stay out too, or they leave stale images. New still scenery belongs in `environment.group`.
-- Anything new that changes how the yard is lit or coloured must be added to the key passed to
-  `yardProbe.update()` in `src/main.ts`. `yardProbe.version` is part of the refined-still `scenery` key.
-- Glass seen from indoors keeps the sky map (`tjYardSide`).
+### Reflections (`src/scene/cubeProbe.ts`, `yardProbe.ts`, `roomProbe.ts`)
+- Two cached cube maps (High / Ultra, `reflections` knob) replace only the *specular* sky light of their receivers:
+  the yard (layer 2, `TJ_YARD_PROBE`) for `shed.mirrorMaterials` outdoors, and the room (layer 3, `TJ_ROOM_PROBE`)
+  for `shed.roomMirrorMaterials` indoors. No explicit `envMap`, so diffuse IBL and `scene.environmentIntensity`
+  work as before.
+- The shed stays out of the yard capture. The room capture does contain its own receivers: the sampler is unbound
+  (1x1) while a probe is drawn, and the shader then falls back to the sky map. Moving things (pup, ball, birds,
+  leaves) stay out of both, or they leave stale images. New still scenery belongs in `environment.group`.
+- Anything new that changes how the yard or room is lit or coloured must be added to `yardView` in `src/main.ts`.
+  Both probes' `version` are part of the refined-still `scenery` key.
+- Only the room's +z face draws the yard (three shares one `Layers` between a `CubeCamera`'s faces; `cubeProbe.ts`
+  splits them): `ROOM_ORIGIN` must keep every opening inside it (`tests/roomProbe.test.ts`).
 
 ### Weather Shader Variants (`src/scene/shaderDefines.ts`, `snowShader.ts`, `rainShader.ts`)
 - Christmas (`TJ_XMAS`) and rain (`TJ_RAIN`) stay behind shader defines for zero cost when off.

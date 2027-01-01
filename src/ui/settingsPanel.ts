@@ -271,10 +271,10 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     () => settings.shadows !== 'off'
   );
   toggle(
-    'Yard reflections',
+    'Reflections',
     () => settings.reflections,
     (v) => commit({ reflections: v }),
-    'Trees, lawn and fence reflected in the shed windows'
+    'The yard in the shed windows; the room in its floor and hardware'
   );
   toggle('Bloom', () => settings.bloom, (v) => commit({ bloom: v }), 'Glow around lights at dusk and night');
   slider(

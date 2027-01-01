@@ -28,6 +28,10 @@ export interface ShedController {
   snowPrintMaterials: THREE.Material[];
   /** Window glass and door hardware: they reflect the yard (yardProbe.ts). */
   mirrorMaterials: THREE.Material[];
+  /** What reflects the room (roomProbe.ts): floor, glass, hardware, glossy props. */
+  roomMirrorMaterials: THREE.Material[];
+  /** The hanging bulb's glass. */
+  bulb: THREE.Mesh;
 }
 
 interface Interval {
@@ -1859,6 +1863,7 @@ export function createShed(textures: TextureBundle): ShedController {
   const propMats: Record<PropFinish, THREE.Material> = {
     matte: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.93 }),
     satin: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34 }),
+    gloss: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.07 }),
     metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.85 }),
   };
   for (const part of buildInteriorProps()) {
@@ -1893,6 +1898,8 @@ export function createShed(textures: TextureBundle): ShedController {
     doorLeaves: [leftDoorPivot, rightDoorPivot],
     snowPrintMaterials: [brickInstMat, stepTreadMat],
     mirrorMaterials: [glassMat, chromeMat],
+    roomMirrorMaterials: [lvpMat, glassMat, chromeMat, darkMetalMat, propMats.gloss, propMats.satin, propMats.metal],
+    bulb,
     get doorsOpen() {
       return doorsOpen;
     },

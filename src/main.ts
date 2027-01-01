@@ -18,6 +18,7 @@ import { enableSnowPrints, excludeFromSnow, installSnowShader, markSnowCoat, sno
 import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
 import { ENV_UNIFORMS } from './scene/noise';
+import { createRoomProbe } from './scene/roomProbe';
 import { createYardProbe } from './scene/yardProbe';
 import { createPuddleReflection } from './scene/puddleReflection';
 import { isSeason, nextSeason, type Season } from './scene/season';
@@ -228,7 +229,9 @@ async function boot(): Promise<void> {
     [environment.ball.group, environment.leaves.mesh],
     shed.mirrorMaterials,
   );
+  const roomProbe = createRoomProbe(scene, shed.group, [shed.bulb], shed.roomMirrorMaterials);
   yardProbe.setEnabled(settings.reflections);
+  roomProbe.setEnabled(settings.reflections);
 
   // While the fur worker finishes: compile the shed/yard shaders and upload their textures
   await loader.step(0.62, 'Grooming the pup');
@@ -290,6 +293,7 @@ async function boot(): Promise<void> {
     if (chosenByUser) userChosen = true;
     quality.apply(settings);
     yardProbe.setEnabled(settings.reflections);
+    roomProbe.setEnabled(settings.reflections);
     environment.setGrassDensity(settings.grassDensity);
     dog.setMaxFurShells(settings.furShells);
     xmas.setDetail(settings.grassDensity);
@@ -1259,6 +1263,7 @@ async function boot(): Promise<void> {
   const stampGrass = (x: number, z: number, rx: number, rz: number, yaw: number, strength: number, dx: number, dz: number): void =>
     environment.trample.stamp(x, z, rx, rz, yaw, strength, dx, dz, grassDt);
   let grassDt = 0;
+  let roomProbeFirst = false;
   const mouthPos = new THREE.Vector3();
   const mouthQuat = new THREE.Quaternion();
   const ballBlockers = [dog.ballBlocker];
@@ -1740,8 +1745,11 @@ async function boot(): Promise<void> {
       // Include every state that can change the picture while paused, or refined stills won't restart.
       const shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows}`;
       puddleReflection.update(renderer, camera.position, shedView, rainState);
-      yardProbe.update(renderer, `${shedView} ${xmas.cover.toFixed(1)} ${rainState[0].toFixed(1)} ${ENV_UNIFORMS.uSeason.value.toArray().map((v) => v.toFixed(1))}`);
-      const scenery = `${shedView} ${firefliesFade} ${rainState[0]} ${rainState[1]} ${yardProbe.version}`;
+      const yardView = `${shedView} ${xmas.cover.toFixed(1)} ${rainState[0].toFixed(1)} ${ENV_UNIFORMS.uSeason.value.toArray().map((v) => v.toFixed(1))}`;
+      // At most one of the two draws in a frame; they take turns while the light keeps changing
+      const probes = roomProbeFirst ? [roomProbe, yardProbe] : [yardProbe, roomProbe];
+      if (probes[0].update(renderer, yardView) || probes[1].update(renderer, yardView)) roomProbeFirst = !roomProbeFirst;
+      const scenery = `${shedView} ${firefliesFade} ${rainState[0]} ${rainState[1]} ${yardProbe.version} ${roomProbe.version}`;
       if (!photo.paused || !refiner.update(wallDt, scenery)) quality.render(dt, frameMs);
       photo.setRefined(refiner.progress);
     }
@@ -1857,6 +1865,7 @@ async function boot(): Promise<void> {
         leaves: environment.leaves,
         trample: environment.trample,
         yardProbe,
+        roomProbe,
         setCycling,
         pickOfferSpot,
         pickNapSpot,
