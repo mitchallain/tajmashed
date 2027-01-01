@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { SHED } from './scene/dimensions';
 import { createTextures } from './scene/textures';
+import { loadBrickScan } from './scene/scannedBrick';
 import { createShed } from './scene/shed';
 import { FUR_TUNING, createDog, startDogFurBake } from './scene/dog';
 import { BALL_RADIUS, TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
@@ -119,6 +120,7 @@ async function boot(): Promise<void> {
   // The dog's marching-cubes fur bake is the biggest CPU stage: it runs in a worker while the
   // renderer, shed and yard are built here, and createDog() picks it up below
   const dogFur = startDogFurBake();
+  const brickScan = loadBrickScan();
 
   // ===========================================================================
   // 1. RENDERER, SETTINGS, SCENE, CAMERA & CONTROLS
@@ -197,7 +199,7 @@ async function boot(): Promise<void> {
   scene.add(dustMotes.points);
 
   await loader.step(0.18, 'Framing the shed');
-  const shed = createShed(textures);
+  const shed = createShed(textures, await brickScan);
 
   const yardSteps = ['Growing the pecan', 'Leafing out the oaks', 'Planting the tree line', 'Raking the leaves'];
   await loader.step(0.27, 'Mowing the lawn');

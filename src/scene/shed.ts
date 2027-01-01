@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { SHED, roofYAtX } from './dimensions';
 import { mulberry32 } from './noise';
 import type { TextureBundle } from './textures';
+import { brickPieces, createScannedBrickMaterial, layOutBrick, type BrickScan } from './scannedBrick';
 import { mergeStaticMeshes } from './merge';
 import { BENCH, FLOOR_Y, SILL } from './interiorLayout';
 import { PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
@@ -62,7 +63,8 @@ function setShadow(obj: THREE.Object3D, cast = true, receive = true): void {
   });
 }
 
-export function createShed(textures: TextureBundle): ShedController {
+/** `brickScan`: null paints the pavers instead. */
+export function createShed(textures: TextureBundle, brickScan: BrickScan | null): ShedController {
   // The unshadowed interior light must not reach the outside through the walls (before any lit
   // material compiles)
   installInteriorLightMask();
@@ -251,12 +253,14 @@ export function createShed(textures: TextureBundle): ShedController {
   foundationGroup.add(sandBed);
 
   const brickGeo = new RoundedBoxGeometry(brickW, brickH, brickD, 2, 0.007);
-  const brickInstMat = new THREE.MeshStandardMaterial({
-    map: textures.brickFaceColor,
-    bumpMap: textures.brickFaceBump,
-    bumpScale: 0.6,
-    roughness: 0.9,
-  });
+  const brickInstMat = brickScan
+    ? createScannedBrickMaterial(brickScan)
+    : new THREE.MeshStandardMaterial({
+        map: textures.brickFaceColor,
+        bumpMap: textures.brickFaceBump,
+        bumpScale: 0.6,
+        roughness: 0.9,
+      });
   interface BrickSpec {
     x: number;
     z: number;
@@ -320,8 +324,15 @@ export function createShed(textures: TextureBundle): ShedController {
       if (roll < 0.12) c.setRGB(0.42, 0.2, 0.15);
       else if (roll < 0.22) c.setRGB(0.66, 0.42, 0.36);
       else c.setRGB(0.52 + brng() * 0.1, 0.26 + brng() * 0.06, 0.2 + brng() * 0.05);
+      // The scan has its own clay red and soot: only the odd darker brick, and a little drift
+      if (brickScan) c.setRGB(0.72, 0.68, 0.86).multiplyScalar(roll < 0.12 ? 0.68 : 0.88 + c.r * 0.22);
       brickMesh.setColorAt(i, c);
     });
+    if (brickScan) {
+      layOutBrick(brickGeo, brickW, brickH, brickD);
+      const pieces = brickPieces(brickSpecs.map((b) => b.lenScale), mulberry32(4242));
+      brickGeo.setAttribute('aPiece', new THREE.InstancedBufferAttribute(pieces, 4));
+    }
     brickMesh.instanceMatrix.needsUpdate = true;
     if (brickMesh.instanceColor) brickMesh.instanceColor.needsUpdate = true;
   }
