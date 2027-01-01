@@ -88,7 +88,10 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
   dims indoor skylight (`tjInteriorLight` shared `Float32Array` uniform). **Assumes this is the scene's
   only `PointLight`** (Christmas bulbs are emissive + analytic `tjXmasGlowAt`, not `PointLight`s).
 - `tjFloorBounce` (same file) replaces the lawn's green in the diffuse sky light on downward faces indoors with the
-  floor's tint, keeping its brightness. New indoor sky light terms need it too.
+  floor's tint, keeping its brightness. New analytic indoor sky light terms need it too.
+- `?bounce` previews baked indirect light instead (`src/scene/roomBounce.ts`); see `scripts/room-light/bake.mjs` for
+  rebuilding after layout changes. `installInteriorLightMask` runs once at boot after the optional download: the 3D
+  texture is shared by all lit materials, including the dog. Its inputs belong in `shedView`.
 - Doorway stack: floor subframe stays 1 cm clear of floor and wall bottoms; door sill runs 2 mm proud of
   the floor. Do not re-introduce coplanar faces on `y = floorTopY` or `wallBaseY`.
 

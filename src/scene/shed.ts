@@ -11,7 +11,7 @@ import { BENCH, FLOOR_Y, SILL } from './interiorLayout';
 import { PEGBOARD, WALL_SHELVES } from './interiorFurnishings';
 import { buildInteriorProps } from './interiorProps';
 import type { PropFinish } from './propGeometry';
-import { INTERIOR_LIGHT, installInteriorLightMask, setInteriorLightDoorOpening, setInteriorLightGlow } from './interiorLightMask';
+import { INTERIOR_LIGHT, setInteriorLightDoorOpening, setInteriorLightGlow } from './interiorLightMask';
 import { layOutGlass, markRainGlass } from './rainGlass';
 import { DOOR_MAX_ANGLE } from './yard';
 
@@ -35,6 +35,7 @@ export interface ShedController {
   roomMirrorMaterials: THREE.Material[];
   /** The hanging bulb's glass. */
   bulb: THREE.Mesh;
+  interiorLight: THREE.PointLight;
 }
 
 interface Interval {
@@ -96,9 +97,6 @@ export function createShed(
   brickScan: BrickScan | null,
   woodScan: WoodScan | null
 ): ShedController {
-  // The unshadowed interior light must not reach the outside through the walls (before any lit
-  // material compiles)
-  installInteriorLightMask();
   const group = new THREE.Group();
   group.name = 'TajMaShed';
 
@@ -1917,6 +1915,7 @@ export function createShed(
     mirrorMaterials: [glassMat, chromeMat],
     roomMirrorMaterials: [lvpMat, glassMat, chromeMat, darkMetalMat, propMats.gloss, propMats.satin, propMats.metal],
     bulb,
+    interiorLight,
     get doorsOpen() {
       return doorsOpen;
     },

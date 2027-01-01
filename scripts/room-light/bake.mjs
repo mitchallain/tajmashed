@@ -1,8 +1,10 @@
 // PROTOTYPE (TODO.md, photorealism item 7): path-traces the indirect light in the shed onto a coarse
-// grid. Nothing in the app reads the result yet.
+// grid. Preview with ?bounce after packing and rebuilding.
 //
 //   node scripts/room-light/dump.mjs shed.json     (needs a server: WEB=port, see chrome.mjs)
-//   node scripts/room-light/bake.mjs shed.json room.f32     (RAYS=1024; LIST=1 names the filled points)
+//   RAYS=8192 node scripts/room-light/bake.mjs shed.json room.f32  (LIST=1 names the filled points)
+//   node scripts/room-light/pack.mjs room.f32
+//   FURNACE=1 RAYS=32 node scripts/room-light/bake.mjs shed.json  (white furnace check, no file)
 //
 // Per grid point and light: irradiance E(n) = a + b.n as 12 floats (a rgb, bx rgb, by rgb, bz rgb), for one
 // unit of each light. Fine grid: sky radiance, ground radiance, bulb intensity (bounces only, no direct
@@ -10,12 +12,19 @@
 // open, sun shut, sun open; x fastest, then y, then z.
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {readFileSync,writeFileSync} from 'node:fs';
-import {FINE,COARSE,centre} from './grid.mjs';
+import {FINE,COARSE,centre,SUN_K,SUN_S} from '../../src/scene/roomGrid.ts';
 import {sunArc} from '../../src/scene/sunArc.ts';
 const PITCH=0.415,PEAK=2.74+2.12*PITCH;
-const GLASS=0.85;
-export const SUN_K=[0,0.25,0.5,0.764,1], SUN_S=[[0,0],[0,1],[1,0]];
-const suns=[];for(const [s,f] of SUN_S)for(const k of SUN_K){const o=sunArc(k,s,f,{elev:0,azim:0});suns.push([Math.sin(o.azim)*Math.cos(o.elev),Math.sin(o.elev),Math.cos(o.azim)*Math.cos(o.elev)])}
+// FURNACE=1 checks the tracer: everything white, sky and ground both 1, so sky + ground must be PI everywhere
+const FURNACE=!!process.env.FURNACE;
+const GLASS=FURNACE?1:0.85, DEPTH=FURNACE?5000:24;
+// lighting.ts aims the sun from 22 m away at (0,0,1), not the origin.
+const suns = SUN_S.flatMap(([s, f]) => SUN_K.map(k => {
+  const { azim, elev } = sunArc(k, s, f, { elev: 0, azim: 0 });
+  const x = Math.sin(azim) * Math.cos(elev), y = Math.sin(elev), z = Math.cos(azim) * Math.cos(elev) - 1 / 22;
+  const len = Math.hypot(x, y, z);
+  return [x / len, y / len, z / len];
+}));
 const BULB=[0,PEAK-0.85,-0.15];
 function load(open,angle){
  const meshes=JSON.parse(readFileSync(workerData.shed)).filter(m=>m.tri);
@@ -29,7 +38,7 @@ function load(open,angle){
    if(m.leaf>=0&&open){const h=hinge[m.leaf],a=(m.leaf?1:-1)*angle,c=Math.cos(a),s=Math.sin(a);for(let k=0;k<3;k++){const x=t[k*3]-h[0],z=t[k*3+2]-h[1];t[k*3]=h[0]+x*c+z*s;t[k*3+2]=h[1]-x*s+z*c}}
    T.push(...t);
    let al=m.col.length?m.col.slice(i*3,i*3+3).map((v,k)=>v*m.albedo[k]):m.albedo;
-   if(glass)A.push(-1,0,0);else A.push(...al.map(v=>Math.min(v,0.85)));
+   if(glass)A.push(-1,0,0);else A.push(...al.map(v=>FURNACE?1:Math.min(v,0.85)));
   }}
  return build(new Float32Array(T),new Float32Array(A));
 }
@@ -86,7 +95,7 @@ if(!isMainThread){
   for(let s=0;s<rays;s++){const z=1-2*((s+r1)/rays),ph=2*Math.PI*((s*0.6180339887+r2)%1),r=Math.sqrt(1-z*z);let dx=r*Math.cos(ph),dy=z,dz=r*Math.sin(ph);const wx=dx,wy=dy,wz=dz;
    let ox=P[0],oy=P[1],oz=P[2];let tr=1,tg=1,tb=1;
    const add=(b,cr,cg,cb)=>{const o=b*12;acc[o]+=cr;acc[o+1]+=cg;acc[o+2]+=cb;acc[o+3]+=cr*wx;acc[o+4]+=cg*wx;acc[o+5]+=cb*wx;acc[o+6]+=cr*wy;acc[o+7]+=cg*wy;acc[o+8]+=cb*wy;acc[o+9]+=cr*wz;acc[o+10]+=cg*wz;acc[o+11]+=cb*wz};
-   for(let d=0;d<8;d++){
+   for(let d=0;d<DEPTH;d++){
     trace(S,ox,oy,oz,dx,dy,dz,1e9,false);const tgd=dy<0?(0-oy)/dy:1e9;const T0=through;
     if(hitI<0||tgd<hitT){tr*=T0;tg*=T0;tb*=T0;if(!coarse)add(dy>0?0:1,tr,tg,tb);break}
     tr*=T0;tg*=T0;tb*=T0;const q=hitI,t=hitT;
@@ -98,7 +107,7 @@ if(!isMainThread){
     if(coarse){for(let u=0;u<nb;u++){const L=suns[u],c=nx*L[0]+ny*L[1]+nz*L[2];if(c>0&&trace(S,ox,oy,oz,L[0],L[1],L[2],1e9,true)){const w=c*through/Math.PI;add(u,tr*w,tg*w,tb*w)}}}
     else{const lx=BULB[0]-ox,ly=BULB[1]-oy,lz=BULB[2]-oz,l=Math.hypot(lx,ly,lz),c=(nx*lx+ny*ly+nz*lz)/l;
      if(c>0&&oz<1.9&&trace(S,ox,oy,oz,lx/l,ly/l,lz/l,l-0.05,true)){const w=c*through*Math.pow(Math.max(l,0.3),-1.6)/Math.PI;add(2,tr*w,tg*w,tb*w)}}
-    const pm=Math.max(tr,tg,tb);if(d>2){const p=Math.min(0.95,pm*1.5);if(rnd()>p)break;tr/=p;tg/=p;tb/=p}
+    const pm=Math.max(tr,tg,tb);if(!FURNACE&&d>2){const p=Math.min(0.95,pm*1.5);if(rnd()>=p)break;tr/=p;tg/=p;tb/=p}
     // cosine bounce
     const a=rnd()*2*Math.PI,uu=rnd(),rr=Math.sqrt(uu);let sx,sy,sz;const sg=nz>=0?1:-1,aa=-1/(sg+nz),bb=nx*ny*aa;
     const t1=[1+sg*nx*nx*aa,sg*bb,-sg*nx],t2=[bb,sg+ny*ny*aa,-ny];const ca=rr*Math.cos(a),sa=rr*Math.sin(a),cz=Math.sqrt(1-uu);
@@ -110,7 +119,7 @@ if(!isMainThread){
   parentPort.postMessage({job,out,bad:back/rays>0.2||roof,inside:!roof&&back/rays>0.2});
  }
 }else{
- const [SHED_FILE,OUT]=process.argv.slice(2);if(!OUT)throw Error('usage: bake.mjs shed.json room.f32');
+ const [SHED_FILE,OUT]=process.argv.slice(2);if(!SHED_FILE || (!OUT && !FURNACE))throw Error('usage: bake.mjs shed.json room.f32');
  const q=+(process.env.RAYS||1024);const t0=Date.now();
  const {DOOR_MAX_ANGLE}=await import('../../src/scene/yard.ts');
  const run=(open,coarse,rays)=>new Promise((res,rej)=>{const g=coarse?COARSE:FINE,nb=coarse?suns.length:3;const n=g.nx*g.ny*g.nz;const data=new Float32Array(n*nb*12),bad=new Uint8Array(n);
@@ -123,6 +132,16 @@ if(!isMainThread){
       for(const [x,y,z] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]){const I=i+x,J=j+y,K=k+z;if(I<0||J<0||K<0||I>=g.nx||J>=g.ny||K>=g.nz)continue;const o=I+g.nx*(J+g.ny*K);if(b[o])continue;c++;for(let u=0;u<nb*12;u++)s[u]+=data[o*nb*12+u]}
       if(c){for(let u=0;u<nb*12;u++)data[id*nb*12+u]=s[u]/c;nx[id]=0;nbad--}}b=nx}
     console.log(open?'open':'shut',coarse?'sun':'sky',`${bad0}/${n} filled, ${inside.length} of them below the roof`,process.env.LIST?inside.sort().join(' '):'',((Date.now()-t0)/1000).toFixed(1)+'s');res(data)}})}});
+ if (FURNACE) {
+   for (const open of [false, true]) {
+     const d = await run(open, false, q), e = [];
+     for (let i = 0; i < d.length; i += 36) e.push((d[i + 1] + d[i + 13]) / Math.PI);
+     const mean = e.reduce((a, v) => a + v, 0) / e.length;
+     console.log(open ? 'open' : 'shut', '(sky + ground) / PI: mean', mean.toFixed(4),
+       'min', Math.min(...e).toFixed(3), 'max', Math.max(...e).toFixed(3));
+   }
+   process.exit();
+ }
  const R={};for(const o of [0,1]){R[`fine${o}`]=await run(!!o,false,q*2);R[`sun${o}`]=await run(!!o,true,q)}
  const all=[R.fine0,R.fine1,R.sun0,R.sun1];const buf=new Float32Array(all.reduce((a,v)=>a+v.length,0));let o=0;for(const a of all){buf.set(a,o);o+=a.length}
  writeFileSync(OUT,Buffer.from(buf.buffer));

@@ -31,6 +31,7 @@ import * as THREE from 'three';
 import { SHED } from './dimensions.ts';
 import { roomBlockers, roomBlockersGlsl } from './roomShadows.ts';
 import { DOOR_MAX_ANGLE } from './yard.ts';
+import { roomBounceGlsl } from './roomBounce.ts';
 
 /** The hanging bulb: its colour, where it is, and how it falls off (three's `decay`). */
 export const INTERIOR_LIGHT = {
@@ -172,7 +173,7 @@ vec3 tjRoomSpill( vec3 p ) {
 `;
 }
 
-function maskGlsl(): string {
+function maskGlsl(baked: boolean): string {
   const d = SHED.door;
   const w = SHED.window;
   const gw = SHED.gableWindow;
@@ -198,6 +199,7 @@ function maskGlsl(): string {
 uniform vec4 tjInteriorLight;
 ${spillGlsl()}
 ${roomBlockersGlsl()}
+${baked ? roomBounceGlsl : 'const vec3 tjDiffuse = vec3( 0.0 ), tjSpecular = vec3( 0.0 );'}
 // Soft-edged rectangle r = ( x0, y0, x1, y1 ) grown by g
 float tjRect( vec2 e, vec4 r, float g ) {
   vec2 a = smoothstep( r.xy - g - 0.012, r.xy - g + 0.012, e );
@@ -315,6 +317,10 @@ vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
       ( p.z < ${f(transomGlassZ)} && tjTransom( e, 0.005 ) > 0.5 );
     if ( ! behind ) return vec3( 1.0 );
   }
+#ifdef TJ_ROOM_BOUNCE
+  tjRoomBounce( p, n );
+  return vec3( 0.0 ); // replace, rather than add to, the outdoor light
+#else
   tjFromFloor = clamp( - n.y, 0.0, 1.0 );
   float level = 1.0 - tjInteriorLight.y;
   float direct = level * tjOpening( p, n, vec3( ${f(d.centerX)}, ${f((d.bottomY + d.topY) * 0.5)}, ${f(SHED.halfD)} ), ${f(d.width * d.height)} );
@@ -336,6 +342,7 @@ vec3 tjIndoorSky( vec3 posView, vec3 normalView ) {
   vec3 transomWarm = ${f(TRANSOM_GABLE_BOUNCE)} * gableZone * gableFacing * vec3( 1.22, 1.02, 0.78 );
   // Bounced light picks up the warm floor and lumber
   return ( ${f(INDOOR_BOUNCE)} * level + frontReturn ) * vec3( 1.06, 1.0, 0.9 ) + ${f(INDOOR_DIRECT)} * direct + transomWarm;
+#endif
 }
 `;
 }
@@ -344,9 +351,9 @@ let installed = false;
 
 /**
  * Patch three's point-light chunk and the lit ShaderLib entries. Must run before the first lit
- * material compiles (createShed calls it first thing).
+ * material compiles. The opt-in baked variant replaces all three sources of indoor skylight.
  */
-export function installInteriorLightMask(): void {
+export function installInteriorLightMask(bounce?: THREE.Data3DTexture): void {
   if (installed) return;
   installed = true;
   const pars = THREE.ShaderChunk.lights_pars_begin;
@@ -385,7 +392,7 @@ export function installInteriorLightMask(): void {
     return;
   }
   THREE.ShaderChunk.lights_pars_begin =
-    maskGlsl() +
+    maskGlsl(!!bounce) +
     pars.slice(0, hookAt) +
     'light.color = pointLight.color * tjInteriorLightReach( geometryPosition, pointLight.position, lightDistance, pointLight.decay,\n\t\t\t' +
     'getDistanceAttenuation( lightDistance, pointLight.distance, pointLight.decay ) );\n\t\t' +
@@ -400,16 +407,17 @@ export function installInteriorLightMask(): void {
       `${dirShadowEnd}\t\t#if ! ( defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) )\n` +
         '\t\tdirectLight.color *= tjSky;\n\t\t#endif\n'
     )
-    .replace(ambientCall, `${ambientCall}\n\tirradiance += tjRoomGlowView( geometryPosition, geometryNormal );`)
+    .replace(ambientCall, `${ambientCall}\n\tirradiance += tjRoomGlowView( geometryPosition, geometryNormal ) + tjDiffuse;`)
     .replace(hemiCall, 'irradiance += tjSky * tjFloorBounce( getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal ) );');
   // The sky IBL (diffuse and specular); lights_fragment_maps only ever adds the env map's share
   THREE.ShaderChunk.lights_fragment_maps =
     maps +
     '\n#if defined( RE_IndirectDiffuse )\n\tiblIrradiance = tjSky * tjFloorBounce( iblIrradiance );\n#endif\n' +
-    '#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\n\tradiance *= tjSky;\n#endif\n';
+    '#if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )\n\tradiance = radiance * tjSky + tjSpecular;\n#endif\n';
   // Built-in materials take their uniforms from a clone of these; the typed array is shared by
   // reference (cloneUniforms copies non-three objects as is), so one write reaches every material
   for (const id of ['standard', 'physical', 'lambert', 'phong', 'toon'] as const) {
+    if (bounce) THREE.ShaderLib[id].uniforms.tjBounce = { value: bounce };
     THREE.ShaderLib[id].uniforms.tjInteriorLight = { value: maskState };
     THREE.ShaderLib[id].uniforms.tjRoomBlockers = { value: roomBlockers };
   }

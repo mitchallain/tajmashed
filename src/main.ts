@@ -6,6 +6,10 @@ import { createTextures } from './scene/textures';
 import { loadBrickScan } from './scene/scannedBrick';
 import { loadWoodScan } from './scene/scannedWood';
 import { createShed } from './scene/shed';
+import { scanOrNull } from './scene/scans';
+import { installInteriorLightMask } from './scene/interiorLightMask';
+import { RoomBounce } from './scene/roomBounce';
+import roomLightUrl from './scene/room-light.bin?url';
 import { FUR_TUNING, createDog, startDogFurBake } from './scene/dog';
 import { BALL_RADIUS, TAP_MAX_PX, TAP_MAX_SEC } from './scene/ball';
 import { setBallBlocker, setSnowmanBlocker } from './scene/roomShadows';
@@ -130,6 +134,11 @@ async function boot(): Promise<void> {
   await loader.step(0.03, 'Starting the renderer');
   const canvas = document.getElementById('scene-canvas') as HTMLCanvasElement;
   const urlParams = new URLSearchParams(window.location.search);
+  // Opt-in prototype. Like the wood scans, fall back to the original look on failure or timeout.
+  const roomBake = urlParams.has('bounce') ? scanOrNull(fetch(roomLightUrl).then(async response => {
+    if (!response.ok) throw Error(`Room light: ${response.status}`);
+    return new RoomBounce(new Uint8Array(await response.arrayBuffer()));
+  })) : null;
 
   let renderer: THREE.WebGLRenderer;
   try {
@@ -201,6 +210,8 @@ async function boot(): Promise<void> {
   scene.add(dustMotes.points);
 
   await loader.step(0.18, 'Framing the shed');
+  const bounce = await roomBake;
+  installInteriorLightMask(bounce?.texture);
   const shed = createShed(textures, await brickScan, await woodScan);
 
   const yardSteps = ['Growing the pecan', 'Leafing out the oaks', 'Planting the tree line', 'Raking the leaves'];
@@ -1759,7 +1770,13 @@ async function boot(): Promise<void> {
       // Paused and at rest, photo mode refines the picture instead
       if (!photo.paused) refiner.stop();
       // Include every state that can change the picture while paused, or refined stills won't restart.
-      const shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows} ${spring} ${fall}`;
+      let shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows} ${spring} ${fall}`;
+      if (bounce) {
+        // Weather also changes the hemisphere and sun between sky-map bakes.
+        shedView += ` ${lighting.overcast} ${lighting.rain}`;
+        lighting.getRoomSky(bounce.sky, bounce.ground);
+        bounce.update(shedView, currentTimeVal, spring, fall, shed.doorSwing, lighting.sunLight, shed.interiorLight);
+      }
       puddleReflection.update(renderer, camera.position, shedView, rainState);
       const yardView = `${shedView} ${xmas.cover.toFixed(1)} ${rainState[0].toFixed(1)}`;
       // At most one of the two draws in a frame; they take turns while the light keeps changing

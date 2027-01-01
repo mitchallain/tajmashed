@@ -24,6 +24,8 @@ export interface LightingController {
   setSeason: (spring: number, fall: number) => void;
   /** Rough ambient light on a small bright particle (snowflakes): sky, hemisphere and a bit of sun. */
   getAmbientEstimate: (out: THREE.Color) => THREE.Color;
+  /** Mean radiances entering the room from above and below the horizon. */
+  getRoomSky: (sky: THREE.Color, ground: THREE.Color) => void;
 }
 
 const SKY_VERT = /* glsl */ `
@@ -165,6 +167,7 @@ export function createLighting(
   // "White balance" the IBL like a camera would: the visible sky stays a rich blue,
   // but the light it casts is mostly neutral so warm greige siding stays greige.
   const neutral = new THREE.Color();
+  const hemi = new THREE.Color();
   function whiteBalanced(src: THREE.Color, amount: number, out: THREE.Color): THREE.Color {
     const l = src.r * 0.2126 + src.g * 0.7152 + src.b * 0.0722;
     neutral.setRGB(l * 1.03, l, l * 0.94);
@@ -404,6 +407,14 @@ export function createLighting(
       spring = toSpring;
       fall = toFall;
       setTimeOfDay(currentT);
+    },
+    getRoomSky(sky, ground) {
+      // Mean of h^0.42 on the hemisphere; the lower sky fades to the lawn over its top fifth.
+      // Include the small hemisphere light here, as equivalent radiance (E / pi).
+      sky.copy(envUniforms.uHorizonColor.value).lerp(envUniforms.uZenithColor.value, 1 / 1.42)
+        .multiplyScalar(scene.environmentIntensity).add(hemi.copy(hemiLight.color).multiplyScalar(hemiLight.intensity / Math.PI));
+      ground.copy(envUniforms.uGroundColor.value).lerp(envUniforms.uHorizonColor.value, 0.085)
+        .multiplyScalar(scene.environmentIntensity).add(hemi.copy(hemiLight.groundColor).multiplyScalar(hemiLight.intensity / Math.PI));
     },
     getAmbientEstimate(out: THREE.Color) {
       const env = THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9));
