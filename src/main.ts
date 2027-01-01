@@ -33,6 +33,7 @@ import { createHud } from './ui/hud';
 import { createLoader, nextPaint } from './ui/loader';
 import { createSettingsPanel } from './ui/settingsPanel';
 import { createPhotoMode } from './ui/photoMode';
+import { roomExposure, type RoomLight } from './roomExposure';
 import { createStillRefiner } from './stillRefiner';
 import { clearFlight, planPortrait, shotOrder } from './pupPortrait';
 import type { PortraitShot } from './pupPortrait';
@@ -144,7 +145,7 @@ async function boot(): Promise<void> {
   // Neutral, not AgX: compared on the same frames, AgX greys the winter sky and the Christmas bulbs, and
   // there are next to no clipped highlights for it to save. Materials and lights are tuned for this.
   renderer.toneMapping = THREE.NeutralToneMapping;
-  renderer.toneMappingExposure = 1.0;
+  // (the exposure follows the view: see roomExposure.ts)
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const gpu = detectGpu(renderer.getContext());
@@ -720,6 +721,8 @@ async function boot(): Promise<void> {
 
   /** How bright the soffit downlights are (the rain shows in their beams). */
   let soffitLevel = 0;
+  const roomLight: RoomLight = { doorSwing: 0, daylight: 1, bulb: 0, snow: 0 };
+  const viewDir = new THREE.Vector3();
   function syncFixtureLights(): void {
     const autoFactor = lighting.getRecommendedNightFactor();
     const soffitFactor = soffitManualOverride !== null ? (soffitManualOverride ? 1 : 0) : autoFactor;
@@ -728,6 +731,8 @@ async function boot(): Promise<void> {
 
     shed.setSoffitLightsIntensity(soffitFactor);
     shed.setInteriorLightIntensity(interiorFactor);
+    roomLight.daylight = 1 - autoFactor;
+    roomLight.bulb = interiorFactor;
 
     setPressed(btnSoffit, soffitFactor > 0.35);
     setPressed(btnInteriorLight, interiorFactor > 0.35);
@@ -1733,6 +1738,10 @@ async function boot(): Promise<void> {
       camera.position.y = 0.25;
     }
     dustMotes.update(elapsed, settings.lightShafts, camera);
+    // (only the view, the doors and the lights matter, which restart a refined still already)
+    roomLight.doorSwing = shed.doorSwing;
+    roomLight.snow = xmas.cover;
+    renderer.toneMappingExposure = roomExposure(camera.position, camera.getWorldDirection(viewDir).z, roomLight);
 
     // Camera-dependent level of detail (fur shells, grass blade density)
     dog.updateLod(camera, quality.stats.height || window.innerHeight);

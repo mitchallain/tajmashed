@@ -63,6 +63,9 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 - **Refined stills (`src/stillRefiner.ts`):** any new state that can visually change a paused photo-mode
   frame must be added to the `scenery` key string in `src/main.ts`, or progressive refinement will not
   restart.
+- **Exposure (`src/roomExposure.ts`):** `toneMappingExposure` is set every frame from the camera, doors, daylight, bulb
+  and snow; the yard is always exactly 1. Keep it free of time state (cuts and refined stills rely on that), and tune
+  materials and lights from outside, where it is 1. To force a value in a test, redefine the property on `renderer`.
 - **Shadows:** `shadowMap.autoUpdate = false`; updates skip when `sun.intensity <= 0.01`; thin door
   leaves use `shadowSide: FrontSide`; window glass casts no shadow; **never toggle `castShadow`
   dynamically** (it recompiles every lit shader).
