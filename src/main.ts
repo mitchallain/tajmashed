@@ -1684,8 +1684,11 @@ async function boot(): Promise<void> {
       ball.syncCarriedTransform(mouthPos, mouthQuat, dt);
     }
     if (!attract.active) pupCam.update(wallDt, camTween, userOrbiting);
-    environment.syncSun(lighting.sunLight);
     environment.update(dt, elapsed, shed.doorSwing, ballBlockers);
+    // The sun stands higher in spring and fall
+    const { x: spring, y: fall } = ENV_UNIFORMS.uSeason.value;
+    lighting.setSeason(spring, fall);
+    environment.syncSun(lighting.sunLight);
     // Christmas mode: weather, snow cover, lights and decorations
     xmas.update(dt, elapsed, THREE.MathUtils.smoothstep(currentTimeVal, 0.5, 0.82), camera, soffitLevel);
     // What stands in the light from the shed at night
@@ -1752,9 +1755,9 @@ async function boot(): Promise<void> {
       // Paused and at rest, photo mode refines the picture instead
       if (!photo.paused) refiner.stop();
       // Include every state that can change the picture while paused, or refined stills won't restart.
-      const shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows}`;
+      const shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows} ${spring} ${fall}`;
       puddleReflection.update(renderer, camera.position, shedView, rainState);
-      const yardView = `${shedView} ${xmas.cover.toFixed(1)} ${rainState[0].toFixed(1)} ${ENV_UNIFORMS.uSeason.value.toArray().map((v) => v.toFixed(1))}`;
+      const yardView = `${shedView} ${xmas.cover.toFixed(1)} ${rainState[0].toFixed(1)}`;
       // At most one of the two draws in a frame; they take turns while the light keeps changing
       const probes = roomProbeFirst ? [roomProbe, yardProbe] : [yardProbe, roomProbe];
       if (probes[0].update(renderer, yardView) || probes[1].update(renderer, yardView)) roomProbeFirst = !roomProbeFirst;

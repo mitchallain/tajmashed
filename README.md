@@ -80,7 +80,7 @@ npm run deploy
   `roomShadows.ts`, `dustMotes.ts`.
 - **Yard, Foliage & Seasons:** `src/scene/yard.ts`, `environment.ts`, `grass.ts`, `trample.ts`,
   `fence.ts`, `foliage.ts`, `trees.ts`, `camellia.ts`, `blowingLeaves.ts`, `butterflies.ts`,
-  `butterflyFlight.ts`, `birds.ts`, `cardinal.ts`, `fireflies.ts`, `lighting.ts`, `season.ts`,
+  `butterflyFlight.ts`, `birds.ts`, `cardinal.ts`, `fireflies.ts`, `lighting.ts`, `sunArc.ts`, `season.ts`,
   `seasonGround.ts`, `merge.ts`, `textures.ts`, `noise.ts`.
 - **Weather (Rain & Christmas):** `src/rain.ts`, `src/christmas.ts`, `src/scene/shaderDefines.ts`,
   `rainShader.ts`, `rainUniforms.ts`, `puddleReflection.ts`, `rainfall.ts`, `rainGlass.ts`,

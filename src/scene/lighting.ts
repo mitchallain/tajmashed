@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mulberry32 } from './noise';
+import { sunArc } from './sunArc';
 
 export interface LightingController {
   sunLight: THREE.DirectionalLight;
@@ -19,6 +20,8 @@ export interface LightingController {
   /** Rain mode's weather 0..1: low dark cloud, flat light, a grey haze of rain. */
   setRain: (amount: number) => void;
   readonly rain: number;
+  /** The season's part in the sun's path: eased amounts 0..1, both 0 = winter. */
+  setSeason: (spring: number, fall: number) => void;
   /** Rough ambient light on a small bright particle (snowflakes): sky, hemisphere and a bit of sun. */
   getAmbientEstimate: (out: THREE.Color) => THREE.Color;
 }
@@ -269,6 +272,9 @@ export function createLighting(
   let baseStarOpacity = 0;
   let overcast = 0;
   let rain = 0;
+  let spring = 0;
+  let fall = 0;
+  const arc = { elev: 0, azim: 0 };
 
   function setTimeOfDay(t: number): void {
     currentT = THREE.MathUtils.clamp(t, 0, 1);
@@ -283,12 +289,11 @@ export function createLighting(
     fog.color.copy(skyUniforms.uHorizonColor.value).multiplyScalar(0.92);
     fog.density = THREE.MathUtils.lerp(0.008, 0.016, currentT);
 
-    // Sun arc: afternoon high behind-left (backlighting, like IMG_3781) -> golden hour low
+    // Sun arc (sunArc.ts): afternoon high behind-left (like IMG_3781) -> golden hour low
     // warm left -> smooth fade-out at dusk -> moonlight overhead-right (no pop at t=0.72)
     if (currentT <= 0.72) {
       const k = currentT / 0.72;
-      const elev = THREE.MathUtils.lerp(0.62, 0.08, k);
-      const azim = THREE.MathUtils.lerp(-0.92, -1.25, k);
+      const { elev, azim } = sunArc(k, spring, fall, arc);
       const radius = 22;
       sunLight.position.set(
         Math.sin(azim) * Math.cos(elev) * radius,
@@ -393,6 +398,12 @@ export function createLighting(
     },
     get rain() {
       return rain;
+    },
+    setSeason(toSpring: number, toFall: number) {
+      if (toSpring === spring && toFall === fall) return;
+      spring = toSpring;
+      fall = toFall;
+      setTimeOfDay(currentT);
     },
     getAmbientEstimate(out: THREE.Color) {
       const env = THREE.MathUtils.lerp(0.95, 0.55, THREE.MathUtils.smoothstep(currentT, 0.3, 0.9));

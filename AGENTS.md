@@ -66,6 +66,9 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 - **Exposure (`src/roomExposure.ts`):** `toneMappingExposure` is set every frame from the camera, doors, daylight, bulb
   and snow; it is exactly 1 outdoors, except within 1.2 m of the open doorway looking in. Keep it free of time state (cuts and refined stills rely on that), and tune
   materials and lights from outside, where it is 1. To force a value in a test, redefine the property on `renderer`.
+- **Sun (`src/scene/sunArc.ts`):** spring and fall raise the sun to real South Louisiana elevations; winter is the photo's
+  light and must not change. The bearing is the same all year on purpose: the true spring bearing puts the shed's front in
+  shade. After changing it, check `SHADE_CROWNS` (nap spots, `src/main.ts`) against the real shadows from above.
 - **Shadows:** `shadowMap.autoUpdate = false`; updates skip when `sun.intensity <= 0.01`; thin door
   leaves use `shadowSide: FrontSide`; window glass casts no shadow; **never toggle `castShadow`
   dynamically** (it recompiles every lit shader).
