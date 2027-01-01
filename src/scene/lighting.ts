@@ -3,6 +3,8 @@ import { mulberry32 } from './noise';
 
 export interface LightingController {
   sunLight: THREE.DirectionalLight;
+  /** The sky dome and the stars. */
+  sky: readonly THREE.Object3D[];
   setTimeOfDay: (t: number) => void; // 0 = bright day, 0.55 = golden hour, 1.0 = deep night
   getRecommendedNightFactor: () => number;
   /** Suggested scene.environmentIntensity for the current time of day */
@@ -362,6 +364,7 @@ export function createLighting(
 
   return {
     sunLight,
+    sky: [skyDome, stars],
     setTimeOfDay,
     getRecommendedNightFactor() {
       return THREE.MathUtils.smoothstep(currentT, 0.52, 0.78);

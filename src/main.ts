@@ -17,6 +17,8 @@ import { createBirds } from './scene/birds';
 import { enableSnowPrints, excludeFromSnow, installSnowShader, markSnowCoat, snowState } from './scene/snowShader';
 import { createChristmasMode } from './christmas';
 import { createRainMode } from './rain';
+import { ENV_UNIFORMS } from './scene/noise';
+import { createYardProbe } from './scene/yardProbe';
 import { createPuddleReflection } from './scene/puddleReflection';
 import { isSeason, nextSeason, type Season } from './scene/season';
 import { coatState, enablePools, enablePuddles, excludeFromRain, installRainShader, markSoftWet, markWetCoat, rainState } from './scene/rainShader';
@@ -220,6 +222,14 @@ async function boot(): Promise<void> {
 
   const puddleReflection = createPuddleReflection(scene, shed.group, [...shed.snowPrintMaterials, ...environment.snowPrintMaterials]);
 
+  const yardProbe = createYardProbe(
+    scene,
+    [environment.group, ...lighting.sky],
+    [environment.ball.group, environment.leaves.mesh],
+    shed.mirrorMaterials,
+  );
+  yardProbe.setEnabled(settings.reflections);
+
   // While the fur worker finishes: compile the shed/yard shaders and upload their textures
   await loader.step(0.62, 'Grooming the pup');
   const [fur] = await Promise.all([dogFur, warmUp(renderer, scene, camera)]);
@@ -279,6 +289,7 @@ async function boot(): Promise<void> {
     settings = next;
     if (chosenByUser) userChosen = true;
     quality.apply(settings);
+    yardProbe.setEnabled(settings.reflections);
     environment.setGrassDensity(settings.grassDensity);
     dog.setMaxFurShells(settings.furShells);
     xmas.setDetail(settings.grassDensity);
@@ -1729,7 +1740,8 @@ async function boot(): Promise<void> {
       // Include every state that can change the picture while paused, or refined stills won't restart.
       const shedView = `${currentTimeVal} ${soffitLevel} ${interiorManualOverride} ${shed.doorSwing} ${scene.environment?.id} ${settings.shadows}`;
       puddleReflection.update(renderer, camera.position, shedView, rainState);
-      const scenery = `${shedView} ${firefliesFade} ${rainState[0]} ${rainState[1]}`;
+      yardProbe.update(renderer, `${shedView} ${xmas.cover.toFixed(1)} ${rainState[0].toFixed(1)} ${ENV_UNIFORMS.uSeason.value.toArray().map((v) => v.toFixed(1))}`);
+      const scenery = `${shedView} ${firefliesFade} ${rainState[0]} ${rainState[1]} ${yardProbe.version}`;
       if (!photo.paused || !refiner.update(wallDt, scenery)) quality.render(dt, frameMs);
       photo.setRefined(refiner.progress);
     }
@@ -1844,6 +1856,7 @@ async function boot(): Promise<void> {
         setFireflies: (on: boolean, instant = false) => setFireflies(on, instant, false),
         leaves: environment.leaves,
         trample: environment.trample,
+        yardProbe,
         setCycling,
         pickOfferSpot,
         pickNapSpot,

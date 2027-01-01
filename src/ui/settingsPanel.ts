@@ -270,6 +270,12 @@ export function createSettingsPanel(opts: SettingsPanelOptions): SettingsPanel {
     'Light shafts in the dusty air inside the shed',
     () => settings.shadows !== 'off'
   );
+  toggle(
+    'Yard reflections',
+    () => settings.reflections,
+    (v) => commit({ reflections: v }),
+    'Trees, lawn and fence reflected in the shed windows'
+  );
   toggle('Bloom', () => settings.bloom, (v) => commit({ bloom: v }), 'Glow around lights at dusk and night');
   slider(
     'Grass density',

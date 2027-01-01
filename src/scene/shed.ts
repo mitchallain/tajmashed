@@ -26,6 +26,8 @@ export interface ShedController {
   doorLeaves: readonly [THREE.Group, THREE.Group];
   /** Materials that show footprints in the snow (bricks, step treads). */
   snowPrintMaterials: THREE.Material[];
+  /** Window glass and door hardware: they reflect the yard (yardProbe.ts). */
+  mirrorMaterials: THREE.Material[];
 }
 
 interface Interval {
@@ -1890,6 +1892,7 @@ export function createShed(textures: TextureBundle): ShedController {
     doorHitTargets,
     doorLeaves: [leftDoorPivot, rightDoorPivot],
     snowPrintMaterials: [brickInstMat, stepTreadMat],
+    mirrorMaterials: [glassMat, chromeMat],
     get doorsOpen() {
       return doorsOpen;
     },

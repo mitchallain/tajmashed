@@ -20,6 +20,8 @@ export interface QualitySettings {
   bloom: boolean;
   /** Sunbeams in the shed's dusty air (needs sun shadows). */
   lightShafts: boolean;
+  /** The yard reflected in the shed's windows and door hardware (else just the sky). */
+  reflections: boolean;
   shadows: ShadowMode;
   /** Re-render the sun shadow map every other frame instead of every frame. */
   shadowHalfRate: boolean;
@@ -40,6 +42,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'off',
     bloom: false,
     lightShafts: false,
+    reflections: false,
     shadows: 'low',
     shadowHalfRate: true,
     grassDensity: 0.35,
@@ -53,6 +56,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'off',
     bloom: true,
     lightShafts: false,
+    reflections: false,
     shadows: 'medium',
     shadowHalfRate: true,
     grassDensity: 0.6,
@@ -66,6 +70,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'half',
     bloom: true,
     lightShafts: true,
+    reflections: true,
     shadows: 'high',
     shadowHalfRate: false,
     grassDensity: 1,
@@ -79,6 +84,7 @@ export const PRESETS: Record<QualityPresetId, Omit<QualitySettings, 'preset' | '
     ambientOcclusion: 'full',
     bloom: true,
     lightShafts: true,
+    reflections: true,
     shadows: 'high',
     shadowHalfRate: false,
     grassDensity: 1,
@@ -111,6 +117,7 @@ export function matchPreset(s: QualitySettings): QualityPresetId | 'custom' {
       p.ambientOcclusion === s.ambientOcclusion &&
       p.bloom === s.bloom &&
       p.lightShafts === s.lightShafts &&
+      p.reflections === s.reflections &&
       p.shadows === s.shadows &&
       p.shadowHalfRate === s.shadowHalfRate &&
       Math.abs(p.grassDensity - s.grassDensity) < 1e-3 &&
@@ -143,6 +150,7 @@ function sanitize(raw: Partial<QualitySettings>, base: QualitySettings): Quality
     ambientOcclusion: pick(raw.ambientOcclusion, ['off', 'half', 'full'] as const, base.ambientOcclusion),
     bloom: typeof raw.bloom === 'boolean' ? raw.bloom : base.bloom,
     lightShafts: typeof raw.lightShafts === 'boolean' ? raw.lightShafts : knobBase.lightShafts,
+    reflections: typeof raw.reflections === 'boolean' ? raw.reflections : knobBase.reflections,
     shadows: pick(raw.shadows, ['off', 'low', 'medium', 'high'] as const, base.shadows),
     shadowHalfRate: typeof raw.shadowHalfRate === 'boolean' ? raw.shadowHalfRate : knobBase.shadowHalfRate,
     grassDensity: clamp(raw.grassDensity, 0.25, 1, base.grassDensity),
