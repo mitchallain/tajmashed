@@ -80,7 +80,6 @@ For detailed ball-fetch, dog rig, gait, and behaviour design (plus the `?debug` 
 - Interior boards come from `board(w, h, d)` in `shed.ts`, which cuts each from its own part of the pine scan
   (`scripts/bake-wood.py`). Call it per board: a shared geometry repeats the same knots. Faces wider than a plank show
   whole planks with their seams.
-
 - Gravel and piers (`src/scene/gravel.ts`) are geometry, not scans. Stones are only laid where they can be seen (the shed's
   edges), cast no shadows, and carry their own shading in vertex colours. `tests/gravel.test.ts` caps their triangles.
 
